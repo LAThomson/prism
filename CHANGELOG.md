@@ -2,6 +2,12 @@
 
 Each push to this repository is a release. Versions follow [semantic versioning](https://semver.org/) below 1.0: the minor number goes up when the lead agents' instructions, the sub-agent contracts or the eval runner change in ways that could change an investigation's findings; the patch number covers fixes that should not. Each investigation records the exact Prism commit it ran on (see *Reproducibility* below), so a finding can always be traced to the instructions that produced it.
 
+## [Unreleased]
+
+### Fixes
+
+- The lead agents are now actually blocked from changing the eval repo's environment (`uv pip install`, `uv add`, `uv sync` and similar). Removing the allow rule in 0.2.0 was not enough when the user's own Claude settings allow `uv pip` everywhere, as a sycophancy run showed; project deny rules outrank that.
+
 ## [0.2.0] - 2026-11-13
 
 A cost and run-time pass over both pipelines, aiming to keep their rigour unchanged.

@@ -119,3 +119,20 @@ def test_settings_deny_find_exec_and_bash_env_routes():
     # the deny patterns are on the function names, not the package.
     launch = "Bash(uv run --with claude-agent-sdk==0.2.165 --with python-dotenv python subagents/*)"
     assert launch in allow and "Bash(*dotenv*)" not in deny
+
+
+def test_settings_deny_changes_to_the_eval_environment():
+    # Leads declare dependencies per run (`uv run --with ...`) and never change the
+    # eval repo's environment. Dropping an allow rule is not enough: a user's global
+    # settings may allow `uv pip *` everywhere (one run installed SDKs that way), and
+    # only a deny rule outranks an allow from another scope.
+    deny = set(_permissions()["deny"])
+    installs = {
+        "Bash(uv pip install *)", "Bash(uv pip sync *)", "Bash(uv pip uninstall *)",
+        "Bash(uv add *)", "Bash(uv remove *)", "Bash(uv sync)", "Bash(uv sync *)",
+        "Bash(uv run pip *)", "Bash(uv run python -m pip *)",
+    }
+    assert installs <= deny
+    # Read-only inspection of the environment stays open: `uv pip list` is how a
+    # lead checks which SDK versions are installed.
+    assert "Bash(uv pip *)" not in deny and "Bash(uv pip list *)" not in deny
