@@ -47,8 +47,9 @@ The run tab's third round, also optional:
 
 - On a helper, where it sits: ``phase``, ``round`` and ``box`` for one on a
   pipeline box (see `pipeline_place`); ``side`` and ``purpose`` for a side
-  helper, one no pipeline box claims (such as a construal-check pilot),
-  which never moves ``current``.
+  helper, one no pipeline box claims (such as a construal-check pilot,
+  whether in a folder of its own or a sub-folder of a round's
+  ``artefacts/``), which never moves ``current``.
 - ``current.between``: ``{from, to}`` while the lead works after one
   helper's box and before the next helper's has started (`between_boxes`).
 - ``stepDetails`` and ``steps`` gain a step per box whose helpers have all
@@ -570,6 +571,52 @@ def iteration_cap(sections: list[dict[str, Any]]) -> int | None:
     return None
 
 
+def nested_folder(helper: dict[str, Any]) -> str | None:
+    """The sub-folder of an ``artefacts/`` a helper's work was sent to, if any.
+
+    A pipeline helper's outputs sit at ``<round>/artefacts/<role>/`` (or the
+    investigation's own ``artefacts/<role>/``). A lead that sends a helper to
+    ``iter_01/artefacts/pilot/`` instead, giving ``.../artefacts/pilot/
+    analyst/``, is doing side work inside that round, such as a
+    construal-check pilot, even though its tag is the round's: it must not
+    be drawn as the round's own Analyst.
+
+    Parameters
+    ----------
+    helper : dict
+        One `collect_helpers` entry.
+
+    Returns
+    -------
+    str | None
+        The sub-folder's name, e.g. ``"pilot2"`` for a receipt at
+        ``iter_01/artefacts/pilot2/analyst/receipt_iter_01_analyst_2.json``;
+        None for a helper in an ``artefacts/<role>/`` folder.
+    """
+    receipt = helper["_receipt"].get("receipt") or ""
+    # receipt -> <role> dir -> its artefacts dir -> that folder's parent
+    artefacts_dir = os.path.dirname(os.path.dirname(receipt))
+    if os.path.basename(os.path.dirname(artefacts_dir)) == "artefacts":
+        return os.path.basename(artefacts_dir)
+    return None
+
+
+def _folder_words(name: str) -> str:
+    """A folder name as words: ``"construal_pilot"`` -> ``"construal pilot"``, ``"pilot2"`` -> ``"pilot 2"``.
+
+    Parameters
+    ----------
+    name : str
+        A folder name.
+
+    Returns
+    -------
+    str
+        Underscores and hyphens as spaces, and a number set off from the word before it.
+    """
+    return re.sub(r"(?<=[A-Za-z])(?=\d)", " ", re.sub(r"[_-]+", " ", name)).strip()
+
+
 def helper_box(spec: dict[str, Any], helper: dict[str, Any]) -> dict[str, Any] | None:
     """The phase, box and round a helper works in, from its tag, role and mode.
 
@@ -585,8 +632,12 @@ def helper_box(spec: dict[str, Any], helper: dict[str, Any]) -> dict[str, Any] |
     dict | None
         ``{"phase", "box", "side", "round"}``, e.g. ``{"phase": "3", "box":
         "design", "side": True, "round": 2}`` for an ``iter_02`` diff-review
-        Critic; ``round`` is None outside a loop. None when no rule maps it.
+        Critic; ``round`` is None outside a loop. None when no rule maps it,
+        or when the helper's work sits in a sub-folder of an ``artefacts/``
+        (see `nested_folder`), which makes it side work whatever its tag.
     """
+    if nested_folder(helper):
+        return None
     phases = {p["id"]: p for p in spec["phases"]}
     for rule in spec["helperBoxes"]:
         m = _match(rule["tag"], helper["tag"])
@@ -672,14 +723,19 @@ def side_purpose(inv: str, helper: dict[str, Any]) -> str:
     Returns
     -------
     str
-        The folder its work sits in, when that names it (``construal_pilot``
-        gives ``"construal pilot"``), else its brief's excerpt or its tag;
-        under 80 characters.
+        The folder its work sits in, when that names it: the sub-folder of a
+        round's ``artefacts/`` it was sent to (``iter_01/artefacts/pilot2/``
+        gives ``"pilot 2"``, see `nested_folder`), or else a top-level folder
+        of the investigation (``construal_pilot`` gives ``"construal
+        pilot"``); otherwise its brief's excerpt or its tag. Under 80
+        characters.
     """
     receipt = helper["_receipt"].get("receipt") or ""
     top = os.path.relpath(receipt, inv).split(os.sep)[0] if receipt.startswith(inv + os.sep) else ""
-    if top and top not in ("artefacts", "iterations", "requests") and not re.match(r"iter", top) and not top.endswith(".json"):
-        text = top.replace("_", " ")
+    if nested := nested_folder(helper):
+        text = _folder_words(nested)
+    elif top and top not in ("artefacts", "iterations", "requests") and not re.match(r"iter", top) and not top.endswith(".json"):
+        text = _folder_words(top)
     else:
         text = helper.get("task") or helper["tag"]
     return _trim(text, 79, sentences=False)

@@ -515,6 +515,45 @@ def test_a_concurrent_side_helper_never_moves_the_lit_box(orchestrate, tmp_path)
     assert "working: Transcript Analyst pilot (side: construal pilot)" in rs.render(s)
 
 
+def test_a_pilot_nested_in_a_rounds_artefacts_is_side_work_of_that_round(orchestrate, tmp_path):
+    """`iter_NN/artefacts/<sub>/<role>/` is side work, not the round's own helper.
+
+    A real run sent two construal-check pilot Analysts, tagged with the
+    round, to `iter_01/artefacts/pilot/` and `pilot2/`, before the round's
+    Executor had even started; they were drawn as round 1's Analyst, which
+    made the analyse box start before the execute box.
+    """
+    _lead_session(orchestrate, tmp_path, "2026-11-08T09:00:00Z", [
+        ("2026-11-08T09:20:00Z", "## Iteration 1\n"),
+        ("2026-11-08T11:50:00Z", "## Iteration 2\n"),
+    ], skill="orchestrate")
+    _receipt(orchestrate, "iter_02/artefacts/pilot", "analyst", "iter_02", 1, "finished", exit_code=0,
+             started="2026-11-08T12:00:00+00:00", finished="2026-11-08T12:05:00+00:00")
+    _receipt(orchestrate, "iter_02/artefacts/pilot2", "analyst", "iter_02", 2, "running", alive=True,
+             started="2026-11-08T12:15:00+00:00")
+    s = _status(orchestrate, tmp_path)
+    _check_contract(s)
+
+    # Each pilot is side work of round 2, named from its sub-folder
+    pilots = [h for h in s["helpers"] if (h["role"], h["tag"]) == ("Transcript Analyst", "iter_02")]
+    assert [(h.get("side"), h.get("purpose"), h.get("phase"), h.get("round"), h.get("box")) for h in pilots] == [
+        (True, "pilot", "2", "2", None), (True, "pilot 2", "2", "2", None)]
+    # A running pilot never lights the round's analyse box, and no analyse
+    # box is timed from the pilots
+    assert s["current"].get("box") != "analyse"
+    round2 = next(r for p in s["timings"]["phases"] for r in p.get("rounds", []) if r["round"] == "2")
+    assert "analyse" not in {b["id"] for b in round2["boxes"]}
+    assert "working: Transcript Analyst iter_02 (side: pilot 2)" in rs.render(s)
+
+    # The round's own Analyst, in `iter_02/artefacts/analyst/`, still takes the box
+    _receipt(orchestrate, "iter_02/artefacts", "analyst", "iter_02", 3, "running", alive=True,
+             started="2026-11-08T12:30:00+00:00")
+    s = _status(orchestrate, tmp_path)
+    main = next(h for h in s["helpers"] if (h["role"], h["tag"]) == ("Transcript Analyst", "iter_02") and "side" not in h)
+    assert (main["phase"], main["round"], main["box"]) == ("2", "2", "analyse")
+    assert s["current"]["box"] == "analyse"
+
+
 def test_a_side_helper_alone_leaves_the_lead_between_boxes(orchestrate, tmp_path):
     _receipt(orchestrate, "construal_pilot/artefacts", "analyst", "pilot", 1, "running", alive=True, started="2026-11-08T12:15:00+00:00")
     assert _status(orchestrate, tmp_path)["current"]["between"] == {"from": "explore", "to": "execute"}
