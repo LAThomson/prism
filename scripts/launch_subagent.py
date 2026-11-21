@@ -22,7 +22,9 @@ terminal: stop polling). Sub-agents run on the pinned
 Roles: ``explorer``, ``executor``, ``analyst``, ``mapper``, ``designer``,
 ``critic``. ``--tag`` is the iteration or phase label (``iter_00``,
 ``iter_01``, ``phase4``) — keep it neutral, since it is written into every
-output filename below; ``<n>`` is assigned automatically so the outputs are::
+output filename below; ``<n>`` is assigned automatically, unique for the role
+and tag across the whole investigation (whatever ``--artefacts-dir``), so the
+outputs are::
 
     <artefacts-dir>/<role>/report_<tag>_<role>_<n>.md     the sub-agent's stdout
     <artefacts-dir>/<role>/stderr_<tag>_<role>_<n>.log    its stderr
@@ -199,13 +201,39 @@ def _write_json_atomic(path: str, obj: Any) -> None:
 LAUNCH_GRACE_SECONDS = 60.0
 
 
-def reserve_index(role_dir: str, tag: str, role: str) -> int:
-    """Claim the smallest free ``n`` by creating its receipt file exclusively.
+def _claim(path: str) -> bool:
+    """Create ``path`` empty if it does not exist yet, atomically.
+
+    Parameters
+    ----------
+    path : str
+        The file to claim.
+
+    Returns
+    -------
+    bool
+        True when this call created it; False when it already existed.
+    """
+    try:
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        return True
+    except FileExistsError:
+        return False
+
+
+def reserve_index(role_dir: str, tag: str, role: str, requests_dir: str | None = None) -> int:
+    """Claim the smallest free ``n`` by creating its files exclusively.
 
     ``O_CREAT | O_EXCL`` makes the check and the claim one atomic step, so two
     launches of the same role and tag at the same moment can never both take
     ``n`` and overwrite each other's request, report and receipt. The empty
-    file is replaced by the real receipt immediately afterwards.
+    files are replaced by the real request and receipt immediately afterwards.
+
+    The request copy goes to the investigation's one shared ``requests/``
+    while the receipt goes to the invocation's own ``<artefacts-dir>/<role>``,
+    so ``n`` is claimed in both: claiming only the receipt let launches of one
+    role and tag into different artefacts dirs (a round's Analyst and its
+    construal pilots, say) each take n=1 and overwrite one request copy.
 
     Parameters
     ----------
@@ -215,6 +243,9 @@ def reserve_index(role_dir: str, tag: str, role: str) -> int:
         The invocation tag.
     role : str
         The role name.
+    requests_dir : str | None
+        ``<investigation>/requests``; when given, ``n`` is also unique for the
+        role and tag across every artefacts dir of the investigation.
 
     Returns
     -------
@@ -223,12 +254,18 @@ def reserve_index(role_dir: str, tag: str, role: str) -> int:
     """
     n = 1
     while True:
-        path = os.path.join(role_dir, f"receipt_{tag}_{role}_{n}.json")
-        try:
-            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-            return n
-        except FileExistsError:
-            n += 1
+        stem = f"{tag}_{role}_{n}"
+        # The shared namespace first: whoever creates the request copy owns n
+        # across the whole investigation.
+        request = os.path.join(requests_dir, f"{stem}.json") if requests_dir else None
+        if request is None or _claim(request):
+            if _claim(os.path.join(role_dir, f"receipt_{stem}.json")):
+                return n
+            # A receipt without its request (requests/ pruned by hand): n is
+            # taken here, so give back the request claim and move on.
+            if request is not None:
+                os.remove(request)
+        n += 1
 
 
 def build_command(role: str, request_path: str, cwd: str | None) -> list[str]:
@@ -291,7 +328,7 @@ def launch(
     os.makedirs(requests_dir, exist_ok=True)
     os.makedirs(role_dir, exist_ok=True)
 
-    n = reserve_index(role_dir, tag, role)
+    n = reserve_index(role_dir, tag, role, requests_dir)
     stem = f"{tag}_{role}_{n}"
     persisted_request = os.path.join(requests_dir, f"{stem}.json")
     if os.path.abspath(request_path) != persisted_request:

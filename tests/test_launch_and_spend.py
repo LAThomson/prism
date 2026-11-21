@@ -106,6 +106,39 @@ def test_launch_persists_request_names_per_invocation_and_records_exit(tmp_path)
     assert "critic iter0 #2: finished exit=0" in text and "cost: $0.25" in text
 
 
+def test_same_role_and_tag_in_different_artefacts_dirs_never_share_a_request(tmp_path):
+    """The request copy lives in the one shared `requests/`, so `n` must be too.
+
+    A lead that sent two construal-pilot Analysts to sub-folders of a round's
+    `artefacts/` and then the round's own Analyst to `artefacts/` got n=1 in
+    each role dir, and all three wrote `requests/iter_01_analyst_1.json`: only
+    the last request survived.
+    """
+    inv = tmp_path / "investigations" / "demo"
+    round_artefacts = inv / "iter_01" / "artefacts"
+    launches = []
+    for i, art in enumerate([round_artefacts / "pilot", round_artefacts / "pilot2", round_artefacts]):
+        req = tmp_path / f"req_{i}.json"
+        req.write_text(json.dumps({"which": i}))
+        launches.append(ls.launch("analyst", str(req), str(inv), "iter_01", artefacts_dir=str(art), entry=stub_entry(tmp_path)))
+
+    # Each invocation got its own n, so its own request copy, holding its own request.
+    assert [r["n"] for r in launches] == [1, 2, 3]
+    assert len({r["request"] for r in launches}) == 3
+    assert [json.loads(Path(r["request"]).read_text())["which"] for r in launches] == [0, 1, 2]
+    # Outputs still go to each invocation's own artefacts dir.
+    assert launches[0]["report"].endswith("iter_01/artefacts/pilot/analyst/report_iter_01_analyst_1.md")
+    assert launches[2]["report"].endswith("iter_01/artefacts/analyst/report_iter_01_analyst_3.md")
+    for r in launches:
+        assert ls.wait_for(r["receipt"], timeout=60, interval=0.2)["exit_code"] == 0
+
+    # A relaunch from the persisted request takes the next free n, leaving the original intact.
+    again = ls.launch("analyst", launches[0]["request"], str(inv), "iter_01", artefacts_dir=str(round_artefacts / "pilot"), entry=stub_entry(tmp_path))
+    assert again["n"] == 4 and json.loads(Path(again["request"]).read_text())["which"] == 0
+    assert json.loads(Path(launches[0]["request"]).read_text())["which"] == 0
+    ls.wait_for(again["receipt"], timeout=60, interval=0.2)
+
+
 def test_launch_cli_round_trip_and_wait_exit_codes(tmp_path):
     inv = tmp_path / "investigations" / "demo"
     req = launch_request(tmp_path)

@@ -210,6 +210,23 @@ def test_reserve_index_is_unique_under_concurrency(tmp_path):
     assert sorted(got) == list(range(1, 17))
 
 
+def test_reserve_index_is_unique_across_artefacts_dirs_under_concurrency(tmp_path):
+    """Launches of one role and tag into different artefacts dirs share `requests/`."""
+    got: list[int] = []
+    requests_dir = tmp_path / "requests"
+    requests_dir.mkdir()
+    role_dirs = [tmp_path / f"art_{i % 4}" / "analyst" for i in range(16)]
+    for d in role_dirs:
+        d.mkdir(parents=True, exist_ok=True)
+    threads = [threading.Thread(target=lambda d=d: got.append(ls.reserve_index(str(d), "t", "analyst", str(requests_dir))))
+               for d in role_dirs]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(got) == list(range(1, 17))
+
+
 def test_executor_request_files_never_collide(tmp_path):
     data = {"experiment_dir": str(tmp_path), "experiment_name": "x"}
     paths = {executor._persist_request(data) for _ in range(3)}

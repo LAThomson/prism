@@ -11,6 +11,7 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 ### Fixes
 
 - The lead agents are now actually blocked from changing the eval repo's environment (`uv pip install`, `uv add`, `uv sync` and similar). Removing the allow rule in 0.2.0 was not enough when the user's own Claude settings allow `uv pip` everywhere, as a sycophancy run showed; project deny rules outrank that.
+- Launching the same helper role in the same round into a different artefacts folder no longer overwrites the earlier launch's saved request. Each launch's number is now unique across the whole investigation; in a sycophancy run, two construal-pilot Analysts and the round's own Analyst had all saved to one request file, so only the last survived.
 
 ## [0.2.0] - 2026-11-13
 
