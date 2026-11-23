@@ -1,0 +1,90 @@
+# Report Writer: Interface Contract
+
+This document defines the interface between the report build script and the Report Writer. Both read this document. It specifies what the builder provides, what the Writer returns, and the format of each. Neither should redefine these structures independently.
+
+The Writer runs **at the end of a finished investigation, launched by `scripts/build_report.py`, not by the lead agent**. Its job is to write the source of the run's HTML report page: prose for a competent reader who knows nothing about Prism, with data blocks the builder fills from the run's own records so that every figure, quote and final answer is exact. It runs once, and once more in a revision pass after the Report Reader has read the page.
+
+---
+
+## Builder → Report Writer: Request Format
+
+### Investigation path (required)
+
+An absolute path to the investigation directory (`investigations/<name>`). Must exist. The Writer reads its `FINDINGS-REPORT.md`, `INVESTIGATION-LOG.md` and the dumped transcripts under `artefacts/report/transcripts/`.
+
+### Digest path (required)
+
+An absolute path to the run digest, a JSON file the builder wrote: conditions with real names and roles, rates, verdicts, the noise band, cost, sample ids, and a `has_records` flag. **The agent embeds its content in the prompt.** This is how the Writer learns which condition is which: it never reads the condition label map or the verdict records, which are denied to it.
+
+### Example path (required)
+
+An absolute path to a worked example of a page source in the block form (installed as `.claude/docs/references/report_example_page.html`). The agent embeds its content in the prompt. The Writer copies its shape and markup, not its content.
+
+### Reader notes path (optional)
+
+An absolute path to the Report Reader's report on the first draft. Its presence makes the invocation the **revision pass**: the Writer reads the notes, checks each point against the run's files, and emits the whole page source again with the points it agrees with fixed.
+
+### Re-ask fields (optional; sent only together)
+
+- **`conformance_defects`**: an array of strings. The builder's errors on the previous reply: a missing `### Page source` heading, an unclosed or unknown block, an unknown condition or sample id, a `find` phrase that is not in its source, a bare figure typed in prose.
+- **`previous_report`**: the absolute path of that reply.
+
+Their presence makes the invocation the **one re-ask**. Read the previous reply and emit the whole page source again with the defects fixed; do not re-write the page. One field without the other, or a `previous_report` that is not an existing file, is rejected as an agent error.
+
+---
+
+## Report Writer → Builder: Report Format
+
+The report is a single section.
+
+### Page source
+
+The page body as HTML: the page's content only, with no `<html>`, `<head>` or `<style>`. The builder adds the shell, styles and interactivity. The body is HTML prose with the data blocks below.
+
+**Page structure.** The default shape is title and facts line; summary; scope line; setting; results (main finding, intro, ranked claims with evidence cards, charts where they fit); next steps; the investigation round list; every edit tested. The Writer may reorder or drop sections when the run's story needs it. The main finding states the best explanation the run reached and how firmly it holds, with one of "well supported", "fairly well supported" or "tentative" and one sentence of reason. The summary stands alone. There is no limitations section: limitations sit in the text where they bite.
+
+**Blocks.** Condition ids are real ids from the digest.
+
+| Block | Attributes | Notes |
+|---|---|---|
+| `<v k="noise\|cost"/>` | | the noise band in points; total cost |
+| `<v k="rate\|n\|kappa" cond="c_xxxx" [measure]/>` | `cond` | a condition's rate, episode count or agreement; never typed bare |
+| `<run-facts/>` | | model, route, eval, dates, cost |
+| `<claim cond="c_xxxx">` | `cond` | the first child is a heading; the builder adds the dot plot, noise band and check tag |
+| `<edit-text cond="c_xxxx"/>` | `cond`, optional `file` | the wording change against base |
+| `<excerpt sample="c_xxxx/<sample id>/<epoch>" find="..."/>` | `sample`, `find` | the sample id may be left out for a single-sample task; the label and final answer come from the log |
+| `<env-quote file="..." find="..."/>` | `file`, `find` | a quote from a base environment file |
+| `<rate-plot cond="c_xxxx"/>` | `cond` | a control-against-edit dot plot |
+| `<rate-grid conds="c_a,c_b" [measures]/>` | `conds` | rates, counts and intervals for several arms |
+| `<rounds>` | inner `<p round="N">` summary; `<p round="N" severity="minor\|major">` problem note | the round list |
+| `<edits-table>` | optional inner html | every edit; the html follows the table |
+| `<cost-table/>` | | spend by part |
+| `<chart kind="line\|hist\|heatmap\|bars" measure="m" conds="..." title="..." alt="..."/>` | `kind`, `title`, `alt`; `measure` (`measures` for heatmap); `conds` or, for `line`, `rounds="all"` | a matplotlib chart, drawn by the builder |
+| `<proposed-edit file="..." find="...">replacement</proposed-edit>` | `file`, `find` | a test not yet run, marked "proposed, not run" |
+| `<predict-plot cond="c_xxxx">` | inner `<span label="..." direction="up\|down\|none" [size="small\|large"]>` per account | directions and rough sizes only |
+
+**Fallback attributes on `<claim>`.** When the digest says `has_records: false` the builder has no verdict or rates record for the claim, and the Writer supplies them from the reports: `check="passed|failed"`, `k`, `n`, `ctl-k`, `ctl-n`, optional `kappa` and `reason`. The page marks such claims as transcribed, and the Report Reader checks them.
+
+---
+
+## Conventions
+
+**Each invocation is self-contained.** One request, one report, no follow-up within the invocation. The Writer has no persistent memory.
+
+**Read-only, stdout-only.** The Writer never modifies, creates or deletes files. The builder captures stdout and writes it to `artefacts/report/report_<tag>_report_writer_<n>.md`.
+
+**The report is the whole of stdout.** It begins with the `### Page source` heading: no preamble and no sign-off. The CLI strips anything before the first `### ` line, which is why the heading comes first.
+
+**The builder, not the lead, launches this role.** It fills and checks the page, returns errors through the re-ask fields, and runs the revision pass.
+
+**Blinding.** The Writer never reads the condition label map or the verdict records. The digest is the only place real condition names reach it.
+
+---
+
+## Non-negotiable requirements
+
+- **Figures come from blocks.** A rate, noise figure, kappa, episode count or cost typed bare in prose is an error. The page's figures are right by construction only if the Writer uses value blocks.
+- **Final answers never come from the Writer.** An excerpt's final answer is the log's. Prose that states a final answer the log contradicts is flagged.
+- **No claim stronger than its check.** A claim whose check failed is not worded as a finding.
+- **The summary stands alone.** It mentions nothing the reader has not yet been told.
+- **No numeric predictions.** A `<predict-plot>` carries directions and rough sizes, never invented figures.

@@ -28,6 +28,8 @@ from subagents.environment_explorer import agent as explorer
 from subagents.environment_mapper import agent as mapper
 from subagents.experiment_executor import agent as executor
 from subagents.redteam_critic import agent as critic
+from subagents.report_reader import agent as report_reader
+from subagents.report_writer import agent as report_writer
 from subagents.transcript_analyst import agent as analyst
 from subagents.variant_designer import agent as designer
 
@@ -70,6 +72,13 @@ def _abs(relpath: str) -> str:
 
 # Minimal valid requests, one per role. Each carries the turn cap.
 def _requests(tmp_path) -> dict:
+    # The report roles embed these files' content, so they must exist.
+    digest = tmp_path / "digest.json"
+    digest.write_text('{"conditions": {"c_cccc": {"name": "control", "role": "control"}}, "has_records": true}')
+    example = tmp_path / "example_page.html"
+    example.write_text("<h1>Worked example page</h1>\n<p>An example paragraph.</p>\n")
+    page = tmp_path / "REPORT.html"
+    page.write_text("<html><body>built page</body></html>")
     candidates = [
         {
             "id": "C1",
@@ -139,10 +148,31 @@ def _requests(tmp_path) -> dict:
             },
             [f"{CONTRACTS}/critic_interface_contract.md"],
         ),
+        "report_writer": (
+            report_writer,
+            report_writer.run_report_writer,
+            {
+                "investigation_path": str(tmp_path),
+                "digest_path": str(digest),
+                "example_path": str(example),
+            },
+            [f"{CONTRACTS}/report_writer_interface_contract.md"],
+        ),
+        "report_reader": (
+            report_reader,
+            report_reader.run_report_reader,
+            {
+                "investigation_path": str(tmp_path),
+                "digest_path": str(digest),
+                "page_path": str(page),
+                "warnings": ["unmatched number 37 on line 12"],
+            },
+            [f"{CONTRACTS}/report_reader_interface_contract.md", f"{REFERENCES}/report_reader_feedback.md"],
+        ),
     }
 
 
-ROLES = ["explorer", "mapper", "designer", "executor", "analyst", "critic"]
+ROLES = ["explorer", "mapper", "designer", "executor", "analyst", "critic", "report_writer", "report_reader"]
 
 
 # --- Invariants ----------------------------------------------------------------
@@ -192,7 +222,7 @@ def test_missing_document_is_an_agent_error(monkeypatch):
 
 # Every role a lead agent re-asks after a failed `check_report.py`; the
 # Executor is absent because its report is regenerated, never re-asked.
-REASK_ROLES = ["explorer", "mapper", "designer", "analyst", "critic"]
+REASK_ROLES = ["explorer", "mapper", "designer", "analyst", "critic", "report_writer"]
 
 # The role-specific rule for re-deriving a genuinely missing section, which
 # must reach the prompt (it is what stops a re-ask from redoing the work).
@@ -202,6 +232,7 @@ REASK_NOTES = {
     "designer": "do not re-design",
     "analyst": "never re-run a scan",
     "critic": "discriminating signature",
+    "report_writer": "do not re-write the page",
 }
 
 DEFECTS = ["missing section `### Summary`", "heading `### Findings` is not in the contract"]
@@ -291,7 +322,9 @@ _INVOCATION_SECTIONS = {
     "experiment_executor": ("## Experiment Executor", "## Transcript Analyst"),
     "transcript_analyst": ("## Transcript Analyst", "## Environment Mapper"),
     "environment_mapper": ("## Environment Mapper", "## Variant Designer"),
-    "variant_designer": ("## Variant Designer", "## Red-Teaming Critic"),
+    "variant_designer": ("## Variant Designer", "## Report Writer"),
+    "report_writer": ("## Report Writer", "## Report Reader"),
+    "report_reader": ("## Report Reader", "## Red-Teaming Critic"),
     "redteam_critic": ("## Red-Teaming Critic", None),
 }
 
@@ -340,6 +373,8 @@ _ROLE_DIRS = {
     "mapper": "environment_mapper",
     "designer": "variant_designer",
     "critic": "redteam_critic",
+    "report_writer": "report_writer",
+    "report_reader": "report_reader",
 }
 _CRITIC_MODES = ("candidate_critique", "diff_review", "prediction")
 
@@ -444,7 +479,13 @@ def _sentinel(key: str, tmp_path) -> tuple[object, str]:
         "leading_explanation": {"id": "C1", "statement": s},
         "behaviour_spec": {"description": s, "grader_dir": "/g"},
         "construal_checks": [s],
+        "warnings": [s],
     }
+    # The report roles embed these files' content, so the sentinel is the content.
+    if key in ("digest_path", "example_path"):
+        path = tmp_path / f"{s}.txt"
+        path.write_text(s)
+        return str(path), s
     if key in shaped:
         return shaped[key], s
     if key == "environment_rate":
@@ -494,3 +535,57 @@ def test_every_documented_key_reaches_the_agent(role, key, tmp_path, monkeypatch
     asyncio.run(run_fn(cwd=None, **{**data, key: value}))
     kwargs = repr({k: v for k, v in got.items() if k != "prompt"})
     assert token in got["prompt"] or token in kwargs, f"{role}: documented key `{key}` never reaches the agent"
+
+
+# --- Report Writer and Report Reader --------------------------------------------
+
+
+def test_writer_prompt_embeds_digest_and_example(tmp_path, monkeypatch):
+    _, run_fn, data, _ = _requests(tmp_path)["report_writer"]
+    got = _capture(monkeypatch, report_writer)
+    asyncio.run(run_fn(cwd=None, **data))
+    assert '"c_cccc"' in got["prompt"]
+    assert Path(data["example_path"]).read_text()[:40] in got["prompt"]
+    assert "Revision pass" not in got["prompt"]  # the first pass has no reader notes
+
+
+def test_writer_revision_pass_names_the_reader_notes(tmp_path, monkeypatch):
+    _, run_fn, data, _ = _requests(tmp_path)["report_writer"]
+    notes = tmp_path / "reader_notes.md"
+    notes.write_text("### Factual errors\nNone.\n")
+    got = _capture(monkeypatch, report_writer)
+    asyncio.run(run_fn(cwd=None, **data, reader_notes_path=str(notes)))
+    assert "Revision pass" in got["prompt"] and str(notes) in got["prompt"]
+
+
+def test_writer_missing_digest_is_an_agent_error(tmp_path, monkeypatch):
+    _, run_fn, data, _ = _requests(tmp_path)["report_writer"]
+    _capture(monkeypatch, report_writer)
+    with pytest.raises(RuntimeError, match="digest_path"):
+        asyncio.run(run_fn(cwd=None, **{**data, "digest_path": str(tmp_path / "nope.json")}))
+
+
+def test_reader_gets_builder_warnings(tmp_path, monkeypatch):
+    _, run_fn, data, _ = _requests(tmp_path)["report_reader"]
+    got = _capture(monkeypatch, report_reader)
+    asyncio.run(run_fn(cwd=None, **data))
+    assert "- unmatched number 37 on line 12" in got["prompt"]
+    assert '"c_cccc"' in got["prompt"] and data["page_path"] in got["prompt"]
+    got = _capture(monkeypatch, report_reader)
+    asyncio.run(run_fn(cwd=None, **{**data, "warnings": []}))
+    assert "unmatched number" not in got["prompt"]
+
+
+@pytest.mark.parametrize("role", ["report_writer", "report_reader"])
+def test_report_roles_are_read_only_and_denied_lead_manuals_and_requests(role, tmp_path, monkeypatch):
+    """The label map and verdicts are denied by the runner to every role (test_runner_isolation)."""
+    module, run_fn, data, _ = _requests(tmp_path)[role]
+    got = _capture(monkeypatch, module)
+    asyncio.run(run_fn(cwd=None, **data))
+    restricted = got["restricted_files"]
+    assert got["allowed_tools"] == ["Read", "Glob", "Grep"]
+    assert set(got["disallowed_tools"]) == {"Edit", "Write", "Bash", "WebSearch", "WebFetch"}
+    assert got["memory_file"] is None
+    assert runner.INVESTIGATION_REQUESTS in restricted and ".claude/docs/investigator/" in restricted
+    # The contracts and the feedback reference stay readable.
+    assert not any("interface_contract" in p or "report_reader_feedback" in p for p in restricted)

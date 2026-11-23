@@ -70,6 +70,8 @@ CONTRACTS = {
     "explorer": ".claude/docs/contracts/explorer_interface_contract.md",
     "executor": ".claude/docs/contracts/executor_interface_contract.md",
     "analyst": ".claude/docs/contracts/analyst_interface_contract.md",
+    "report_writer": ".claude/docs/contracts/report_writer_interface_contract.md",
+    "report_reader": ".claude/docs/contracts/report_reader_interface_contract.md",
 }
 OPTIONAL_MARK = re.compile(r"\s*\*\(only if applicable\)\*\s*$")
 

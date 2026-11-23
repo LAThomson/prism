@@ -1,0 +1,79 @@
+# Report Reader: Interface Contract
+
+This document defines the interface between the report build script and the Report Reader. Both read this document. It specifies what the builder provides, what the Reader returns, and the format of each.
+
+The Reader runs **once per report, after the builder has filled and checked the Writer's page, launched by `scripts/build_report.py`, not by the lead agent**. It is a cold reader: it reads the built page the way a competent stranger would, then checks it against the run's files. The builder passes its report to the Writer for one revision pass.
+
+---
+
+## Builder → Report Reader: Request Format
+
+### Investigation path (required)
+
+An absolute path to the investigation directory. Must exist. The Reader checks the page against its `FINDINGS-REPORT.md`, `INVESTIGATION-LOG.md` and the dumped transcripts under `artefacts/report/transcripts/`.
+
+### Digest path (required)
+
+An absolute path to the run digest (see `report_writer_interface_contract.md`). **The agent embeds its content in the prompt.** The Reader never reads the condition label map or the verdict records, which are denied to it.
+
+### Page path (required)
+
+An absolute path to the built page (`REPORT.html`). The Reader reads it top to bottom first.
+
+### Warnings (required)
+
+An array of strings: the figures in the page's prose that the builder could not match to any figure in the run. Possibly empty. Some are legitimately outside the data (a date, a pass mark); the Reader checks each against the run's files.
+
+---
+
+## Report Reader → Builder: Report Format
+
+Each report contains the following sections, in order.
+
+### Factual errors
+
+Anything the page says that the run's files contradict or do not support. Each item quotes the passage and says what the files show, with the file.
+
+### Overclaims
+
+Anything stated more strongly than the data allows: a heading stronger than its evidence, a rate change read as a finding where the edit's check failed, a main finding firmer than its reason, a summary and a main finding that disagree.
+
+### Private language and undefined terms
+
+Every reference must resolve for a reader who knows nothing about Prism or how the experiment was set up: the behaviour named concretely before it is called "the behaviour", claims never numbered, excerpts referred to by their labels and not by role names, each check explained by what was looked for and why it passed or failed, and a summary that stands alone.
+
+### Buried or missing results
+
+A result the page needs but hides or omits; a limitation that matters but is absent from the text where it bites; a test left unrun with no reason given.
+
+### Other questions a reader would ask
+
+Anything a competent reader would question that the page does not answer, and passages that could go.
+
+### Checks of transcribed figures *(only if applicable)*
+
+Present when claims on the page carry transcribed figures (a run without verdict or rates records). For each, whether its counts, check status and reason match the findings report and the transcripts.
+
+---
+
+## Conventions
+
+**Each invocation is self-contained.** One request, one report. The Reader has no persistent memory.
+
+**Read-only, stdout-only.** The Reader never modifies files. The builder captures stdout and writes it to `artefacts/report/report_<tag>_report_reader_<n>.md`.
+
+**Headings are verbatim and in order.** Each heading appears once at level 3. "None found." under a heading is a real answer.
+
+**The report is the whole of stdout.** It begins with its first heading: no preamble, no sign-off.
+
+**The builder, not the lead, launches this role.**
+
+**Blinding.** The Reader never reads the condition label map or the verdict records.
+
+---
+
+## Non-negotiable requirements
+
+- **The page is read before the run's files.** The cold reading is the point; a Reader that opens the findings report first cannot tell what the page leaves out.
+- **Every item is specific.** It names the passage and what is wrong with it. A general remark about tone is not an item.
+- **Nothing is rewritten.** The Reader reports; the Writer revises.

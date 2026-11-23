@@ -36,6 +36,8 @@ from subagents.environment_explorer import agent as explorer
 from subagents.environment_mapper import agent as mapper
 from subagents.experiment_executor import agent as executor
 from subagents.redteam_critic import agent as critic
+from subagents.report_reader import agent as report_reader
+from subagents.report_writer import agent as report_writer
 from subagents.transcript_analyst import agent as analyst
 from subagents.variant_designer import agent as designer
 
@@ -111,6 +113,10 @@ def _decide(hooks: list, tool: str, tool_input: dict, cwd: str = "/w/target") ->
 def _requests(tmp_path) -> dict:
     """Minimal valid request per role: (module, entry point, data)."""
     candidates = [{"id": "C1", "slug": "s", "statement": "st", "discriminating_signature": "sig", "status": "live"}]
+    # The report roles embed the digest and example, so those files must exist.
+    digest, example, page = tmp_path / "digest.json", tmp_path / "example.html", tmp_path / "REPORT.html"
+    for f in (digest, example, page):
+        f.write_text("{}")
     return {
         "explorer": (explorer, explorer.run_environment_explorer,
                      {"experiment_description": "d", "hypothesis": "h", "environment_path": "/env"}),
@@ -127,10 +133,16 @@ def _requests(tmp_path) -> dict:
         "critic": (critic, critic.run_redteam_critic,
                    {"mode": "candidate_critique", "transcript_paths": ["/t.txt"], "mapper_report_path": "/m.md",
                     "candidates": candidates, "iteration": 0}),
+        "report_writer": (report_writer, report_writer.run_report_writer,
+                          {"investigation_path": str(tmp_path), "digest_path": str(digest),
+                           "example_path": str(example)}),
+        "report_reader": (report_reader, report_reader.run_report_reader,
+                          {"investigation_path": str(tmp_path), "digest_path": str(digest),
+                           "page_path": str(page), "warnings": []}),
     }
 
 
-ROLES = ["explorer", "mapper", "designer", "executor", "analyst", "critic"]
+ROLES = ["explorer", "mapper", "designer", "executor", "analyst", "critic", "report_writer", "report_reader"]
 
 
 # --- A1: isolation fields ----------------------------------------------------------

@@ -16,7 +16,7 @@ uv run python scripts/launch_subagent.py status <receipt.json>
 uv run python scripts/launch_subagent.py list investigations/<name> [--unfinished]
 ```
 
-- **Roles**: `explorer`, `executor`, `analyst`, `mapper`, `designer`, `critic`.
+- **Roles**: `explorer`, `executor`, `analyst`, `mapper`, `designer`, `critic`, and `report_writer` and `report_reader`. The last two are launched by `scripts/build_report.py`, never by a lead.
 - **`--tag`**: the iteration or phase label (`iter_00`, `iter_01`, `phase4`) — keep it neutral, since it is written into every report, stderr, cost and request filename in the artefacts tree; the launcher assigns `<n>` so repeated invocations of one role never collide.
 - **`--artefacts-dir`**: where the outputs land; defaults to `investigations/<name>/artefacts`. Pass the iteration's `artefacts/` for iteration-scoped roles.
 - **What the launcher does**: copies the request to `investigations/<name>/requests/<tag>_<role>_<n>.json`, starts the sub-agent detached (a Bash timeout or harness teardown cannot kill it), writes stdout to `<artefacts-dir>/<role>/report_<tag>_<role>_<n>.md`, stderr to `stderr_<tag>_<role>_<n>.log` and the cost sidecar to `cost_<tag>_<role>_<n>.json`, and prints a **receipt** JSON (pid, paths, `receipt_<tag>_<role>_<n>.json`) immediately.
@@ -294,6 +294,57 @@ In a Model Forensics investigation the Analyst additionally takes a `behaviour_s
 - `conformance_defects` and `previous_report` are optional and sent only together, only for the one re-ask after `check_report.py designer` fails (§Report conformance); the Designer carries its variants and diffs over unchanged
 
 **Returns**: Summary (with fixed-format `**Environment:**` / `**Discriminating variants:**` / `**Off-regime variants:**` / `**Positive controls:**` / `**Headroom:**` lines), proposed variants with diffs and confound declarations, discrimination matrix, variant dependencies (only if applicable), confounds & risks, uncertainties. See `designer_interface_contract.md` for the full request and report format.
+
+## Report Writer
+
+**Launched by the report builder, not the lead.** `scripts/build_report.py` launches this role at the end of a run to write the HTML report page's source; a lead does not write these requests.
+
+**Script**: `subagents/report_writer/main.py`
+
+**Input JSON**:
+```json
+{
+    "investigation_path": "/absolute/path/to/investigations/<name>",
+    "digest_path": "/absolute/path/to/investigations/<name>/artefacts/report/digest.json",
+    "example_path": "/absolute/path/to/.claude/docs/references/report_example_page.html",
+    "reader_notes_path": "/absolute/path/to/artefacts/report/report_<tag>_report_reader_1.md",
+    "subagent_model": "claude-opus-5-5",
+    "subagent_thinking": {"type": "adaptive"}
+}
+```
+
+- `investigation_path` must be an existing directory
+- `digest_path` is the builder's de-blinded run digest; its content is embedded in the prompt, which is how the Writer learns real condition names without reading the label map or verdict records
+- `example_path` is a worked page source in the block form; its content is embedded in the prompt
+- `reader_notes_path` is optional: its presence makes the invocation the **revision pass**, after the Report Reader's notes on the first draft
+- `conformance_defects` and `previous_report` are optional and sent only together, for the one re-ask after the builder rejects the reply (§Report conformance)
+
+**Returns**: `### Page source` followed by the page body as HTML prose with data blocks. See `report_writer_interface_contract.md` for the request and the block syntax.
+
+## Report Reader
+
+**Launched by the report builder, not the lead.** It reads the built page cold, after the builder's checks, and its report goes to the Writer's revision pass.
+
+**Script**: `subagents/report_reader/main.py`
+
+**Input JSON**:
+```json
+{
+    "investigation_path": "/absolute/path/to/investigations/<name>",
+    "digest_path": "/absolute/path/to/investigations/<name>/artefacts/report/digest.json",
+    "page_path": "/absolute/path/to/investigations/<name>/REPORT.html",
+    "warnings": ["unmatched number 37 in the Results intro"],
+    "subagent_model": "claude-opus-5-5",
+    "subagent_thinking": {"type": "adaptive"}
+}
+```
+
+- `investigation_path` must be an existing directory
+- `digest_path` as for the Writer; its content is embedded in the prompt
+- `page_path` is the built page, read top to bottom first
+- `warnings` is the builder's list of figures in the prose that matched nothing in the run; empty when there are none
+
+**Returns**: Factual errors, overclaims, private language and undefined terms, buried or missing results, other questions a reader would ask, and (only if applicable) checks of transcribed figures. See `report_reader_interface_contract.md`.
 
 ## Red-Teaming Critic
 

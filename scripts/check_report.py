@@ -28,7 +28,8 @@ Text before the first heading is reported as a warning, not a defect: the
 contracts forbid it, but both lead agents read a report structurally from its
 first heading, and a re-ask for a preamble alone would waste an invocation.
 
-Roles covered — all six: ``critic`` (modes ``candidate_critique``,
+Roles covered — all eight (the last two are the HTML-report roles
+``report_writer`` and ``report_reader``, checked by the report builder): ``critic`` (modes ``candidate_critique``,
 ``diff_review``, ``prediction``; ``--mode`` required), ``mapper``,
 ``designer``, ``explorer``, ``executor``, and ``analyst`` (base contract by
 default; ``--forensic`` adds the Model Forensics addendum's two top-level
@@ -191,6 +192,19 @@ ROLE_HEADINGS: dict[str, dict[str | None, tuple[str, ...]]] = {
             ANALYST_BASE_HEADINGS, ANALYST_FORENSIC_ANCHOR, ANALYST_FORENSIC_ADDITIONS
         ),
     },
+    # The two HTML-report roles, launched by the report builder rather than a
+    # lead; the builder runs this check on their replies too.
+    "report_writer": {None: ("Page source",)},
+    "report_reader": {
+        None: (
+            "Factual errors",
+            "Overclaims",
+            "Private language and undefined terms",
+            "Buried or missing results",
+            "Other questions a reader would ask",
+            "Checks of transcribed figures",
+        )
+    },
 }
 
 # Fixed level-4 sub-headings inside a section, matched by prefix because they
@@ -208,7 +222,7 @@ SUBSECTION_PREFIXES: dict[str, dict[str, tuple[str, ...]]] = {
 
 # Headings the contracts mark *(only if applicable)*: allowed in position,
 # not required.
-OPTIONAL_HEADINGS: frozenset[str] = frozenset({"Variant Dependencies"})
+OPTIONAL_HEADINGS: frozenset[str] = frozenset({"Variant Dependencies", "Checks of transcribed figures"})
 
 # All contracts specify level-3 headings for report sections.
 SECTION_LEVEL = 3
