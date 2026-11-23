@@ -129,6 +129,8 @@ FORENSIC_ONLY_TERMS = (
     "Forensic mode",
     "analyst_forensic_addendum",
     "reference transcript",
+    "rates_measures",
+    "Requested Measures",
 )
 
 

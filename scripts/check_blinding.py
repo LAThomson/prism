@@ -42,8 +42,9 @@ What blocks
 * A condition name recorded in a header (``metadata.condition`` / ``cond:`` tag)
   that is not one of the label map's opaque ids — the map did not record it, so
   nothing can vouch that it is opaque.
-* A real name anywhere else in a whole Analyst request, key or value (topic,
-  behaviour spec, construal checks, requested measure names). Role words are not checked there: a behaviour
+* A real name anywhere else in a whole Analyst request (topic, behaviour spec,
+  construal checks), including the lead-chosen measure names that are the
+  keys of ``rates_measures``. Role words are not checked there: a behaviour
   description may legitimately say "control".
 * A source whose ``.eval`` headers all fail to read (fail closed: unverified).
 * A transcript-source ``.eval`` that **is the original episode**: the same
@@ -714,11 +715,13 @@ def check(label_map_path: str, source_path: str) -> tuple[list[Finding], list[st
             block("label", label, label, tok, label)
 
     # --- Channel: the rest of the request (real names only — a behaviour
-    # description may legitimately say "control"). Keys are searched as well
-    # as values: `rates_measures` keys are names the lead chose and the
-    # Analyst reads.
+    # description may legitimately say "control"). The measure names under
+    # `rates_measures` are keys the lead chose and the Analyst reads, so they
+    # are searched too; fixed field names are not, or a condition sharing one's
+    # name would block every request.
     for key, value in request_strings:
-        for tok in find_tokens(f"{key} {value}", real_tokens):
+        name = key.split(".", 1)[1] if key.startswith("rates_measures.") else ""
+        for tok in find_tokens(f"{name} {value}", real_tokens):
             block("request", "-", f"request field {key}", tok, value[:120])
 
     # --- Channel 1: path components and symlink targets ---

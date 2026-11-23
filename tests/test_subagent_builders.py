@@ -538,6 +538,9 @@ def test_every_documented_key_reaches_the_agent(role, key, tmp_path, monkeypatch
     if role == "critic":
         mode = next((m for m, ks in _critic_mode_keys().items() if key in ks), "candidate_critique")
         data = _critic_base(mode, tmp_path)
+    if role == "analyst" and key == "rates_measures":
+        # A forensic-only field: rejected without the mode switch
+        data = {**data, "behaviour_spec": {"description": "b", "grader_dir": "/g"}}
     value, token = _sentinel(key, tmp_path)
     got = _capture(monkeypatch, module)
     asyncio.run(run_fn(cwd=None, **{**data, key: value}))

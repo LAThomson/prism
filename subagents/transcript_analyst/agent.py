@@ -262,8 +262,8 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
         ``transcript_source``. Optional: ``scanning_model``, ``constraints``,
         ``construal_checks`` (Orchestrator mode), ``behaviour_spec`` (forensic
         mode), ``artefacts_dir``, ``rates_file`` (where to write the standard
-        rates file), ``rates_measures`` (``{name: neutral description}`` of
-        measures the rates file must carry), ``execution_notes`` (both modes: non-directional
+        rates file), ``rates_measures`` (forensic mode only: ``{name: neutral
+        description}`` of measures the rates file must carry), ``execution_notes`` (both modes: non-directional
         execution facts — retries, attrition, exclusions), ``long_transcripts``
         (``"auto"`` by default, ``"on"`` or ``"off"``), the re-ask pair ``conformance_defects`` +
         ``previous_report`` (see `runner.reask_section`), and the shared
@@ -360,11 +360,19 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
             f"Write the standard rates file (contract §Rates file) to `{data['rates_file']}`."
         )
 
-    # The measures the lead's pre-registration is scored on, by neutral name
-    # and description: the verdict record names them exactly, so each must be
-    # in the rates file under that name. A wrong shape is rejected, not dropped.
+    # Forensic mode only: the measures the Diagnostician's pre-registration is
+    # scored on, by neutral name and description, so the verdict record can
+    # name them exactly. In Orchestrator mode a named construct would breach
+    # the neutral-topic firewall, so the field is rejected there (as a
+    # top-level construal check set is in forensic mode), and a wrong shape is
+    # rejected rather than dropped.
     requested = data.get("rates_measures")
     if requested is not None:
+        if not data.get("behaviour_spec"):
+            raise RuntimeError(
+                "Transcript analyst: rates_measures is forensic-mode only and needs behaviour_spec; "
+                "in Orchestrator mode the rates file carries the analyst's own scanners"
+            )
         if not (
             isinstance(requested, dict)
             and requested
@@ -377,7 +385,7 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
             "## Requested Measures\n\n"
             f"```json\n{json.dumps(requested, indent=2)}\n```\n\n"
             "Include each of these in the rates file under exactly this name, with this description "
-            "(contract §Rates file): use a scanner of your own that measures it, or build and validate "
+            "(addendum §Requested measures): use a scanner of your own that measures it, or build and validate "
             "one for it, and report it like any other scanner. They say what to count, never what to expect."
         )
 

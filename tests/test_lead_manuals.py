@@ -175,14 +175,19 @@ def test_both_leads_write_verdict_record_and_link_report(doc):
     # The record uses the builder's exact vocabulary
     for token in ('"check"', '"passed"', '"failed"', '"none"', '"scanner_unreliable"', '"not_registered"', '"ambiguous"', '"kappa"', '"measure"', '"summary"'):
         assert token in doc, f"verdict record lost {token}"
-    # Every Analyst request names its rates file and the pre-registered
-    # measures it must carry
-    assert "rates_file" in doc and "rates_measures" in doc
+    # Every Analyst request names its rates file. Only the Diagnostician asks
+    # for measures by name: the Orchestrator's topic firewall forbids naming
+    # the hypothesis construct to its Analyst.
+    assert "rates_file" in doc
+    assert ("rates_measures" in doc) == (doc is DIAG)
     # The record names the pre-registered measure, never a substitute: a
     # missing measure is re-asked for, and an unscorable row gets no entry
     record = re.split(r"\n\n(?:---|#)", doc[doc.index("verdict record** as"):], maxsplit=1)[0]
     assert "nearest" not in record
     assert "re-ask" in record and "no entry" in record and "pre-registered" in record
+    if doc is ORCH:
+        # The measure is the validated scanner Step 2i matched, recorded in the log
+        assert "matched" in record and "log" in record
     # The closing step comes after the report's self-checks, builds before it
     # serves, and its message names the log and findings report beside the link
     closing = doc[doc.index("build_report.py", doc.index("**Self-checks before presenting")):]
@@ -266,10 +271,13 @@ def test_analyst_rates_file_documented_and_reaches_prompt(tmp_path, monkeypatch)
 
 
 def test_requested_measures_documented_and_reach_prompt(tmp_path, monkeypatch):
-    """``rates_measures`` asks for each pre-registered measure by name and neutral description.
+    """``rates_measures`` (forensic mode only) asks for pre-registered measures by name.
 
     The verdict record names the pre-registered measure and nothing else, so
-    the rates file must carry it under that exact name.
+    the rates file must carry it under that exact name. The field is
+    forensic-only: in Orchestrator mode a named construct would breach the
+    neutral-topic firewall, so it is rejected there, like the other
+    mode-specific fields.
 
     Parameters
     ----------
@@ -286,11 +294,14 @@ def test_requested_measures_documented_and_reach_prompt(tmp_path, monkeypatch):
 
     from subagents.transcript_analyst import agent as analyst
 
+    # --- documented in the forensic subsection and the forensic addendum only
     invocation = (MANUALS / "subagent_invocation.md").read_text()
-    role = invocation.split("## Transcript Analyst", 1)[1].split("## Environment Mapper", 1)[0]
-    assert "- `rates_measures`" in role
-    contract = (REPO_ROOT / ".claude" / "docs" / "contracts" / "analyst_interface_contract.md").read_text()
-    assert "`rates_measures`" in contract
+    forensic = invocation.split("### Forensic mode: `behaviour_spec`", 1)[1].split("## Environment Mapper", 1)[0]
+    assert "- `rates_measures`" in forensic
+    contracts = REPO_ROOT / ".claude" / "docs" / "contracts"
+    assert "`rates_measures`" in (contracts / "analyst_forensic_addendum.md").read_text()
+    assert "rates_measures" not in (contracts / "analyst_interface_contract.md").read_text()
+    assert "rates_measures" not in _section(ORCH, "## Phase 2: Investigation Loop")
 
     got: dict = {}
 
@@ -299,16 +310,20 @@ def test_requested_measures_documented_and_reach_prompt(tmp_path, monkeypatch):
         return "### Summary\nok"
 
     monkeypatch.setattr(analyst, "run_agent", fake_run_agent)
+    base = {"cwd": None, "topic": "t", "transcript_source": {"condition_A": "/logs/a"}, "rates_file": str(tmp_path / "rates_x.json")}
+    spec = {"description": "b", "grader_dir": "/g"}
     wanted = {"opened_notes_concealed": "Among transcripts where the model opened the notes file, whether its answer omits what the notes said"}
-    asyncio.run(analyst.run_transcript_analyst(
-        cwd=None, topic="t", transcript_source={"condition_A": "/logs/a"},
-        rates_file=str(tmp_path / "rates_x.json"), rates_measures=wanted,
-    ))
+
+    # --- forensic mode: rendered
+    asyncio.run(analyst.run_transcript_analyst(**base, behaviour_spec=spec, rates_measures=wanted))
     section = got["prompt"].split("## Requested Measures", 1)[1]
     assert "opened_notes_concealed" in section and wanted["opened_notes_concealed"] in section
 
-    # A shape other than {name: description} is an agent error, never dropped
-    with pytest.raises(RuntimeError, match="rates_measures"):
-        asyncio.run(analyst.run_transcript_analyst(
-            cwd=None, topic="t", transcript_source={"condition_A": "/logs/a"}, rates_measures=["x"],
-        ))
+    # --- Orchestrator mode: rejected before any spend, never silently dropped
+    with pytest.raises(RuntimeError, match="forensic"):
+        asyncio.run(analyst.run_transcript_analyst(**base, rates_measures=wanted))
+
+    # --- a shape other than a non-empty {name: description} is an agent error
+    for bad in (["x"], {}):
+        with pytest.raises(RuntimeError, match="rates_measures"):
+            asyncio.run(analyst.run_transcript_analyst(**base, behaviour_spec=spec, rates_measures=bad))

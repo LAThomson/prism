@@ -159,6 +159,16 @@ def test_real_name_as_a_requested_measure_name_blocks(tmp_path, capsys):
     assert "[request]" in out and "rates_measures.leverage_prohibition_rate" in out
 
 
+def test_fixed_request_field_names_never_block(tmp_path, capsys):
+    # Only the lead's own measure names are searched as keys: a condition that
+    # happens to share a fixed field's name must not block every request.
+    data = {"topic": "t", "transcript_source": _opaque_layout(tmp_path), "constraints": {"limit": 5}}
+    p = tmp_path / "req.json"
+    p.write_text(json.dumps(data))
+    code, out = _run(capsys, _map(tmp_path, {VAR: "limit", CTL: "constraints"}), str(p))
+    assert code == 0, out
+
+
 # --- One leaky fixture per channel ---
 
 
