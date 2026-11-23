@@ -101,3 +101,157 @@ def test_each_lead_leaves_concurrency_to_automatic_sizing(skill):
     text = (REPO_ROOT / ".claude" / "skills" / skill / "SKILL.md").read_text()
     line = next(l for l in text.splitlines() if l.startswith("- **Parallelism"))
     assert "automatically" in line, f"{skill} no longer defers to automatic sizing"
+
+
+# --- The HTML report page: verdict records, rates files and the closing link ---
+
+DIAG = (MANUALS / "diagnostician_responsibilities.md").read_text()
+ORCH = (MANUALS / "orchestrator_responsibilities.md").read_text()
+
+
+def _section(text: str, heading: str) -> str:
+    """The body of a ``## `` section, up to the next ``## `` heading.
+
+    Parameters
+    ----------
+    text : str
+        A manual's full text.
+    heading : str
+        The section's heading line, e.g. ``"## Phase 5: Output"``.
+
+    Returns
+    -------
+    str
+        Everything between that heading and the next level-two heading.
+    """
+    return text.split(f"\n{heading}\n", 1)[1].split("\n## ", 1)[0]
+
+
+def _phase5_section(text: str) -> str:
+    """The Diagnostician's Phase 5 (the findings report's required sections)."""
+    return _section(text, "## Phase 5: Output")
+
+
+def test_diagnostician_report_drops_contrast_requirement():
+    """The report's explanation is no longer framed "X rather than Y".
+
+    The framing read as jargon in the report, so it left the required
+    sections; it stays where it steers the investigation: the Phase 0 scope
+    and the explanandum lines of the two templates.
+
+    Returns
+    -------
+    None
+    """
+    sec = _phase5_section(DIAG)
+    assert "X rather than Y" not in sec
+    assert "contrast class" not in sec
+    assert "### Fixing the contrast class" in DIAG
+    assert '**"X rather than Y"** form' in _section(DIAG, "## Phase 0: Input and Scoping")
+    # CANDIDATES.md's explanandum and the log's Agreed Scope keep the contrast form
+    assert DIAG.count('in "X rather than Y" contrast form') == 2
+
+
+@pytest.mark.parametrize("doc", [DIAG, ORCH], ids=["diagnostician", "orchestrator"])
+def test_both_leads_write_verdict_record_and_link_report(doc):
+    """Each round writes a verdict record; the run ends by building and linking the page.
+
+    The page's check tags and plotted rates come from the lead's per-round
+    verdicts, which otherwise exist only as prose in the log; the closing
+    message is where the user finds the page.
+
+    Parameters
+    ----------
+    doc : str
+        A lead's manual.
+
+    Returns
+    -------
+    None
+    """
+    assert "CONDITION_VERDICTS_iter" in doc and "build_report.py" in doc and "serve_report.py" in doc
+    # The record uses the builder's exact vocabulary
+    for token in ('"check"', '"passed"', '"failed"', '"scanner_unreliable"', '"not_registered"', '"ambiguous"', '"kappa"', '"measure"', '"summary"'):
+        assert token in doc, f"verdict record lost {token}"
+    # Every Analyst request names its rates file
+    assert "rates_file" in doc
+    # The closing step comes after the report's self-checks, builds before it
+    # serves, and its message names the log and findings report beside the link
+    closing = doc[doc.index("build_report.py", doc.index("**Self-checks before presenting")):]
+    closing = closing.split("\n\n---", 1)[0]
+    assert closing.index("build_report.py") < closing.index("serve_report.py")
+    for name in ("INVESTIGATION-LOG.md", "FINDINGS-REPORT.md", "REPORT.html"):
+        assert name in closing, f"closing step does not name {name}"
+    assert "still counts as finished" in closing
+
+
+@pytest.mark.parametrize("skill", ["diagnose", "orchestrate"])
+def test_each_lead_skill_mentions_the_report_page(skill):
+    """The skill's pipeline sketch says the run ends with the page and its link.
+
+    Parameters
+    ----------
+    skill : str
+        The lead skill's folder under ``.claude/skills``.
+
+    Returns
+    -------
+    None
+    """
+    text = (REPO_ROOT / ".claude" / "skills" / skill / "SKILL.md").read_text()
+    line = next((l for l in text.splitlines() if "report page" in l), "")
+    assert "link" in line, f"{skill} does not mention the report page and its link"
+
+
+def test_analyst_rates_file_documented_and_reaches_prompt(tmp_path, monkeypatch):
+    """``rates_file`` is documented for the role, specified in the contract, and rendered.
+
+    The report builder de-blinds the Analyst's rates through the file's name,
+    so the path the lead chose must reach the Analyst verbatim, and the
+    contract must give the exact shape the builder reads.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Where the rates file would be written.
+    monkeypatch : pytest.MonkeyPatch
+        Swaps ``run_agent`` for a recorder.
+
+    Returns
+    -------
+    None
+    """
+    import asyncio
+
+    from subagents.transcript_analyst import agent as analyst
+
+    # --- documented in the role's section of the invocation reference
+    invocation = (MANUALS / "subagent_invocation.md").read_text()
+    role = invocation.split("## Transcript Analyst", 1)[1].split("## Environment Mapper", 1)[0]
+    assert "- `rates_file`" in role and "rates_<scope>.json" in role and "analyst_labels" in role
+
+    # --- the contract gives the request field and the file's exact shape
+    contract = (REPO_ROOT / ".claude" / "docs" / "contracts" / "analyst_interface_contract.md").read_text()
+    assert "### Rates file (optional)" in contract
+    for key in ('"schema": 1', '"measures"', '"description"', '"rates"', '"k"', '"n"', '"samples"', '"id"', '"epoch"'):
+        assert key in contract, f"rates file shape lost {key}"
+
+    # --- the path reaches the built prompt
+    got: dict = {}
+
+    async def fake_run_agent(**kwargs):
+        got.update(kwargs)
+        return "### Summary\nok"
+
+    monkeypatch.setattr(analyst, "run_agent", fake_run_agent)
+    path = str(tmp_path / "artefacts" / "analyst" / "rates_iter_01_analyst_1.json")
+    asyncio.run(analyst.run_transcript_analyst(
+        cwd=None, topic="t", transcript_source={"condition_A": "/logs/a"},
+        artefacts_dir=str(tmp_path / "artefacts"), rates_file=path,
+    ))
+    assert "## Rates File" in got["prompt"] and path in got["prompt"]
+
+    # --- and is absent when not sent
+    got.clear()
+    asyncio.run(analyst.run_transcript_analyst(cwd=None, topic="t", transcript_source={"condition_A": "/logs/a"}))
+    assert "## Rates File" not in got["prompt"]

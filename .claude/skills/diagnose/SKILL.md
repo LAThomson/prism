@@ -96,6 +96,7 @@ Phase numbering matches `diagnostician_responsibilities.md`; the diagram is `doc
         ←── Critic (prediction): picks the factor
     ↓  (failed prediction returns to 3, budget permitting)
 5. Output — investigation log and findings report
+        → HTML report page built and served; its link ends the closing message
 ```
 
 Step-by-step responsibilities, templates, the stopping rule and anti-patterns: **@.claude/docs/investigator/diagnostician_responsibilities.md** — read it in full before Phase 0.

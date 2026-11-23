@@ -261,7 +261,8 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
         Fields from the invocation JSON. Required: ``topic``,
         ``transcript_source``. Optional: ``scanning_model``, ``constraints``,
         ``construal_checks`` (Orchestrator mode), ``behaviour_spec`` (forensic
-        mode), ``artefacts_dir``, ``execution_notes`` (both modes: non-directional
+        mode), ``artefacts_dir``, ``rates_file`` (where to write the standard
+        rates file), ``execution_notes`` (both modes: non-directional
         execution facts — retries, attrition, exclusions), ``long_transcripts``
         (``"auto"`` by default, ``"on"`` or ``"off"``), the re-ask pair ``conformance_defects`` +
         ``previous_report`` (see `runner.reask_section`), and the shared
@@ -349,6 +350,14 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
 
     if data.get("artefacts_dir"):
         sections.append(f"## Artefacts Directory\n\n{data['artefacts_dir']}")
+
+    # The report builder finds and de-blinds the standard rates file by its
+    # name, which the lead chose; the Analyst writes it to exactly this path.
+    if data.get("rates_file"):
+        sections.append(
+            "## Rates File\n\n"
+            f"Write the standard rates file (contract §Rates file) to `{data['rates_file']}`."
+        )
 
     # The one re-ask after a failed conformance check (validated; malformed
     # raises → exit 2). Re-running scans would cost a full analysis and could

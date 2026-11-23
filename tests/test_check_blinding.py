@@ -127,6 +127,23 @@ def test_opaque_layout_passes(tmp_path, capsys, whole_request):
     assert "clean (0 warning(s))" in out
 
 
+def test_rates_file_named_after_its_label_scope_stays_clean(tmp_path, capsys):
+    # The lead names the rates file after the invocation's `analyst_labels`
+    # key; that key is not a condition name, so the request stays clean.
+    artefacts = tmp_path / "iterations" / "01_round1" / "artefacts"
+    data = {
+        "topic": "t",
+        "transcript_source": _opaque_layout(tmp_path),
+        "artefacts_dir": str(artefacts),
+        "rates_file": str(artefacts / "analyst" / "rates_iter1_analyst_1.json"),
+    }
+    p = tmp_path / "req.json"
+    p.write_text(json.dumps(data))
+    code, out = _run(capsys, _map(tmp_path), str(p))
+    assert code == 0, out
+    assert "BLOCK" not in out and "WARN" not in out
+
+
 # --- One leaky fixture per channel ---
 
 

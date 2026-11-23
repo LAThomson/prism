@@ -16,6 +16,16 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 - The Transcript Analyst can now handle very long agentic transcripts, in both pipelines. When episodes are too long for a scanner to read whole (by default, a median over about 50 turns or 100k tokens to read), it breaks them into turns with [Transect](https://github.com/AI-Safety-Institute/transect) (arXiv 2610.08364). Its "did this ever happen" scanners then read windows of consecutive turns, optionally only the windows a saved rule selects. Each narrowed scanner reports how much behaviour the narrowing missed, per condition, from at least 30 of its negative episodes read in full, and the cautious end of that miss rate widens its bounds. Two new Summary flags, `[narrowing misses]` and `[narrowing drift]`, mark findings it affects. A new request field, `long_transcripts` (`auto`, `on` or `off`), lets the lead override the decision. Transect runs in its own Python environment, the same for every condition. For each quoted long episode, the Analyst saves a timeline for the reports.
 
+### Changes that can affect findings
+
+- Both lead agents write a short verdict record at the end of each round (`CONDITION_VERDICTS_iter<N>.json`, hidden from sub-agents like the label map): each edited condition's manipulation-check verdict, with its reason when it failed, and the measure its pre-registered prediction was scored on. Until now these judgements lived only in the log's prose.
+- The Transcript Analyst also writes a small standard rates file (`rates_<scope>.json`) with each measure's per-condition counts under its blinded labels, at a path the lead names in a new `rates_file` request field.
+- The Diagnostician's findings report no longer has to state its explanation as "X rather than Y". The contrast still fixes the explanandum in the Phase 0 scope and the ledger.
+
+### Reports
+
+- Each finished run gets an HTML report page, `REPORT.html`, built by `scripts/build_report.py` and checked against the run's own data. `scripts/serve_report.py` serves it beside an Inspect viewer for the run's logs, and the lead ends its closing message with the page's link, next to the paths of the investigation log and findings report. If the build fails, the findings report still stands and the run still counts as finished.
+
 ### Start-up checks
 
 - `scripts/check_keys.py` now warns about three problems that cost a sycophancy run two wasted surveys and a model. These are a key that looks like another provider's (judged from its prefix; no value is ever shown), a direct route whose SDK is missing from the eval repo's environment, and little left on the OpenRouter key (its own limit or its workspace budget, whichever is tighter). `--offline` skips the OpenRouter lookup. Both lead agents now act on these warnings before running anything.

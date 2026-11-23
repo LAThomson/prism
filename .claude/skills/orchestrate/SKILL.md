@@ -73,6 +73,7 @@ Phase 2: Investigation Loop (autonomous, may repeat up to 3 iterations)
     → Explorer → review → apply modifications → Executor → review → translate topic → Analyst → interpret → decide
 Phase 3: Report to User
     → Synthesize findings across iterations, present evidence, suggest next steps
+    → Build and serve the HTML report page; its link ends the closing message
 ```
 
 Step-by-step responsibilities at each phase, edge cases and anti-patterns: **@.claude/docs/investigator/orchestrator_responsibilities.md** — read it in full before Phase 1.
