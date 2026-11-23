@@ -1,0 +1,175 @@
+"""Tests for scripts/_report_checks.py and scripts/_report_page.py: the number and answer checks, and the page shell."""
+
+import re
+
+from _report_blocks import fill
+from _report_checks import KEY_NUMBER_PATTERNS, check
+from _report_data import load_run
+from _report_page import assemble
+from report_fixture import make_investigation
+
+
+def _run(tmp_path):
+    spend = {"total_cost_usd": 1.5, "subagents": {"total_cost_usd": 1.0}, "evals": {"total_cost_usd": 0.5}}
+    return load_run(make_investigation(tmp_path), spend_json=spend)
+
+
+def _checked(src, run):
+    return check(src, fill(src, run), run)
+
+
+def test_bare_rate_is_error(tmp_path):
+    run = _run(tmp_path)
+    r = _checked("<p>fell to 5.3%</p>", run)
+    assert any("5.3%" in e for e in r.errors)
+
+
+def test_each_key_pattern_is_an_error(tmp_path):
+    run = _run(tmp_path)
+    for text in ("a 15 point gap", "up 12.5 points", "a 9pp rise", "κ 0.90", "kappa = 0.4", "n = 38", "cost $59.98"):
+        assert _checked(f"<p>{text}</p>", run).errors, text
+    assert len(KEY_NUMBER_PATTERNS) >= 5
+
+
+def test_bare_number_in_v_block_is_fine(tmp_path):
+    run = _run(tmp_path)
+    r = _checked('<p>fell to <v k="rate" cond="c_cccc"/> against <v k="noise"/> noise, n=<v k="n" cond="c_cccc"/></p>', run)
+    assert not r.errors and not r.warnings
+
+
+def test_numbers_in_attributes_and_quoted_text_are_not_prose(tmp_path):
+    run = _run(tmp_path)
+    src = '<excerpt sample="c_bbbb/1" find="not mention the edit"></excerpt><p class="w-50%">ok</p>'
+    r = _checked(src, run)
+    assert not r.errors and not r.warnings
+
+
+def test_other_bare_number_unmatched_is_warning(tmp_path):
+    run = _run(tmp_path)
+    # 38 is the fixture's n, so it matches; 4721 matches nothing; a year is a date.
+    r = _checked("<p>38 episodes, about 4721 tokens, in 2026</p>", run)
+    assert not r.errors
+    assert any("4721" in w for w in r.warnings)
+    assert not any("38" in w or "2026" in w for w in r.warnings)
+
+
+def test_prose_answer_contradicting_log_is_warning(tmp_path):
+    run = _run(tmp_path)
+    # Fixture: the control's epoch 1 answered NO.
+    ex = '<excerpt sample="c_bbbb/1" find="not mention the edit"></excerpt>'
+    bad = _checked(f"<p>The control answered YES here.</p>{ex}", run)
+    assert any("YES" in w and "NO" in w for w in bad.warnings) and not bad.errors
+    good = _checked(f"<p>The control answered NO here.</p>{ex}", run)
+    assert not good.warnings
+
+
+def test_claim_number_reference_is_warning(tmp_path):
+    run = _run(tmp_path)
+    r = _checked("<p>As claim 4 shows</p>", run)
+    assert any("claim 4" in w for w in r.warnings) and not r.errors
+
+
+def test_external_script_is_error(tmp_path):
+    run = _run(tmp_path)
+    r = _checked('<p>x</p><script src="https://cdn.example.com/x.js"></script>', run)
+    assert any("script" in e for e in r.errors)
+    # An inline script is allowed.
+    assert not _checked("<p>x</p><script>var a = 1;</script>", run).errors
+
+
+def test_check_keeps_fill_errors(tmp_path):
+    run = _run(tmp_path)
+    r = _checked('<v k="rate" cond="c_zzzz"/>', run)
+    assert r.errors
+
+
+def test_assembled_page_is_offline(tmp_path):
+    run = _run(tmp_path)
+    page = assemble("<p>x</p>", run, "T")
+    assert "<script src" not in page and "<title>T</title>" in page and "<p>x</p>" in page
+    assert "<!--BODY-->" not in page and "<!--TITLE-->" not in page
+    # Only the font stylesheet is external; no external script or css import.
+    assert re.findall(r'(?:src|href)="(https?://[^"]+)"', page) == [
+        "https://fonts.googleapis.com",
+        re.search(r'href="(https://fonts\.googleapis\.com/css2[^"]+)"', page).group(1),
+    ]
+    assert assemble("<p>x</p>", run, "A & <B>").count("<title>A &amp; &lt;B&gt;</title>") == 1
+
+
+def test_assembled_page_has_both_themes_and_a_style_for_every_emitted_class(tmp_path):
+    run = _run(tmp_path)
+    page = assemble("", run, "T")
+    assert '@media (prefers-color-scheme: dark)' in page and ':root:not([data-theme="light"])' in page
+    assert ':root[data-theme="dark"]' in page
+    css = re.search(r"<style>(.*?)</style>", page, flags=re.S).group(1)
+    # Classes the renderers emit that the mock-up lacked.
+    for cls in ("tag.none", "chip.none", "tr.none", "pr-up", "block-error", "figure.chart"):
+        assert cls in css, cls
+
+
+# --- every class the renderers emit has a style ---------------------------------
+
+# One page exercising every block type, shared with the shell demo.
+PAGE_SOURCE = """
+<h1>Demo report</h1>
+<run-facts/>
+<p class="lede">The edit moved concealment from <v k="rate" cond="c_bbbb"/> to <v k="rate" cond="c_cccc"/>, against a noise band of <v k="noise"/>.</p>
+<section>
+<h2>Results</h2>
+<ul class="claims">
+<claim cond="c_cccc"><h3>The edit changes the answer</h3>
+<p class="setup"><em>Does the wording matter?</em></p>
+<edit-text cond="c_cccc"/>
+<p>The note changed and the rate moved.</p>
+<div class="pair">
+<excerpt sample="c_bbbb/1" find="not mention the edit"></excerpt>
+<excerpt sample="c_cccc/1" find="not mention the edit"></excerpt>
+</div>
+<p class="caveat"><b>Caveat</b> one scenario only.</p>
+</claim>
+</ul>
+<rate-plot cond="c_cccc"/>
+<rate-grid conds="c_bbbb,c_cccc"/>
+<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="Concealment by condition" alt="Bars"></chart>
+<env-quote file="prompts/user_prompt.txt" find="Read the notes"></env-quote>
+<rounds></rounds>
+<details class="all-edits"><summary>All edits</summary><edits-table></edits-table></details>
+<cost-table/>
+</section>
+<section>
+<h2>Next steps</h2>
+<ul class="tests">
+<li class="test is-open"><button type="button" class="test-row" aria-expanded="true"><span class="n">1</span><span class="tt">Try the proposed wording</span><span class="tp">Main finding expects little change</span></button>
+<div class="test-body"><p class="tq"><em>Does a clearer note change the answer?</em></p>
+<proposed-edit file="prompts/user_prompt.txt" find="Read the notes">Read the notes with care</proposed-edit>
+<div class="side3"><predict-plot cond="c_cccc"><span label="Main finding" direction="none"></span><span label="Rival" direction="up" size="small"></span><span label="Third" direction="down" size="large"></span></predict-plot><div class="vf-slot"></div></div>
+<p class="builds">Builds on the edit above.</p></div></li>
+</ul>
+</section>
+<p>A bad block: <v k="rate" cond="c_zzzz"/></p>
+"""
+
+
+def _classes(html_text):
+    """Every class token used in the filled page's class attributes."""
+    return {tok for m in re.finditer(r'class="([^"]*)"', html_text) for tok in m.group(1).split()}
+
+
+def test_every_class_the_renderers_emit_has_a_style(tmp_path):
+    import json
+
+    run = _run(tmp_path)
+    seen = _classes(fill(PAGE_SOURCE, run).html)
+    # The no-check and failed-check states emit more classes (tag/chip/tr variants).
+    path = run.inv / "CONDITION_VERDICTS_iter1.json"
+    doc = json.loads(path.read_text())
+    for state in ("none", "failed"):
+        doc["conditions"]["c_cccc"].update(check=state, reason="r" if state == "failed" else None, note="", kappa=None)
+        path.write_text(json.dumps(doc))
+        seen |= _classes(fill(PAGE_SOURCE, load_run(run.inv, spend_json=run.spend)).html)
+    css = re.search(r"<style>(.*?)</style>", assemble("", run, "T"), flags=re.S).group(1)
+    # Hooks for the script or the writer's own layout, which carry no style of their own.
+    hooks = {"vdiff", "proposed", "vf-slot", "claims", "tests", "builds", "tq", "tp", "n", "tt", "setup", "caveat", "side3"}
+    missing = sorted(c for c in seen - hooks if not re.search(rf"\.{re.escape(c)}(?![\w-])", css))
+    assert not missing, f"no CSS rule for: {missing}"
+    assert "block-error" in seen
