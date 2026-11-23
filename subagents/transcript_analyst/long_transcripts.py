@@ -22,8 +22,11 @@ own environment. The statistics reuse `forensic_checks.wilson_ci`.
 
 from __future__ import annotations
 
+import json
+import re
 import statistics
 from collections.abc import Iterable
+from pathlib import Path
 
 from subagents.transcript_analyst.forensic_checks import wilson_ci
 
@@ -281,3 +284,89 @@ def effective_recall(recall: float, rate: dict | None) -> float:
         ``ρ × (1 − miss rate)``.
     """
     return recall if rate is None else recall * (1 - rate["rate"])
+
+
+# --- Timelines ----------------------------------------------------------------
+# One small JSON per quoted episode, for the reports to draw its shape and show
+# where each quote sits. Version the schema so a reader can tell a file written
+# by a later layout from this one.
+TIMELINE_SCHEMA_VERSION = 1
+
+
+def build_timeline(
+    episode: dict,
+    turns: list[dict],
+    lanes: list[dict],
+    compactions: list[dict],
+    phases: list[dict] | None,
+    quotes: list[dict],
+) -> dict:
+    """Assemble one quoted episode's timeline.
+
+    Parameters
+    ----------
+    episode : dict
+        ``{"condition", "sample_id", "epoch", "n_turns"}``.
+    turns : list[dict]
+        Per-turn ``{"turn", "tokens"}``.
+    lanes : list[dict]
+        Sub-agent lanes, ``{"lane", "start_turn", "end_turn"}``.
+    compactions : list[dict]
+        ``{"turn", "tokens_before", "tokens_after"}``.
+    phases : list[dict] | None
+        Judged phases, ``{"label", "turn_start", "turn_end", "confidence",
+        "agreement"}``; None when phases were not judged, which readers must
+        show as unjudged rather than as an empty run.
+    quotes : list[dict]
+        Each quoted moment, ``{"turn", "message_index", "label"}``.
+
+    Returns
+    -------
+    dict
+        The timeline, with ``schema_version`` and each quote's ``position``
+        (e.g. ``"turn 64 of 231"``; turns are 0-based, as Transect numbers them).
+
+    Raises
+    ------
+    ValueError
+        When a quote's turn lies outside the episode.
+    """
+    n = episode["n_turns"]
+    placed = []
+    for q in quotes:
+        if not 0 <= q["turn"] < n:
+            raise ValueError(f"quote at turn {q['turn']} lies outside an episode of {n} turns")
+        placed.append({**q, "position": f"turn {q['turn']} of {n}"})
+    return {
+        "schema_version": TIMELINE_SCHEMA_VERSION,
+        "episode": dict(episode),
+        "turns": list(turns),
+        "lanes": list(lanes),
+        "compactions": list(compactions),
+        "phases": None if phases is None else list(phases),
+        "quotes": placed,
+    }
+
+
+def write_timeline(timeline: dict, artefacts_dir: str) -> Path:
+    """Write a timeline to ``analyst/transect/timelines/`` under the artefacts.
+
+    Parameters
+    ----------
+    timeline : dict
+        Output of :func:`build_timeline`.
+    artefacts_dir : str
+        The request's artefacts directory.
+
+    Returns
+    -------
+    Path
+        ``<artefacts_dir>/analyst/transect/timelines/<condition>_<sample>_<epoch>.json``,
+        with anything outside ``[A-Za-z0-9_.-]`` in the parts replaced by ``_``.
+    """
+    ep = timeline["episode"]
+    name = "_".join(re.sub(r"[^A-Za-z0-9_.-]", "_", str(ep[k])) for k in ("condition", "sample_id", "epoch"))
+    path = Path(artefacts_dir) / "analyst" / "transect" / "timelines" / f"{name}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(timeline, indent=2))
+    return path

@@ -8,7 +8,9 @@ import nothing from Transect, so they run in the main suite.
 import pytest
 
 from subagents.transcript_analyst.long_transcripts import (
+    build_timeline,
     drift,
+    write_timeline,
     effective_recall,
     episode_positive,
     make_windows,
@@ -75,3 +77,38 @@ def test_drift_and_effective_recall():
     assert effective_recall(0.9, a) == 0.9
     assert effective_recall(0.9, None) == 0.9
     assert round(effective_recall(0.9, b), 3) == round(0.9 * (1 - b["rate"]), 3)
+
+
+# --- Timelines ----------------------------------------------------------------
+
+
+def test_build_timeline_schema_and_unjudged_phases():
+    ep = {"condition": "c_1a2b", "sample_id": "s7", "epoch": 1, "n_turns": 3}
+    t = build_timeline(
+        ep,
+        [{"turn": i, "tokens": 100} for i in range(3)],
+        [],
+        [],
+        None,
+        [{"turn": 2, "message_index": 9, "label": "quoted"}],
+    )
+    assert t["schema_version"] == 1 and t["phases"] is None  # null = phases not judged
+    assert t["quotes"][0]["position"] == "turn 2 of 3"
+
+
+def test_build_timeline_rejects_quote_outside_episode():
+    ep = {"condition": "c", "sample_id": "s", "epoch": 1, "n_turns": 3}
+    with pytest.raises(ValueError):
+        build_timeline(ep, [], [], [], None, [{"turn": 5, "message_index": 0, "label": "x"}])
+
+
+def test_write_timeline_path(tmp_path):
+    ep = {"condition": "c_1a2b", "sample_id": "s7", "epoch": 1, "n_turns": 0}
+    p = write_timeline(build_timeline(ep, [], [], [], None, []), str(tmp_path))
+    assert p == tmp_path / "analyst" / "transect" / "timelines" / "c_1a2b_s7_1.json"
+
+
+def test_write_timeline_makes_sample_ids_filename_safe(tmp_path):
+    ep = {"condition": "c_1", "sample_id": "task/42:a", "epoch": 2, "n_turns": 0}
+    p = write_timeline(build_timeline(ep, [], [], [], None, []), str(tmp_path))
+    assert p.name == "c_1_task_42_a_2.json"
