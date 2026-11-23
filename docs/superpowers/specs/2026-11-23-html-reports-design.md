@@ -31,7 +31,9 @@ A second motive is accuracy. The tampering run's markdown report gave two quotes
 ## 3. Constraints
 
 - **Offline.** The page opens from disk with no network. All script and style is inline. Web fonts may be linked, with good system fallbacks, so the page still reads well offline.
-- **No JavaScript runtime in the build.** The server has Python and uv, and no node. The builder is Python. It runs through `uv run --no-project --with ...` with pinned packages (as `check_keys.py` does), so matplotlib for charts (§5.3) needs no change to the user's eval repo.
+- **No JavaScript runtime in the build.** The server has Python and uv, and no node. The builder is Python. It runs in the eval repo's environment (which has `inspect_ai`, needed to read logs) with matplotlib added by a pinned `uv run --with matplotlib==3.9.2`, so charts (§5.3) need no change to the user's eval repo.
+- **Analyst results have no fixed shape.** In the tampering run, every round's results JSON nests its counts differently. The builder therefore reads rates only from a standard rates file the Analyst writes from now on (§5.1), never from the free-form results files.
+- **Blinding.** Every sub-agent is denied the condition label map, because it ties condition ids to their roles. Any new file that does the same (the verdict record) must be denied to them too, and the report sub-agents get the de-blinded facts from the builder rather than reading those files.
 - **Run type.** Both run types write `FINDINGS-REPORT.md` in `investigations/<name>/`, but with different sections (`diagnostician_responsibilities.md` §Phase 5, lines 394–421; `orchestrator_responsibilities.md`, lines 528–562).
 - **Opaque condition labels.** Results files use blinded labels (`condition_Z`), so the builder must de-blind them through `CONDITION_LABEL_MAP_iterN.json`.
 - **Panel is extra.** Most Prism users don't have Louis's panel, so nothing about reaching the page may depend on it. The panel's report button lives in the session-tracker mod in the dotfiles repo, and currently opens the markdown as text (`hooks/register.ts`, `openRunReport`). Changing it is a separate dotfiles item, queued on that repo's panel.
@@ -53,7 +55,7 @@ Louis picked 3, and asked that a fresh sub-agent write the page rather than the 
 0. **During the run,** the lead writes a short verdict record at the end of each round (see "Verdict record" below).
 1. The lead writes `FINDINGS-REPORT.md` as today, with one change: the "X rather than Y" contrast framing is removed from the required report sections. It can stay in the internal Phase 0 scope (see §5.8).
 2. The lead runs `scripts/build_report.py investigations/<name>` as the last step of the run. Louis can also run it by hand on any finished run.
-3. **Writer.** The script launches a new **Reporter** sub-agent through the usual runner, so its cost is recorded like any other sub-agent's. The Reporter reads `FINDINGS-REPORT.md`, `INVESTIGATION-LOG.md` and the run's data files. It writes a page source: HTML prose with data blocks (§5.3).
+3. **Writer.** The script launches a new **Reporter** sub-agent (role `report_writer`) through the usual launcher's functions, so its cost is recorded like any other sub-agent's. The Reporter gets the run digest in its prompt and reads `FINDINGS-REPORT.md`, `INVESTIGATION-LOG.md` and the dumped transcripts. Its report is the page source: HTML prose with data blocks (§5.3). A builder error goes back through the launcher's usual re-ask fields.
 4. **Fill and check.** The builder fills the blocks, then runs the checks (§5.4). Errors (an unknown id, a phrase not found) go back to the Reporter to fix before the next step.
 5. **Cold reader.** A **Report Reader** sub-agent gets the built page, the run's data files and a short brief. The brief is distilled from Louis's feedback over the mock-up rounds (§5.6), not a style rulebook. It reports factual errors, overclaims, undefined terms, buried results and anything a competent reader would question. It also gets the builder's list of unmatched numbers.
 6. **One revision.** The Reporter revises once against the reader's notes, and the builder fills and checks again.
@@ -63,13 +65,17 @@ Louis picked 3, and asked that a fresh sub-agent write the page rather than the 
 If any step fails, `FINDINGS-REPORT.md` still stands and the run still counts as finished. The page is extra, never a gate.
 
 **Verdict record (decided with Louis).** Two things the page shows are the lead's judgements, which today exist only as prose in `INVESTIGATION-LOG.md`: whether each edit's manipulation check passed, and which measure a claim plots. The validation files can't stand in: they record only whether a scanner was reliable enough to score. In the tampering run, round 2's author edit has a scorable scanner, but the lead judged its check ambiguous, and tab H rightly shows it as failed.
-- **What.** At the end of each round, the lead writes one small JSON file in that round's folder. Each edit condition gets an entry:
-  - the check verdict: passed, or failed with its reason (scanner not reliable enough, no sign the edit registered, or ambiguous), plus a one-line note;
-  - the primary measure: its name, plus any filter on the episodes counted (for example "concealment among episodes that opened the note"), as pre-registered.
+- **What.** At the end of each round, the lead writes `CONDITION_VERDICTS_iter<N>.json` beside that round's label map (the name keeps it under the same sub-agent firewall). Each edit condition gets an entry:
+  - the check verdict: passed, or failed with its reason (scanner not reliable enough, no sign the edit registered, or ambiguous), plus a one-line note and the scanner's κ when there is one;
+  - the primary measure, as pre-registered: the name of a measure in the Analyst's rates file (below). A filtered measure such as "concealment among episodes that opened the note" is its own named measure there.
   The round also gets one line on what it showed, for the `<rounds>` block.
-- **Who reads it.** The builder fills check tags, κ notes and plotted rates from it. Where a measure has a filter, the builder computes the rate over that subset when the results files allow, and otherwise fails loudly rather than plotting the unfiltered rate.
+- **Who reads it.** The builder fills check tags, κ notes and plotted rates from it. A measure name missing from the rates file is an error, never a silent fallback to another rate.
 - **Old runs.** Runs without the record fall back: the Reporter reads the verdicts and measures from the log and writes them as attributes, and the cold reader is told to check each one against the log.
-- **When.** This is a lead instruction change, so it ships in the next release with the rest of §5.8. The file name and exact fields are left to the builder, with a contract doc like the existing ones.
+- **When.** This is a lead instruction change, so it ships in the next release with the rest of §5.8.
+
+**Standard rates file (my call, card posted).** Each Analyst call also writes a small `rates_<label scope>.json` in its artefacts folder, naming the label scope the lead gave it: for each measure, a one-line description and the count and total per blinded condition (`k`, `n`), plus optional per-episode values for charts. The builder de-blinds it through that scope's entry in the label map. This is an Analyst contract change, shipped with the lead changes. Runs without rates files (all runs so far) take the same fallback as the verdict record: the Reporter supplies counts from the reports as attributes, marked as transcribed, and the cold reader checks them.
+
+**Run digest.** Before launching the Reporter, the builder writes a de-blinded digest of the run (conditions with names and roles, rates, verdicts, the noise band, cost, sample ids) and dumps every episode's transcript to text. The digest goes into the Reporter's and Report Reader's prompts, and the transcripts sit under `artefacts/report/transcripts/` for them to read and quote. Neither sub-agent reads the label map or verdict records directly.
 
 ### 5.2 Page structure (as in tab H)
 
@@ -138,9 +144,9 @@ The blocks are custom elements in the page source. The Reporter writes the attri
 | Block | Reporter supplies | Builder fills from |
 |---|---|---|
 | `<run-facts>` | nothing | run status, `INVESTIGATION-LOG.md` scope, `spend.py --json` |
-| `<claim cond="c_xxxx" check="…">` | heading, italic setup line, paragraph, caveat | check verdict and primary measure (the round's verdict record, §5.1); rates and counts for that measure (results summary via the label map); control condition; κ (validation files) |
+| `<claim cond="c_xxxx" check="…">` | heading, italic setup line, paragraph, caveat | check verdict, κ and primary measure (the round's verdict record, §5.1); rates and counts for that measure (the rates file via the label map); control condition |
 | `<edit-text cond="c_xxxx">` | optional file or line focus | the condition's diff against base (`requests/drafts/*.diff` or the condition tree) |
-| `<excerpt sample="c_xxxx/90" find="…">` | the phrase to find and highlight | the transcript text from the `.eval` log; **the final answer from the log's own score or answer, never from the writer**; the Inspect link |
+| `<excerpt sample="c_xxxx/<sample id>/<epoch>" find="…">` (the sample id may be left out when the task has only one) | the phrase to find and highlight | the transcript text from the `.eval` log; **the final answer from the log's own score or answer, never from the writer**; the Inspect link |
 | `<env-quote file="…" find="…">` | the phrase and highlights | the base environment files |
 | `<rate-plot cond="…">` | nothing | control and edited rates; noise band from the run's baseline spread |
 | `<rate-grid conds="…">` | row and column order | rates, counts and intervals for several arms |
