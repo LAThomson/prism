@@ -25,8 +25,8 @@ async def run_report_reader(cwd: str | None = None, **data: Any) -> str:
         Working directory for the agent. Defaults to the project root.
     **data : Any
         Fields from the invocation JSON. Required: ``investigation_path``,
-        ``digest_path``, ``page_path``, ``warnings`` (the builder's list of
-        figures on the page it could not match to the run). Optional: the
+        ``digest_path``, ``page_path`` (the draft page), ``warnings`` (every
+        warning the builder's checks raised on it). Optional: the
         shared ``subagent_model`` / ``subagent_thinking`` / ``subagent_route`` /
         ``subagent_max_turns`` infrastructure fields.
 
@@ -63,9 +63,11 @@ not to read around it.
 
 ## Builder Warnings
 
-Figures in the page's prose that the builder could not match to any figure in
-the run. Some are legitimately outside the data (a date, a pass mark); check
-each against the run's files.
+Every warning the builder's checks raised on the page: mostly figures in its
+prose that match no figure in the run, and also any claim referred to by
+number or prose stating a final answer an excerpt's log contradicts. Some
+figures are legitimately outside the data (a date, a pass mark); check each
+warning against the run's files.
 
 {listing}
 """

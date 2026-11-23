@@ -321,6 +321,94 @@ def test_cli_reports_a_broken_run_in_one_line(tmp_path, capsys):
     assert log["status"] == "failed"
 
 
+# --- the contracts and docs say what the builder actually does --------------------
+
+CONTRACTS = Path(build_report.SCAFFOLD_ROOT) / ".claude" / "docs" / "contracts"
+INVOCATION = Path(build_report.SCAFFOLD_ROOT) / ".claude" / "docs" / "investigator" / "subagent_invocation.md"
+
+
+def test_reader_contract_matches_the_builders_request(tmp_path, example):
+    """The reader is sent the draft page and every builder warning, as the contract says.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Holds the fixture run.
+    example : Path
+        The stand-in worked example.
+
+    Returns
+    -------
+    None
+    """
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE])
+    build(make_investigation(tmp_path), launcher=stub)
+    (request,) = stub.requests("report_reader")
+    assert request["page_path"].endswith("artefacts/report/draft.html")
+
+    reader = (CONTRACTS / "report_reader_interface_contract.md").read_text()
+    page = reader.split("### Page path (required)", 1)[1].split("###", 1)[0]
+    assert "artefacts/report/draft.html" in page and "REPORT.html" not in page
+    warnings = reader.split("### Warnings (required)", 1)[1].split("---", 1)[0]
+    assert "every warning" in warnings and "claim referred to by number" in warnings and "final answer" in warnings
+    role = INVOCATION.read_text().split("## Report Reader", 1)[1].split("## Red-Teaming Critic", 1)[0]
+    assert "artefacts/report/draft.html" in role and "/REPORT.html" not in role
+    assert "artefacts/report/reader_notes.md" in INVOCATION.read_text()
+
+
+def test_contracts_name_the_launchers_output_paths_and_the_re_asks(tmp_path, example):
+    """Outputs sit in a per-role folder; a pass allows up to two re-asks, not "the one".
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Holds the fixture run.
+    example : Path
+        The stand-in worked example.
+
+    Returns
+    -------
+    None
+    """
+    from subagents.report_writer.agent import REASK_FRAMING
+
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE])
+    inv = make_investigation(tmp_path)
+    build(inv, launcher=stub)
+    reports = sorted(p.relative_to(inv).as_posix() for p in (inv / "artefacts" / "report").rglob("report_report_*.md"))
+    assert reports[0].startswith("artefacts/report/report_reader/") and reports[-1].startswith("artefacts/report/report_writer/")
+
+    writer = (CONTRACTS / "report_writer_interface_contract.md").read_text()
+    reader = (CONTRACTS / "report_reader_interface_contract.md").read_text()
+    assert "`artefacts/report/report_writer/report_<tag>_report_writer_<n>.md`" in writer
+    assert "`artefacts/report/report_reader/report_<tag>_report_reader_<n>.md`" in reader
+    for text in (REASK_FRAMING, writer, INVOCATION.read_text().split("## Report Writer", 1)[1].split("## Report Reader", 1)[0]):
+        assert "one re-ask" not in text
+    assert "up to two" in writer and str(build_report.build.__kwdefaults__["max_fix_rounds"]) == "2"
+
+
+def test_writer_prompt_and_contract_document_counts_measures_and_percentages():
+    """The writer is told about the count block, which measure a bare value reads, and "95%".
+
+    Returns
+    -------
+    None
+    """
+    from subagents.report_writer.system_prompt import SYSTEM_PROMPT
+
+    writer = (CONTRACTS / "report_writer_interface_contract.md").read_text()
+    for doc in (SYSTEM_PROMPT, writer):
+        assert '<v k="rate|k|n|kappa"' in doc or '<v k="k" cond="c_xxxx"/>' in doc
+        assert "verdict" in doc and "claim's measure" in doc and "noise band" in doc
+        assert "95%" in doc
+    assert '<v k="k" cond="c_xxxx"/>' in SYSTEM_PROMPT and "of <v k=\"n\"" in SYSTEM_PROMPT
+
+
+def test_check_report_does_not_claim_the_builder_runs_it():
+    text = (Path(build_report.SCAFFOLD_ROOT) / "scripts" / "check_report.py").read_text()
+    assert "builder runs this check" not in text and "checked by the report builder" not in text
+
+
 def test_symlinked_builder_launches_from_the_target_repo(tmp_path):
     """Run as a live install's symlink, the builder's launcher roots at the target.
 

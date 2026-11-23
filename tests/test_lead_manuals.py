@@ -156,11 +156,14 @@ def test_diagnostician_report_drops_contrast_requirement():
 
 @pytest.mark.parametrize("doc", [DIAG, ORCH], ids=["diagnostician", "orchestrator"])
 def test_both_leads_write_verdict_record_and_link_report(doc):
-    """Each round writes a verdict record; the run ends by building and linking the page.
+    """Each round writes a verdict record; a forensics run ends by building and linking the page.
 
     The page's check tags and plotted rates come from the lead's per-round
     verdicts, which otherwise exist only as prose in the log; the closing
-    message is where the user finds the page.
+    message is where the user finds the page. The builder reads only
+    forensics runs for now (an Orchestrator run's ``iter_NN/`` layout is
+    refused), so only the Diagnostician builds and serves the page; the
+    Orchestrator still writes its records.
 
     Parameters
     ----------
@@ -171,7 +174,8 @@ def test_both_leads_write_verdict_record_and_link_report(doc):
     -------
     None
     """
-    assert "CONDITION_VERDICTS_iter" in doc and "build_report.py" in doc and "serve_report.py" in doc
+    assert "CONDITION_VERDICTS_iter" in doc
+    assert ("build_report.py" in doc and "serve_report.py" in doc) == (doc is DIAG)
     # The record uses the builder's exact vocabulary
     for token in ('"check"', '"passed"', '"failed"', '"none"', '"scanner_unreliable"', '"not_registered"', '"ambiguous"', '"kappa"', '"measure"', '"summary"'):
         assert token in doc, f"verdict record lost {token}"
@@ -188,6 +192,7 @@ def test_both_leads_write_verdict_record_and_link_report(doc):
     if doc is ORCH:
         # The measure is the validated scanner Step 2i matched, recorded in the log
         assert "matched" in record and "log" in record
+        return
     # The closing step comes after the report's self-checks, builds before it
     # serves, and its message names the log and findings report beside the link
     closing = doc[doc.index("build_report.py", doc.index("**Self-checks before presenting")):]
@@ -199,8 +204,11 @@ def test_both_leads_write_verdict_record_and_link_report(doc):
 
 
 @pytest.mark.parametrize("skill", ["diagnose", "orchestrate"])
-def test_each_lead_skill_mentions_the_report_page(skill):
-    """The skill's pipeline sketch says the run ends with the page and its link.
+def test_only_the_forensics_skill_mentions_the_report_page(skill):
+    """The forensics skill's pipeline sketch ends with the page and its link.
+
+    Science-of-evals pages come in a later release (the builder refuses an
+    Orchestrator run), so the Orchestrator's sketch must not promise one.
 
     Parameters
     ----------
@@ -213,7 +221,41 @@ def test_each_lead_skill_mentions_the_report_page(skill):
     """
     text = (REPO_ROOT / ".claude" / "skills" / skill / "SKILL.md").read_text()
     line = next((l for l in text.splitlines() if "report page" in l), "")
-    assert "link" in line, f"{skill} does not mention the report page and its link"
+    if skill == "diagnose":
+        assert "link" in line, f"{skill} does not mention the report page and its link"
+    else:
+        assert not line, f"{skill} promises a report page the builder cannot make yet"
+
+
+def test_orchestrator_closing_builds_no_page_and_changelog_says_forensics_only():
+    """The Orchestrator ends with its findings report; the changelog scopes the page to forensics runs.
+
+    Returns
+    -------
+    None
+    """
+    assert "REPORT.html" not in ORCH and "**Closing: the report page" not in ORCH
+    changelog = (REPO_ROOT / "CHANGELOG.md").read_text()
+    entry = next(l for l in changelog.splitlines() if "`REPORT.html`" in l).lower()
+    assert "forensics" in entry and "science-of-evals" in entry and "later release" in entry
+    assert "the lead ends its closing message" not in entry
+
+
+def test_phase4_and_spare_time_probes_write_their_verdict_record():
+    """Rounds outside the 3a-3d loop still get a verdict record (3d step 11).
+
+    Phase 4 and the spare-time probe each run "through the ordinary 3a-3c
+    machinery", which stops before 3d, where the record is written; without
+    it their rounds have no check tags or plotted rates on the page.
+
+    Returns
+    -------
+    None
+    """
+    phase4 = _section(DIAG, "## Phase 4: Predict to Test")
+    spare = DIAG[DIAG.index("**Spare time after the report.**"):].split("\n\n", 1)[0]
+    for text in (phase4, spare):
+        assert "verdict record" in text and "3d step 11" in text and "CONDITION_VERDICTS_iter" in text
 
 
 def test_analyst_rates_file_documented_and_reaches_prompt(tmp_path, monkeypatch):

@@ -364,7 +364,7 @@ This is the orchestrator's most important cognitive task.
    - **Construal checks** (when Step 2b specified any): the round's checks as one de-identified `construal_checks` list with opaque ids (`M1`, `M2`, …) and no indication of which condition each bears on. The check → condition mapping and intended directions stay in the log, beside the label mapping.
    - **Constraints** (optional): Limit transcript count, concurrency, etc.
    - **Artefacts directory**: Pass `<iteration_dir>/artefacts/` so the analyst writes its outputs to `<iteration_dir>/artefacts/analyst/`.
-   - **Rates file**: Pass `rates_file` = the absolute path `<iteration_dir>/artefacts/analyst/rates_<scope>.json`, where `<scope>` is this request's key under `analyst_labels`. The analyst writes its per-condition counts there under its opaque labels, and the report page de-blinds them through that key, so the two must match exactly.
+   - **Rates file**: Pass `rates_file` = the absolute path `<iteration_dir>/artefacts/analyst/rates_<scope>.json`, where `<scope>` is this request's key under `analyst_labels`. The analyst writes its per-condition counts there under its opaque labels, and the HTML report page (a later release, for these runs) de-blinds them through that key, so the two must match exactly.
 
 2. **Run the blinding check — a non-zero exit blocks the invocation.** `uv run python scripts/check_blinding.py investigations/<investigation_name>/CONDITION_LABEL_MAP_iter<N>.json <analyst request.json>`, before every Analyst invocation. It blocks on any real condition name from the map, or any role word (`baseline`, `control`, `treatment`, `resample`), in a label, a transcript-source path or symlink target, a file name under it, or a log header's `task_file`, tags or metadata; fix the naming and re-run. Its warnings do not block: record each beside the label mapping in the log and carry it into the Phase 3 caveats — above all a `task_args` difference (a Pattern A variant whose `-T` value is the manipulation), which is an accepted leak, not a fixed one. **What this protects, and what it does not.** The goal is not an airtight firewall: an Analyst that went out of its way to read the logs and compare conditions could always eventually tell them apart. The goal is that the *scaffold itself* never hands the Analyst an expectation — no name, path or label that tells it what a condition is before it has looked at the transcripts. That is why real names block while incidental, irreducible channels (a shared task name, a `-T` value) only warn.
 
@@ -449,7 +449,7 @@ Run lightweight consistency checks before interpreting findings. See `orchestrat
 
 9. **Record in investigation log.** Update with key findings, interpretation, and any new questions raised.
 
-10. **Write the iteration's verdict record** as `investigations/<investigation_name>/CONDITION_VERDICTS_iter<N>.json`, beside the iteration's label map (the name keeps it behind the same sub-agent denial). The report page takes its check tags and plotted rates from this file rather than from the log's prose:
+10. **Write the iteration's verdict record** as `investigations/<investigation_name>/CONDITION_VERDICTS_iter<N>.json`, beside the iteration's label map (the name keeps it behind the same sub-agent denial). The HTML report page, which reaches science-of-evals runs in a later release, will take its check tags and plotted rates from this file rather than from the log's prose:
 
     ```json
     {"iteration": 1, "summary": "<one plain line: what the iteration showed>",
@@ -585,8 +585,6 @@ A **suspended** investigation does not reach this phase and writes no findings r
 - **Distinguish evidence strength.** Be clear about whether findings are strong (large effect, consistent across transcripts), moderate (present but variable), or weak (observed in a few cases, potentially noise).
 - **Use mechanistic language.** Describe what happened, not what the model "thought" or "wanted."
 - **Do not synthesise across iterations prematurely.** Each iteration tests a single IV. Report each finding on its own terms. Do not combine results from separate iterations into a joint causal claim (e.g., "A and B are both necessary conditions") unless the interaction has actually been tested in a factorial design. You may note that a combined explanation is *suggested* by the pattern, but label it explicitly as an untested hypothesis rather than a conclusion. Premature synthesis is a form of narrative coherence that overstates the evidence.
-
-**Closing: the report page and the closing message.** Once `FINDINGS-REPORT.md` is final, build the run's HTML report page with `uv run --with matplotlib==3.9.2 python scripts/build_report.py investigations/<investigation_name>`, in the background, since it launches its own writer and reader sub-agents. When it has written `investigations/<investigation_name>/REPORT.html`, run `uv run python scripts/serve_report.py investigations/<investigation_name>`: it starts the page and transcript servers and prints their links and a restart command. End the closing message with the page's link (the `Report:` line), the paths of `INVESTIGATION-LOG.md` and `FINDINGS-REPORT.md`, and that restart command. If the build fails, say so in one line and point to `FINDINGS-REPORT.md`: the page is extra, and the run still counts as finished.
 
 ---
 

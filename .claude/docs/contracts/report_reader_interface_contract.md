@@ -18,11 +18,11 @@ An absolute path to the run digest (see `report_writer_interface_contract.md`). 
 
 ### Page path (required)
 
-An absolute path to the built page (`REPORT.html`). The Reader reads it top to bottom first.
+An absolute path to the draft page the builder assembled from the Writer's first pass (`artefacts/report/draft.html`), with every block filled and the full page shell around it. The Reader reads it top to bottom first.
 
 ### Warnings (required)
 
-An array of strings: the figures in the page's prose that the builder could not match to any figure in the run. Possibly empty. Some are legitimately outside the data (a date, a pass mark); the Reader checks each against the run's files.
+An array of strings: every warning the builder's checks raised on the draft. Possibly empty. Most are figures in the page's prose that match nothing in the run; the others are a claim referred to by number, and prose stating a final answer that an excerpt's log contradicts. Some figures are legitimately outside the data (a date, a pass mark); the Reader checks each warning against the run's files.
 
 ---
 
@@ -60,7 +60,7 @@ Present when claims on the page carry transcribed figures (a run without verdict
 
 **Each invocation is self-contained.** One request, one report. The Reader has no persistent memory.
 
-**Read-only, stdout-only.** The Reader never modifies files. The builder captures stdout and writes it to `artefacts/report/report_<tag>_report_reader_<n>.md`.
+**Read-only, stdout-only.** The Reader never modifies files. The launcher captures stdout and writes it to `artefacts/report/report_reader/report_<tag>_report_reader_<n>.md`; the builder copies it to `artefacts/report/reader_notes.md` for the revision pass.
 
 **Headings are verbatim and in order.** Each heading appears once at level 3. "None found." under a heading is a real answer.
 

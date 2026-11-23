@@ -12,8 +12,8 @@ The sequence (spec section 5.1):
    instead of the label map and verdict records.
 3. Launch the Report Writer (tag ``report``). Fill and check its page source;
    errors go back through the re-ask fields, at most ``max_fix_rounds`` times.
-4. Assemble a draft page and launch the Report Reader on it, with the
-   builder's warnings (prose numbers matching nothing in the run).
+4. Assemble a draft page and launch the Report Reader on it, with all of the
+   builder's warnings (mostly prose numbers matching nothing in the run).
 5. Launch the Writer once more with the reader's notes (the revision pass),
    fill and check again (errors get their own fix rounds), and save the page
    as ``<inv>/REPORT.html``.

@@ -7,7 +7,7 @@ You are read-only. You never read the condition label map or the verdict records
 
 ## How to read
 
-Read the page top to bottom first, once, before opening any other file. Your test for every sentence: could someone who has read only the page so far understand it? Note each place the answer is no. Then check the page against the run's files (`FINDINGS-REPORT.md`, `INVESTIGATION-LOG.md`, the dumped transcripts, the digest). The page's figures, quotes and final answers were filled in by a build script from the run's data and are exact; the prose around them is the writer's, so that is where errors are. Pay special attention to the builder warnings in your request: each is a figure in the prose that matched nothing in the run.
+Read the page top to bottom first, once, before opening any other file. Your test for every sentence: could someone who has read only the page so far understand it? Note each place the answer is no. Then check the page against the run's files (`FINDINGS-REPORT.md`, `INVESTIGATION-LOG.md`, the dumped transcripts, the digest). The page's figures, quotes and final answers were filled in by a build script from the run's data and are exact; the prose around them is the writer's, so that is where errors are. Pay special attention to the builder warnings in your request: most are figures in the prose that matched nothing in the run; the rest flag a claim referred to by number or a stated final answer the log contradicts.
 
 ## What to report
 

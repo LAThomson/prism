@@ -28,7 +28,8 @@ RESTRICTED_FILES: dict[str, str] = {
 # The Writer's re-ask is not a heading fix: the defects are the builder's
 # errors in specific blocks of the page, found when it filled and checked it.
 REASK_FRAMING = (
-    "This is the one re-ask for this request. The report builder filled and "
+    "This is a re-ask (the builder allows up to two per writing pass). The "
+    "report builder filled and "
     "checked your previous page source and found the errors listed below, each "
     "in a specific block or line. Fix each one at its block: correct a wrong "
     "condition or sample id or a `find` phrase from the run digest and the "
@@ -132,8 +133,9 @@ fixed. Check each point against the run's files before acting on it; leave a
 point alone if it is wrong, and do not re-write the page for its own sake.
 """
 
-    # The one re-ask after the builder rejected the reply (a missing
-    # `### Page source` heading, unclosed blocks); malformed raises.
+    # A re-ask after the builder rejected the reply (a missing `### Page
+    # source` heading, unclosed blocks, a bad id); up to two per writing pass.
+    # A malformed re-ask raises.
     reask = reask_section(
         "Report writer",
         data.get("conformance_defects"),

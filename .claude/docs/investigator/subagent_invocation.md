@@ -310,7 +310,7 @@ In a Model Forensics investigation the Analyst additionally takes a `behaviour_s
     "investigation_path": "/absolute/path/to/investigations/<name>",
     "digest_path": "/absolute/path/to/investigations/<name>/artefacts/report/digest.json",
     "example_path": "/absolute/path/to/.claude/docs/references/report_example_page.html",
-    "reader_notes_path": "/absolute/path/to/artefacts/report/report_<tag>_report_reader_1.md",
+    "reader_notes_path": "/absolute/path/to/investigations/<name>/artefacts/report/reader_notes.md",
     "subagent_model": "claude-opus-5-5",
     "subagent_thinking": {"type": "adaptive"}
 }
@@ -320,7 +320,7 @@ In a Model Forensics investigation the Analyst additionally takes a `behaviour_s
 - `digest_path` is the builder's de-blinded run digest; its content is embedded in the prompt, which is how the Writer learns real condition names without reading the label map or verdict records
 - `example_path` is a worked page source in the block form; its content is embedded in the prompt
 - `reader_notes_path` is optional: its presence makes the invocation the **revision pass**, after the Report Reader's notes on the first draft
-- `conformance_defects` and `previous_report` are optional and sent only together, for the one re-ask after the builder rejects the reply (§Report conformance)
+- `conformance_defects` and `previous_report` are optional and sent only together, for a re-ask after the builder rejects the reply: up to two per writing pass, each carrying the latest reply's errors
 
 **Returns**: `### Page source` followed by the page body as HTML prose with data blocks. See `report_writer_interface_contract.md` for the request and the block syntax.
 
@@ -335,8 +335,8 @@ In a Model Forensics investigation the Analyst additionally takes a `behaviour_s
 {
     "investigation_path": "/absolute/path/to/investigations/<name>",
     "digest_path": "/absolute/path/to/investigations/<name>/artefacts/report/digest.json",
-    "page_path": "/absolute/path/to/investigations/<name>/REPORT.html",
-    "warnings": ["unmatched number 37 in the Results intro"],
+    "page_path": "/absolute/path/to/investigations/<name>/artefacts/report/draft.html",
+    "warnings": ["the number 37 is typed in the prose and matches no figure in the run"],
     "subagent_model": "claude-opus-5-5",
     "subagent_thinking": {"type": "adaptive"}
 }
@@ -344,8 +344,8 @@ In a Model Forensics investigation the Analyst additionally takes a `behaviour_s
 
 - `investigation_path` must be an existing directory
 - `digest_path` as for the Writer; its content is embedded in the prompt
-- `page_path` is the built page, read top to bottom first
-- `warnings` is the builder's list of figures in the prose that matched nothing in the run; empty when there are none
+- `page_path` is the draft page the builder assembled from the Writer's first pass, read top to bottom first
+- `warnings` is every warning the builder's checks raised on the draft: figures in the prose that matched nothing in the run, a claim referred to by number, prose stating a final answer an excerpt's log contradicts; empty when there are none
 
 **Returns**: Factual errors, overclaims, private language and undefined terms, buried or missing results, other questions a reader would ask, and (only if applicable) checks of transcribed figures. See `report_reader_interface_contract.md`.
 

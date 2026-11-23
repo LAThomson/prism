@@ -29,7 +29,9 @@ contracts forbid it, but both lead agents read a report structurally from its
 first heading, and a re-ask for a preamble alone would waste an invocation.
 
 Roles covered — all eight (the last two are the HTML-report roles
-``report_writer`` and ``report_reader``, checked by the report builder): ``critic`` (modes ``candidate_critique``,
+``report_writer`` and ``report_reader``, which the report builder launches; it
+checks the Writer's reply with its own fill-and-check, not with this script):
+``critic`` (modes ``candidate_critique``,
 ``diff_review``, ``prediction``; ``--mode`` required), ``mapper``,
 ``designer``, ``explorer``, ``executor``, and ``analyst`` (base contract by
 default; ``--forensic`` adds the Model Forensics addendum's two top-level
@@ -193,7 +195,7 @@ ROLE_HEADINGS: dict[str, dict[str | None, tuple[str, ...]]] = {
         ),
     },
     # The two HTML-report roles, launched by the report builder rather than a
-    # lead; the builder runs this check on their replies too.
+    # lead; their headings are listed here for a check by hand.
     "report_writer": {None: ("Page source",)},
     "report_reader": {
         None: (

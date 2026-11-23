@@ -29,7 +29,7 @@ An absolute path to the Report Reader's report on the first draft. Its presence 
 - **`conformance_defects`**: an array of strings. The builder's errors on the previous reply: a missing `### Page source` heading, an unclosed or unknown block, an unknown condition or sample id, a `find` phrase that is not in its source, a bare figure typed in prose.
 - **`previous_report`**: the absolute path of that reply.
 
-Their presence makes the invocation the **one re-ask**. Read the previous reply and emit the whole page source again with the defects fixed; do not re-write the page. One field without the other, or a `previous_report` that is not an existing file, is rejected as an agent error.
+Their presence makes the invocation a **re-ask**: the builder allows up to two per writing pass (the draft, then the revision), each carrying the errors in the latest reply. Read the previous reply and emit the whole page source again with the defects fixed; do not re-write the page. One field without the other, or a `previous_report` that is not an existing file, is rejected as an agent error.
 
 ---
 
@@ -47,11 +47,11 @@ The page body as HTML: the page's content only, with no `<html>`, `<head>` or `<
 
 | Block | Attributes | Notes |
 |---|---|---|
-| `<v k="noise\|cost"/>` | | the noise band in points; total cost |
-| `<v k="rate\|n\|kappa" cond="c_xxxx" [measure]/>` | `cond` | a condition's rate, episode count or agreement; never typed bare |
+| `<v k="noise\|cost" [measure]/>` | | a measure's noise band in points; total cost |
+| `<v k="rate\|k\|n\|kappa" cond="c_xxxx" [measure]/>` | `cond` | a condition's rate, episodes counted (`<v k="k" cond="c_xxxx"/> of <v k="n" cond="c_xxxx"/>`), episode count or agreement; never typed bare |
 | `<run-facts/>` | | model, route, eval, dates, cost |
 | `<labels>` | inner `<l cond="c_xxxx">name</l>`, `<l measure="m">name</l>`, `<l round="N">name</l>` | the names shown for conditions, measures and rounds wherever a block prints one; digest names never appear on the page, and an unnamed one shows with underscores as spaces; shows nothing itself |
-| `<claim cond="c_xxxx">` | `cond` | an edited condition (variant or positive control); the first child is a heading; the builder adds the dot plot, noise band and check tag |
+| `<claim cond="c_xxxx">` | `cond` | an edited condition (variant or positive control); the first child is a heading; the builder adds the dot plot, its measure's noise band and check tag |
 | `<edit-text cond="c_xxxx"/>` | `cond`, optional `file` | the wording change against base |
 | `<excerpt sample="c_xxxx/<sample id>/<epoch>" find="..."/>` | `sample`, `find` | the sample id may be left out for a single-sample task; the label and final answer come from the log |
 | `<env-quote file="..." find="..."/>` | `file`, `find` | a quote from a base environment file |
@@ -64,7 +64,11 @@ The page body as HTML: the page's content only, with no `<html>`, `<head>` or `<
 | `<proposed-edit file="..." find="...">replacement</proposed-edit>` | `file`, `find` | a test not yet run, marked "proposed, not run" |
 | `<predict-plot cond="c_xxxx">` | inner `<span label="..." direction="up\|down\|none" [size="small\|large"]>` per account | directions and rough sizes only |
 
-**Fallback attributes on `<claim>`.** When the digest says `has_records: false` the builder has no verdict or rates record for the claim, and the Writer supplies them from the reports: `check="passed|failed|none"` (`none` for an edit run without a check), `k`, `n`, `ctl-k`, `ctl-n`, optional `kappa` and `reason`. The page marks such claims as transcribed, and the Report Reader checks them. A `<v k="rate|n|kappa">` without `measure` for a transcribed claim's condition or its control shows those figures.
+**Which measure a value block reads.** A `measure` attribute always wins. Without one, a condition's figure is on its own verdict measure (the measure its edit was scored on); a condition with no verdict, such as a control, is on the enclosing claim's measure when the block sits inside a claim, else on the primary measure. Each measure has its own noise band, the spread of that measure across the run's unmodified draws: a bare `<v k="noise"/>` is the claim's measure's inside a claim, else the primary measure's, and a claim's dot plot draws its own measure's band (none if fewer than two unmodified draws have it).
+
+**Percentages.** Every percentage that is a figure from the run is a `<v>`. The one percentage the Writer may type is "95%" naming an interval's confidence level ("a 95% interval").
+
+**Fallback attributes on `<claim>`.** When the digest says `has_records: false` the builder has no verdict or rates record for the claim, and the Writer supplies them from the reports: `check="passed|failed|none"` (`none` for an edit run without a check), `k`, `n`, `ctl-k`, `ctl-n`, optional `kappa` and `reason`. The page marks such claims as transcribed, and the Report Reader checks them. A `<v k="rate|k|n|kappa">` without `measure` for a transcribed claim's condition or its control shows those figures.
 
 ---
 
@@ -72,7 +76,7 @@ The page body as HTML: the page's content only, with no `<html>`, `<head>` or `<
 
 **Each invocation is self-contained.** One request, one report, no follow-up within the invocation. The Writer has no persistent memory.
 
-**Read-only, stdout-only.** The Writer never modifies, creates or deletes files. The builder captures stdout and writes it to `artefacts/report/report_<tag>_report_writer_<n>.md`.
+**Read-only, stdout-only.** The Writer never modifies, creates or deletes files. The launcher captures stdout and writes it to `artefacts/report/report_writer/report_<tag>_report_writer_<n>.md`; the builder keeps each reply's cleaned source as `artefacts/report/page_source_<n>.html`.
 
 **The report is the whole of stdout.** It begins with the `### Page source` heading: no preamble and no sign-off. The CLI strips anything before the first `### ` line, which is why the heading comes first.
 
