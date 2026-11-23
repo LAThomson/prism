@@ -18,7 +18,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable
 
-from _report_data import Condition, Rate, ReportDataError, RunData
+from _report_data import CHECKS, Condition, Rate, ReportDataError, RunData
 from _report_logs import get_sample
 from _report_charts import KINDS, chart_svg
 from _report_svg import dot_plot_svg, predict_svg
@@ -708,7 +708,7 @@ def _fill_nested(text: str, run: RunData, line: int) -> str:
 class _Figures:
     """One edited condition's figures: its check, its rate and its control's."""
 
-    check: str | None  # "passed" / "failed" / None when only rates are known
+    check: str | None  # "passed" / "failed" / "none" (no check run) / None when only rates are known
     control: Rate
     edited: Rate
     reason: str | None = None
@@ -807,8 +807,8 @@ def _transcribed_figures(block: Block) -> _Figures:
         The figures the attributes describe.
     """
     check, k, n, ck, cn = _need(block, "check", "k", "n", "ctl-k", "ctl-n")
-    if check not in ("passed", "failed"):
-        raise ReportDataError(f"check must be 'passed' or 'failed', not '{check}'")
+    if check not in CHECKS:
+        raise ReportDataError(f"check must be 'passed', 'failed' or 'none', not '{check}'")
     try:
         edited, control = Rate(int(k), int(n)), Rate(int(ck), int(cn))
         kappa = float(block.attrs["kappa"]) if block.attrs.get("kappa") else None
@@ -865,7 +865,9 @@ def render_claim(block: Block, run: RunData) -> str:
     Returns
     -------
     str
-        An ``li.claim`` (``failed`` when the check failed), open by default.
+        An ``li.claim`` (``failed`` when the check failed), open by default,
+        tagged "check passed", "check failed" or, for an edit run without a
+        check, a neutral "no check".
         The heading goes in the row, the rest of the writer's html (nested
         blocks filled) in ``.claim-body`` with the full dot plot after the
         last wording diff, or the first paragraph if there is none.
@@ -902,13 +904,15 @@ def render_claim(block: Block, run: RunData) -> str:
 
     hints = [t for t in (fig.reason, f"κ {fig.kappa:.2f}" if fig.kappa is not None else None) if t]
     title = f' title="{html.escape("; ".join(hints), quote=True)}"' if hints else ""
-    tag = "failed" if failed else "passed"
+    # A claim with no check gets a neutral tag: neither dimmed like a failed
+    # check nor credited as passed.
+    tag, label = ("none", "no check") if fig.check == "none" else ("failed", "check failed") if failed else ("passed", "check passed")
     return (
         f'<li class="claim{" failed" if failed else ""} is-open" data-source="{source}">'
         f'<button type="button" class="claim-row" aria-expanded="true"><span class="chev">▸</span>'
         f'<span class="ch">{heading}</span>'
         f'<span class="plot" data-small>{dot_plot_svg(fig.control, fig.edited, run.noise, small=True, hollow=failed)}</span>'
-        f'<span class="tag {tag}"{title}>check {tag}</span></button>'
+        f'<span class="tag {tag}"{title}>{label}</span></button>'
         f'<div class="claim-body">{body}</div></li>'
     )
 
@@ -1076,7 +1080,8 @@ def render_rounds(block: Block, run: RunData) -> str:
             fig = _figures(run, cid) if cond.role == "variant" else None
             if fig is None:
                 continue
-            cls = {"passed": "chip pass", "failed": "chip fail"}.get(fig.check or "", "chip")
+            # A no-check chip is neutral and unmarked, like one with rates only
+            cls = {"passed": "chip pass", "failed": "chip fail", "none": "chip none"}.get(fig.check or "", "chip")
             mark = {"passed": "✓ ", "failed": "✗ "}.get(fig.check or "", "")
             change = f"{fig.control.pct:.1f}→{fig.edited.pct:.1f}% ({_signed(fig.edited.pct - fig.control.pct)})"
             chips.append(f'<span class="{cls}">{mark}{html.escape(cond.name.replace("_", " "))} {change}</span>')
@@ -1087,7 +1092,11 @@ def render_rounds(block: Block, run: RunData) -> str:
             f'<p class="prob {sev}">{"!" if sev == "major" else "~"} {text}</p>' for sev, text in problems.get(rnd.index, [])
         )
         items.append(f'<li class="round"><div class="rh"><span class="rn">{label}</span><span class="chips">{"".join(chips)}</span></div>{ro}{probs}</li>')
-    key = '<p class="rounds-key">Edits: ✓ check passed · ✗ check failed. Problems: ~ minor · ! weakened or voided a result</p>'
+    no_check = any('class="chip none"' in item for item in items)
+    key = (
+        f'<p class="rounds-key">Edits: ✓ check passed · ✗ check failed{" · no mark: no check" if no_check else ""}. '
+        "Problems: ~ minor · ! weakened or voided a result</p>"
+    )
     return f'<ol class="rounds">{"".join(items)}</ol>{key}'
 
 
@@ -1137,8 +1146,9 @@ def render_edits_table(block: Block, run: RunData) -> str:
     Returns
     -------
     str
-        A ``table.edits`` in a ``div.tablewrap``; rows carry ``passed`` or
-        ``failed``. Wording comes from the environment trees.
+        A ``table.edits`` in a ``div.tablewrap``; rows carry ``passed``,
+        ``failed`` or ``none`` (no check). Wording comes from the environment
+        trees.
     """
     rows = []
     for cond in run.conditions.values():
@@ -1149,7 +1159,8 @@ def render_edits_table(block: Block, run: RunData) -> str:
         rate = f"{fig.control.pct:.1f}% → {fig.edited.pct:.1f}%" if fig else "–"
         if fig and fig.check:
             detail = fig.reason if fig.check == "failed" and fig.reason else fig.note
-            check = f"{fig.check.capitalize()}: {html.escape(detail)}" if detail else fig.check.capitalize()
+            word = "No check" if fig.check == "none" else fig.check.capitalize()
+            check = f"{word}: {html.escape(detail)}" if detail else word
         else:
             check = "–"
         cls = f' class="{fig.check}"' if fig and fig.check else ""
@@ -1191,7 +1202,7 @@ def render_chart(block: Block, run: RunData) -> str:
         rounds="all" [measures="m1,m2"] title="..." alt="..."/>``. ``line``
         with ``rounds="all"`` plots each round's control (joined, purple, grey
         noise band when the run has one) and each edit as its own point (blue,
-        hollow when its check failed); ``heatmap`` takes ``measures`` instead
+        hollow when its check failed, filled when it had none); ``heatmap`` takes ``measures`` instead
         of ``measure``.
     run : RunData
         The run.
@@ -1226,11 +1237,11 @@ def render_chart(block: Block, run: RunData) -> str:
     shown = {c: (f"{n} ({c})" if taken.count(n) > 1 else n) for c, n in names.items()}
 
     def style(cid: str) -> str:
-        """Plot role of a condition: control, edit, or edit whose check failed."""
+        """Plot role of a condition: control, edit, edit whose check failed, or edit with no check."""
         if run.conditions[cid].role != "variant":
             return "control"
         verdict = run.verdicts.get(cid)
-        return "failed" if verdict is not None and verdict.check == "failed" else "edit"
+        return {"failed": "failed", "none": "nocheck"}.get(verdict.check if verdict else "", "edit")
 
     # The axis label says what the measure is, with its unit.
     desc = run.measure_text.get(measure) or measure

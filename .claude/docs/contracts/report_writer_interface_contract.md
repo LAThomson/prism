@@ -63,7 +63,7 @@ The page body as HTML: the page's content only, with no `<html>`, `<head>` or `<
 | `<proposed-edit file="..." find="...">replacement</proposed-edit>` | `file`, `find` | a test not yet run, marked "proposed, not run" |
 | `<predict-plot cond="c_xxxx">` | inner `<span label="..." direction="up\|down\|none" [size="small\|large"]>` per account | directions and rough sizes only |
 
-**Fallback attributes on `<claim>`.** When the digest says `has_records: false` the builder has no verdict or rates record for the claim, and the Writer supplies them from the reports: `check="passed|failed"`, `k`, `n`, `ctl-k`, `ctl-n`, optional `kappa` and `reason`. The page marks such claims as transcribed, and the Report Reader checks them.
+**Fallback attributes on `<claim>`.** When the digest says `has_records: false` the builder has no verdict or rates record for the claim, and the Writer supplies them from the reports: `check="passed|failed|none"` (`none` for an edit run without a check), `k`, `n`, `ctl-k`, `ctl-n`, optional `kappa` and `reason`. The page marks such claims as transcribed, and the Report Reader checks them.
 
 ---
 

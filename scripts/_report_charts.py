@@ -27,7 +27,11 @@ CONTROL, EDITED, NEUTRAL = "#a2569d", "#3f7fd6", "#8a919e"
 _SERIES_COLOURS = [CONTROL, EDITED, "#c98a2b", "#3d9a6a", "#d0625a", "#7a6fd0"]
 
 # Point styles a caller may attach to each plotted point.
-STYLES = ("control", "edit", "failed")  # failed = edit whose check failed (hollow)
+# failed = edit whose check failed (hollow); nocheck = edit run without a check,
+# drawn filled like an edit (only a failed check is hollow) but named apart in
+# the legend, which must not call it passed.
+STYLES = ("control", "edit", "failed", "nocheck")
+_EDIT_STYLES = ("edit", "failed", "nocheck")
 
 _RC = {
     "svg.fonttype": "none",
@@ -121,7 +125,7 @@ def _draw_points(ax, kind, series, styles, intervals, pos, rate_axis) -> None:
             if kind == "bars":
                 width = 0.8 / len(names)
                 xs.append(pos[label] + (i - (len(names) - 1) / 2) * width)
-            elif st in ("edit", "failed"):
+            elif st in _EDIT_STYLES:
                 seen[label] = seen.get(label, 0) + 1
                 xs.append(pos[label] + 0.15 * seen[label])
             else:
@@ -132,7 +136,7 @@ def _draw_points(ax, kind, series, styles, intervals, pos, rate_axis) -> None:
             ax.plot(xs, [v for _, v in pts], color=base if pt_styles[0] == "plain" else CONTROL, linewidth=1.2, zorder=2)
 
         for x, (label, v), st, iv in zip(xs, pts, pt_styles, ivs):
-            colour = CONTROL if st == "control" else EDITED if st in ("edit", "failed") else base
+            colour = CONTROL if st == "control" else EDITED if st in _EDIT_STYLES else base
             gid = f"pt|{name}|{label}|{v:.1f}|{st}"
             if iv:
                 lo, hi = _clip(iv, rate_axis)
@@ -196,6 +200,8 @@ def _draw(ax, fig, kind, series, x_label, y_label, intervals, styles, bands, rat
             handles.append(Line2D([], [], marker="o", linestyle="none", color=EDITED, label="Edit, check passed"))
         if "failed" in used:
             handles.append(Line2D([], [], marker="o", linestyle="none", markerfacecolor="none", markeredgecolor=EDITED, label="Edit, check failed"))
+        if "nocheck" in used:
+            handles.append(Line2D([], [], marker="o", linestyle="none", color=EDITED, label="Edit, no check"))
         if bands:
             handles.append(Patch(facecolor=NEUTRAL, alpha=0.2, label="Noise band"))
         if styles is None and len(names) > 1:
@@ -262,7 +268,8 @@ def chart_svg(
         whiskers on ``line`` and ``bars``.
     styles : dict | None
         Optional series name to a role per point: ``control`` (purple),
-        ``edit`` (blue) or ``failed`` (blue outline, hollow). Joined lines are
+        ``edit`` (blue), ``failed`` (blue outline, hollow) or ``nocheck``
+        (blue, filled, its own legend entry). Joined lines are
         drawn only through series made of controls.
     bands : list | None
         Optional ``(label, lo, hi)`` grey noise bands behind that x label.

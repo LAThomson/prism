@@ -42,8 +42,8 @@ What blocks
 * A condition name recorded in a header (``metadata.condition`` / ``cond:`` tag)
   that is not one of the label map's opaque ids — the map did not record it, so
   nothing can vouch that it is opaque.
-* A real name anywhere else in a whole Analyst request (topic, behaviour spec,
-  construal checks). Role words are not checked there: a behaviour
+* A real name anywhere else in a whole Analyst request, key or value (topic,
+  behaviour spec, construal checks, requested measure names). Role words are not checked there: a behaviour
   description may legitimately say "control".
 * A source whose ``.eval`` headers all fail to read (fail closed: unverified).
 * A transcript-source ``.eval`` that **is the original episode**: the same
@@ -714,9 +714,11 @@ def check(label_map_path: str, source_path: str) -> tuple[list[Finding], list[st
             block("label", label, label, tok, label)
 
     # --- Channel: the rest of the request (real names only — a behaviour
-    # description may legitimately say "control") ---
+    # description may legitimately say "control"). Keys are searched as well
+    # as values: `rates_measures` keys are names the lead chose and the
+    # Analyst reads.
     for key, value in request_strings:
-        for tok in find_tokens(value, real_tokens):
+        for tok in find_tokens(f"{key} {value}", real_tokens):
             block("request", "-", f"request field {key}", tok, value[:120])
 
     # --- Channel 1: path components and symlink targets ---

@@ -11,7 +11,8 @@ read from this. It joins four sources:
   and per-episode rows keyed by opaque label; ``<scope>`` names the key of
   ``analyst_labels`` that de-blinds them.
 * ``CONDITION_VERDICTS_iter<N>.json`` (top level): the lead's per-condition
-  verdicts, keyed by real id.
+  verdicts, keyed by real id; ``check`` is ``passed``, ``failed`` (with a
+  reason) or ``none`` (an edit run without a construal check).
 
 Runs from before these records existed load fine with ``has_records=False``.
 """
@@ -27,6 +28,9 @@ from typing import Literal
 
 # z for a two-sided 95% interval.
 _Z95 = 1.96
+
+# A verdict record's check states: "none" is an edit run without a construal check.
+CHECKS = ("passed", "failed", "none")
 
 
 class ReportDataError(Exception):
@@ -86,9 +90,13 @@ class Condition:
 
 @dataclass
 class Verdict:
-    """The lead's verdict on one condition's measurement."""
+    """The lead's verdict on one condition's measurement.
 
-    check: Literal["passed", "failed"]
+    ``check`` is ``"none"`` for an edit run without a construal check: it
+    still names its measure, but nothing confirmed the edit registered.
+    """
+
+    check: Literal["passed", "failed", "none"]
     reason: str | None
     note: str
     kappa: float | None
@@ -295,6 +303,14 @@ def _load_verdicts(files: list[Path], conditions: dict[str, Condition]) -> tuple
         for cid, v in data.get("conditions", {}).items():
             if cid not in conditions:
                 raise ReportDataError(f"{path.name}: verdict for unknown condition '{cid}'")
+            if v.get("check") not in CHECKS:
+                raise ReportDataError(f"{path.name}: check for {cid} must be one of {', '.join(CHECKS)}, not '{v.get('check')}'")
+            # Only a failed check has a reason; a reason elsewhere would be
+            # shown beside a tag that contradicts it.
+            if v["check"] != "failed" and v.get("reason") is not None:
+                raise ReportDataError(f"{path.name}: a '{v['check']}' check for {cid} takes no reason (got '{v['reason']}')")
+            if v["check"] == "none" and v.get("kappa") is not None:
+                raise ReportDataError(f"{path.name}: {cid} had no check, so it has no check scanner kappa (got {v['kappa']})")
             verdicts[cid] = Verdict(v["check"], v.get("reason"), v.get("note", ""), v.get("kappa"), v["measure"])
     return verdicts, summaries
 

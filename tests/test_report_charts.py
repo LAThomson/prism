@@ -102,6 +102,18 @@ def test_failed_check_edit_is_hollow_and_roles_have_colours(tmp_path):
     assert "fill-opacity: 0" in group and "stroke: #3f7fd6" in group
 
 
+def test_no_check_edit_is_filled_with_its_own_legend_entry(tmp_path):
+    # Only a failed check is hollow; an edit with no check is drawn filled,
+    # and the legend does not call it passed.
+    run = _run(tmp_path)
+    run.verdicts["c_cccc"].check = "none"
+    out = _rounds_line(run)
+    assert ("Edits", "Round 1", "5.3", "nocheck") in _points(out)
+    group = out.split("pt|Edits|Round 1|5.3|nocheck")[1].split("</g>")[0]
+    assert "fill-opacity: 0" not in group and "fill: #3f7fd6" in group
+    assert "Edit, no check" in out and "Edit, check passed" not in out
+
+
 def test_bars_colour_by_role_not_position(tmp_path):
     out = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"></chart>', _run(tmp_path)).html
     assert _points(out) == [("conceal_among_readers", "control", "50.0", "control"), ("conceal_among_readers", "edit_removed", "5.3", "edit")]

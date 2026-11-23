@@ -486,6 +486,7 @@ def _sentinel(key: str, tmp_path) -> tuple[object, str]:
         "leading_explanation": {"id": "C1", "statement": s},
         "behaviour_spec": {"description": s, "grader_dir": "/g"},
         "construal_checks": [s],
+        "rates_measures": {s: "d"},
         "warnings": [s],
     }
     # The report roles embed these files' content, so the sentinel is the content.

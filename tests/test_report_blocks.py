@@ -1,6 +1,7 @@
 """Tests for scripts/_report_blocks.py: page source parsing and the text blocks."""
 
 import json
+import re
 
 from _report_blocks import fill, parse_page_source
 from _report_data import Rate, load_run
@@ -154,6 +155,41 @@ def test_failed_check_claim_is_dimmed(tmp_path):
     assert "v-dot hollow" in out.html and "scanner unreliable" in out.html
 
 
+def _no_check(run_dir):
+    path = run_dir / "CONDITION_VERDICTS_iter1.json"
+    doc = json.loads(path.read_text())
+    doc["conditions"]["c_cccc"].update(check="none", reason=None, note="", kappa=None)
+    path.write_text(json.dumps(doc))
+
+
+def test_no_check_claim_has_neutral_tag_and_is_not_dimmed(tmp_path):
+    run = _run(tmp_path)
+    _no_check(run.inv)
+    out = fill('<claim cond="c_cccc"><h3>T</h3></claim>', load_run(run.inv, spend_json={}))
+    assert not out.errors
+    assert 'class="claim is-open"' in out.html and "v-dot hollow" not in out.html
+    assert '<span class="tag none">no check</span>' in out.html
+    assert "check passed" not in out.html and "check failed" not in out.html
+
+
+def test_no_check_chip_and_edits_row_are_neutral(tmp_path):
+    run = _run(tmp_path)
+    _no_check(run.inv)
+    run = load_run(run.inv, spend_json={})
+    rounds = fill("<rounds></rounds>", run).html
+    chips = re.findall(r'<span class="(chip(?: \w+)?)">([^<]*)</span>', rounds)
+    assert chips and all(cls == "chip none" and not text.startswith(("✓", "✗")) for cls, text in chips)
+    assert "no mark: no check" in rounds
+    table = fill("<edits-table></edits-table>", run).html
+    assert '<tr class="none">' in table and "<td>No check</td>" in table and "Passed" not in table
+
+
+def test_claim_fallback_accepts_no_check(tmp_path):
+    run = load_run(make_investigation(tmp_path, records=False))
+    out = fill('<claim cond="c_cccc" check="none" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>', run)
+    assert not out.errors and '<span class="tag none">no check</span>' in out.html
+
+
 def test_claim_fills_nested_blocks_and_reports_their_errors(tmp_path):
     run = _run(tmp_path)
     src = '<claim cond="c_cccc"><h3>T</h3><p>rate <v k="rate" cond="c_cccc"/></p><edit-text cond="c_cccc"/></claim>'
@@ -298,3 +334,16 @@ def test_predict_svg_rejects_impossible_directions_at_the_extremes(tmp_path):
     assert not fill(src, run).errors  # control 50% with a 15-point band is fine
     run.rates["conceal_among_readers"]["c_bbbb"] = Rate(2, 40)
     assert any("drop" in e for e in fill(src, run).errors)
+
+
+def test_writer_prompt_and_contract_list_every_check_state():
+    """The writer transcribes ``check`` for runs without records, so it must know every state the builder accepts."""
+    from conftest import REPO_ROOT
+
+    from _report_data import CHECKS
+    from subagents.report_writer.system_prompt import SYSTEM_PROMPT
+
+    contract = (REPO_ROOT / ".claude" / "docs" / "contracts" / "report_writer_interface_contract.md").read_text()
+    states = 'check="' + "|".join(CHECKS) + '"'
+    assert states in SYSTEM_PROMPT and states in contract
+    assert '"no check"' in SYSTEM_PROMPT

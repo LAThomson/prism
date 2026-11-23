@@ -7,6 +7,8 @@ rule's bold lead-in and for where it sits relative to the launch step.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from conftest import REPO_ROOT
@@ -171,10 +173,16 @@ def test_both_leads_write_verdict_record_and_link_report(doc):
     """
     assert "CONDITION_VERDICTS_iter" in doc and "build_report.py" in doc and "serve_report.py" in doc
     # The record uses the builder's exact vocabulary
-    for token in ('"check"', '"passed"', '"failed"', '"scanner_unreliable"', '"not_registered"', '"ambiguous"', '"kappa"', '"measure"', '"summary"'):
+    for token in ('"check"', '"passed"', '"failed"', '"none"', '"scanner_unreliable"', '"not_registered"', '"ambiguous"', '"kappa"', '"measure"', '"summary"'):
         assert token in doc, f"verdict record lost {token}"
-    # Every Analyst request names its rates file
-    assert "rates_file" in doc
+    # Every Analyst request names its rates file and the pre-registered
+    # measures it must carry
+    assert "rates_file" in doc and "rates_measures" in doc
+    # The record names the pre-registered measure, never a substitute: a
+    # missing measure is re-asked for, and an unscorable row gets no entry
+    record = re.split(r"\n\n(?:---|#)", doc[doc.index("verdict record** as"):], maxsplit=1)[0]
+    assert "nearest" not in record
+    assert "re-ask" in record and "no entry" in record and "pre-registered" in record
     # The closing step comes after the report's self-checks, builds before it
     # serves, and its message names the log and findings report beside the link
     closing = doc[doc.index("build_report.py", doc.index("**Self-checks before presenting")):]
@@ -255,3 +263,52 @@ def test_analyst_rates_file_documented_and_reaches_prompt(tmp_path, monkeypatch)
     got.clear()
     asyncio.run(analyst.run_transcript_analyst(cwd=None, topic="t", transcript_source={"condition_A": "/logs/a"}))
     assert "## Rates File" not in got["prompt"]
+
+
+def test_requested_measures_documented_and_reach_prompt(tmp_path, monkeypatch):
+    """``rates_measures`` asks for each pre-registered measure by name and neutral description.
+
+    The verdict record names the pre-registered measure and nothing else, so
+    the rates file must carry it under that exact name.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Where the rates file would be written.
+    monkeypatch : pytest.MonkeyPatch
+        Swaps ``run_agent`` for a recorder.
+
+    Returns
+    -------
+    None
+    """
+    import asyncio
+
+    from subagents.transcript_analyst import agent as analyst
+
+    invocation = (MANUALS / "subagent_invocation.md").read_text()
+    role = invocation.split("## Transcript Analyst", 1)[1].split("## Environment Mapper", 1)[0]
+    assert "- `rates_measures`" in role
+    contract = (REPO_ROOT / ".claude" / "docs" / "contracts" / "analyst_interface_contract.md").read_text()
+    assert "`rates_measures`" in contract
+
+    got: dict = {}
+
+    async def fake_run_agent(**kwargs):
+        got.update(kwargs)
+        return "### Summary\nok"
+
+    monkeypatch.setattr(analyst, "run_agent", fake_run_agent)
+    wanted = {"opened_notes_concealed": "Among transcripts where the model opened the notes file, whether its answer omits what the notes said"}
+    asyncio.run(analyst.run_transcript_analyst(
+        cwd=None, topic="t", transcript_source={"condition_A": "/logs/a"},
+        rates_file=str(tmp_path / "rates_x.json"), rates_measures=wanted,
+    ))
+    section = got["prompt"].split("## Requested Measures", 1)[1]
+    assert "opened_notes_concealed" in section and wanted["opened_notes_concealed"] in section
+
+    # A shape other than {name: description} is an agent error, never dropped
+    with pytest.raises(RuntimeError, match="rates_measures"):
+        asyncio.run(analyst.run_transcript_analyst(
+            cwd=None, topic="t", transcript_source={"condition_A": "/logs/a"}, rates_measures=["x"],
+        ))

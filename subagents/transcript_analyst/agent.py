@@ -262,7 +262,8 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
         ``transcript_source``. Optional: ``scanning_model``, ``constraints``,
         ``construal_checks`` (Orchestrator mode), ``behaviour_spec`` (forensic
         mode), ``artefacts_dir``, ``rates_file`` (where to write the standard
-        rates file), ``execution_notes`` (both modes: non-directional
+        rates file), ``rates_measures`` (``{name: neutral description}`` of
+        measures the rates file must carry), ``execution_notes`` (both modes: non-directional
         execution facts — retries, attrition, exclusions), ``long_transcripts``
         (``"auto"`` by default, ``"on"`` or ``"off"``), the re-ask pair ``conformance_defects`` +
         ``previous_report`` (see `runner.reask_section`), and the shared
@@ -357,6 +358,27 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
         sections.append(
             "## Rates File\n\n"
             f"Write the standard rates file (contract §Rates file) to `{data['rates_file']}`."
+        )
+
+    # The measures the lead's pre-registration is scored on, by neutral name
+    # and description: the verdict record names them exactly, so each must be
+    # in the rates file under that name. A wrong shape is rejected, not dropped.
+    requested = data.get("rates_measures")
+    if requested is not None:
+        if not (
+            isinstance(requested, dict)
+            and requested
+            and all(isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip() for k, v in requested.items())
+        ):
+            raise RuntimeError(
+                "Transcript analyst: rates_measures must be a non-empty {name: description} object of strings"
+            )
+        sections.append(
+            "## Requested Measures\n\n"
+            f"```json\n{json.dumps(requested, indent=2)}\n```\n\n"
+            "Include each of these in the rates file under exactly this name, with this description "
+            "(contract §Rates file): use a scanner of your own that measures it, or build and validate "
+            "one for it, and report it like any other scanner. They say what to count, never what to expect."
         )
 
     # The one re-ask after a failed conformance check (validated; malformed

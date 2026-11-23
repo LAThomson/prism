@@ -18,8 +18,8 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 ### Changes that can affect findings
 
-- Both lead agents write a short verdict record at the end of each round (`CONDITION_VERDICTS_iter<N>.json`, hidden from sub-agents like the label map): each edited condition's manipulation-check verdict, with its reason when it failed, and the measure its pre-registered prediction was scored on. Until now these judgements lived only in the log's prose.
-- The Transcript Analyst also writes a small standard rates file (`rates_<scope>.json`) with each measure's per-condition counts under its blinded labels, at a path the lead names in a new `rates_file` request field.
+- Both lead agents write a short verdict record at the end of each round (`CONDITION_VERDICTS_iter<N>.json`, hidden from sub-agents like the label map): each edited condition's manipulation-check verdict (passed, failed with its reason, or none when the edit had no check) and the measure its pre-registered prediction was scored on, never a substitute. Until now these judgements lived only in the log's prose.
+- The Transcript Analyst also writes a small standard rates file (`rates_<scope>.json`) with each measure's per-condition counts under its blinded labels, at a path the lead names in a new `rates_file` request field. The lead names every pre-registered measure in a new `rates_measures` field, by a neutral name and description, so the file always carries it; the Orchestrator's Analyst therefore now builds a scanner for each predicted construct. `scripts/check_blinding.py` now also checks the request's keys, such as these measure names, for condition names.
 - The Diagnostician's findings report no longer has to state its explanation as "X rather than Y". The contrast still fixes the explanandum in the Phase 0 scope and the ledger.
 
 ### Reports

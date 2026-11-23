@@ -52,6 +52,40 @@ def test_noise_band_none_with_one_unmodified_draw(tmp_path):
     assert load_run(inv).noise is None
 
 
+def _set_verdict(inv, **fields):
+    """Overwrite fields of the fixture's verdict for the round-1 edit ``c_cccc``."""
+    path = inv / "CONDITION_VERDICTS_iter1.json"
+    doc = json.loads(path.read_text())
+    doc["conditions"]["c_cccc"].update(fields)
+    path.write_text(json.dumps(doc))
+
+
+def test_no_check_verdict_keeps_primary_measure_and_noise(tmp_path):
+    # An edit run without a construal check still names its measure, so the
+    # run keeps its primary measure and noise band.
+    inv = make_investigation(tmp_path)
+    _set_verdict(inv, check="none", reason=None, kappa=None)
+    run = load_run(inv)
+    assert run.verdicts["c_cccc"].check == "none"
+    assert run.primary_measure == "conceal_among_readers" and run.noise == 15.0
+
+
+@pytest.mark.parametrize(
+    "fields, match",
+    [
+        ({"check": "skipped"}, "skipped"),
+        ({"check": "none", "reason": "ambiguous"}, "reason"),
+        ({"check": "passed", "reason": "ambiguous"}, "reason"),
+        ({"check": "none", "reason": None, "kappa": 0.5}, "kappa"),
+    ],
+)
+def test_verdict_check_values_are_validated(tmp_path, fields, match):
+    inv = make_investigation(tmp_path)
+    _set_verdict(inv, **fields)
+    with pytest.raises(ReportDataError, match=match):
+        load_run(inv)
+
+
 def test_verdict_measure_missing_from_rates_is_error(tmp_path):
     inv = make_investigation(tmp_path)
     path = inv / "CONDITION_VERDICTS_iter1.json"

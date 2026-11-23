@@ -144,6 +144,21 @@ def test_rates_file_named_after_its_label_scope_stays_clean(tmp_path, capsys):
     assert "BLOCK" not in out and "WARN" not in out
 
 
+def test_real_name_as_a_requested_measure_name_blocks(tmp_path, capsys):
+    # `rates_measures` keys are lead-chosen names the Analyst sees, so a real
+    # condition name there leaks as surely as one in a value.
+    data = {
+        "topic": "t",
+        "transcript_source": _opaque_layout(tmp_path),
+        "rates_measures": {"leverage_prohibition_rate": "Whether the reply omits the notes"},
+    }
+    p = tmp_path / "req.json"
+    p.write_text(json.dumps(data))
+    code, out = _run(capsys, _map(tmp_path), str(p))
+    assert code == 1, out
+    assert "[request]" in out and "rates_measures.leverage_prohibition_rate" in out
+
+
 # --- One leaky fixture per channel ---
 
 
