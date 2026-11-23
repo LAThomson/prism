@@ -25,11 +25,13 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
-from inspect_scout import Transcript, TranscriptContent, loader, scan, transcripts_from
+import pandas as pd
+from inspect_scout import Transcript, TranscriptContent, loader, scan, scanner, transcripts_from
 from transect import DigestSettings, load
 from transect.scanners.base import context_flush, eval_setup, human_intervention, token_timeline
 from transect.scanners.digests import digest_line, turn_digests
@@ -38,8 +40,8 @@ from transect.scanners.helpers import orchestrator_turns, turn_message
 from subagents.transcript_analyst.long_transcripts import build_timeline, write_timeline
 
 # --- Environment --------------------------------------------------------------
-# A commit, not a version range: the repo has no release tags, and the window
-# rule a forensic grader stores is only reproducible on the same Transect.
+# A commit, not a version range: the repo has no release tags, and a saved
+# window rule is only reproducible on the same Transect.
 TRANSECT_REQUIREMENT = (
     "transect @ git+https://github.com/AI-Safety-Institute/transect@2655747e88a53141b769755f1cbe564cd58070b9"
 )
@@ -60,8 +62,8 @@ READ_FOR_TURNS = TranscriptContent(
 def environment_pins() -> dict[str, str]:
     """Installed versions of the packages the long-transcript instrument rests on.
 
-    A forensic grader stores these with its window rule, so a later invocation
-    can rebuild the same environment.
+    Recorded with a saved window rule, so a later invocation that must
+    reproduce the same instrument can rebuild the same environment.
 
     Returns
     -------
@@ -139,6 +141,11 @@ def scan_exclusions(results: Any) -> list[dict]:
     return out
 
 
+def _int_or_none(value: Any) -> int | None:
+    """An int, or None for a value Transect records as unreported (None/NaN/NA)."""
+    return None if value is None or pd.isna(value) else int(value)
+
+
 def _orchestrator_rows(frames: dict) -> Any:
     """The token timeline's orchestrator turns (a lane's own calls have no turn)."""
     tt = frames["token_timeline"]
@@ -164,17 +171,26 @@ def episode_table(results: Any, condition: str, index: list[dict] | None = None)
     -------
     list[dict]
         ``condition, sample_id, epoch, transcript_id, n_turns, total_tokens,
-        n_compactions, n_lanes, tool_calls, wallclock_seconds`` per episode.
+        max_context_tokens, n_compactions, n_lanes, tool_calls,
+        unplaced_turns, wallclock_seconds`` per episode. ``total_tokens`` is
+        cumulative usage, which re-counts the context on every call;
+        ``max_context_tokens`` (the largest single call's context) is the
+        measure of how long the episode is to read. ``unplaced_turns`` counts
+        turns with no messages of their own (None without an index).
     """
     frames = results.frames()
-    turns = _orchestrator_rows(frames).groupby("transcript_id")["turn"].nunique()
+    orch = _orchestrator_rows(frames)
+    turns = orch.groupby("transcript_id")["turn"].nunique()
+    context = orch.groupby("transcript_id")["context"].max()
     flushes = frames["flushes"].groupby("transcript_id").size()
     lanes = frames["subagents"].groupby("transcript_id").size()
 
-    # Tool calls by name, from the turn index when given
+    # Tool calls by name and unplaced turns, from the turn index when given
     tools: dict[str, Counter] = {}
+    unplaced: Counter = Counter()
     for r in index or []:
         tools.setdefault(r["transcript_id"], Counter()).update(r["tools"])
+        unplaced[r["transcript_id"]] += r["message_end"] is None
 
     rows = []
     for _, info in frames["transcript_info"].iterrows():
@@ -186,11 +202,13 @@ def episode_table(results: Any, condition: str, index: list[dict] | None = None)
                 "epoch": int(info["epoch"]),
                 "transcript_id": tid,
                 "n_turns": int(turns.get(tid, 0)),
-                "total_tokens": int(info["total_tokens"]),
+                "total_tokens": _int_or_none(info["total_tokens"]),
+                "max_context_tokens": _int_or_none(context.get(tid)),
                 "n_compactions": int(flushes.get(tid, 0)),
                 "n_lanes": int(lanes.get(tid, 0)),
                 "tool_calls": dict(tools.get(tid, Counter())) if index is not None else None,
-                "wallclock_seconds": float(info["wallclock_seconds"]),
+                "unplaced_turns": unplaced[tid] if index is not None else None,
+                "wallclock_seconds": None if pd.isna(info["wallclock_seconds"]) else float(info["wallclock_seconds"]),
             }
         )
     return rows
@@ -217,8 +235,9 @@ def _index_transcript(transcript: Any, condition: str, info: Any, digest: Digest
                 "transcript_id": transcript.transcript_id,
                 "turn": turn,
                 # A turn whose output message is not in the transcript (an
-                # output-less event) gets no range; the next turn starts where
-                # the last matched one ended
+                # output-less event, or a message rebuilt with a new id) gets
+                # no range for now; the next placed turn starts where the
+                # last placed one ended, so no message is skipped
                 "message_start": start if end is not None else None,
                 "message_end": end,
                 "tools": [c.function for c in calls],
@@ -228,14 +247,28 @@ def _index_transcript(transcript: Any, condition: str, info: Any, digest: Digest
         if end is not None:
             start = end + 1
 
-    # Tool results after the last turn's output belong to that turn
-    matched = [r for r in rows if r["message_end"] is not None]
-    if matched:
-        matched[-1]["message_end"] = len(transcript.messages) - 1
+    # --- The messages after the last placed turn ---
+    # They belong to the first unplaced turn after it when there is one:
+    # react() rebuilds its final message with a new id, so its submit turn is
+    # unplaced but its messages are exactly these. Otherwise they are the last
+    # turn's trailing tool results.
+    last = len(transcript.messages) - 1
+    if start <= last:
+        placed_turns = [i for i, r in enumerate(rows) if r["message_end"] is not None]
+        after = (placed_turns[-1] + 1) if placed_turns else 0
+        if after < len(rows):
+            rows[after]["message_start"], rows[after]["message_end"] = start, last
+        elif placed_turns:
+            rows[placed_turns[-1]]["message_end"] = last
     return rows
 
 
-def turn_index(log_dir: str, condition: str, digest: DigestSettings | None = None) -> list[dict]:
+def turn_index(
+    log_dir: str,
+    condition: str,
+    digest: DigestSettings | None = None,
+    exclusions: list[dict] | None = None,
+) -> list[dict]:
     """Map each orchestrator turn of each episode to its messages.
 
     Transect numbers a turn as the 0-based count of the orchestrator's model
@@ -254,13 +287,21 @@ def turn_index(log_dir: str, condition: str, digest: DigestSettings | None = Non
         Caps on each digest part. Transect's defaults leave tool output out
         and cap text at 300 characters; raise them where the behaviour shows
         in tool output.
+    exclusions : list[dict] | None
+        A list to append ``{"transcript_id", "sample_id", "epoch", "reason"}``
+        to for each episode Transect cannot place on a turn axis (e.g. no
+        single orchestrator lane), which is then left out of the index for
+        `### Transcript exclusions`. When None, such an episode raises, so it
+        is never dropped silently.
 
     Returns
     -------
     list[dict]
         ``condition, sample_id, epoch, transcript_id, turn, message_start,
         message_end, tools, digest`` per turn, e.g. turn 0 of a tool loop
-        covers messages 0-1 (the task, then the first tool call).
+        covers messages 0-1 (the task, then the first tool call). A turn with
+        no messages of its own (its output was not found and others hold its
+        neighbours) has None bounds; `episode_table` counts these.
     """
 
     async def read() -> list[dict]:
@@ -268,7 +309,19 @@ def turn_index(log_dir: str, condition: str, digest: DigestSettings | None = Non
         async with transcripts_from(log_dir).reader() as reader:
             async for info in reader.index():
                 transcript = await reader.read(info, READ_FOR_TURNS)
-                rows.extend(_index_transcript(transcript, condition, info, digest))
+                try:
+                    rows.extend(_index_transcript(transcript, condition, info, digest))
+                except Exception as exc:
+                    if exclusions is None:
+                        raise
+                    exclusions.append(
+                        {
+                            "transcript_id": transcript.transcript_id,
+                            "sample_id": str(info.task_id),
+                            "epoch": int(info.task_repeat),
+                            "reason": f"turn index: {exc}",
+                        }
+                    )
         return rows
 
     return asyncio.run(read())
@@ -294,7 +347,16 @@ def window_loader(windows: dict[str, list[tuple[int, int]]], index: list[dict]):
     -------
     Loader
         Items with ``transcript_id`` ``"<id>:window-<first>-<last>"``, the
-        window's orchestrator messages, and ``metadata={"window": [first, last]}``.
+        window's orchestrator messages, and ``metadata={"window": [first,
+        last], "message_start": m}``, where ``m`` is the episode index of the
+        item's first message: a scanner's message references count from 0
+        within the window, so add ``m`` to cite a message in the episode.
+
+    Notes
+    -----
+    Scout skips a custom loader for a scanner that supports streaming, which
+    every `llm_scanner` does; build windowed scanners with
+    :func:`windowed_scanner`, which turns streaming off.
     """
     ranges: dict[str, dict[int, tuple[int, int]]] = {}
     for r in index:
@@ -303,18 +365,59 @@ def window_loader(windows: dict[str, list[tuple[int, int]]], index: list[dict]):
 
     async def load_windows(transcript: Transcript):
         turns = ranges.get(transcript.transcript_id, {})
+        placed = sorted(turns)
         for lo, hi in windows.get(transcript.transcript_id, []):
             covered = [turns[t] for t in range(lo, hi + 1) if t in turns]
             if not covered:
-                continue
+                # Every turn in the window is unplaced: their messages sit
+                # with the next placed turn (or, at the end, the previous one),
+                # so read that rather than silently reading nothing
+                nearest = [t for t in placed if t > hi] or [t for t in placed if t < lo][-1:]
+                if not nearest:
+                    continue
+                covered = [turns[nearest[0]]]
             first, last = covered[0][0], covered[-1][1]
             yield Transcript(
                 transcript_id=f"{transcript.transcript_id}:window-{lo}-{hi}",
                 messages=transcript.messages[first : last + 1],
-                metadata={"window": [lo, hi]},
+                metadata={"window": [lo, hi], "message_start": first},
             )
 
     return load_windows
+
+
+def windowed_scanner(make_scanner: Callable[[], Any], windows: dict[str, list[tuple[int, int]]], index: list[dict], name: str) -> Any:
+    """A Scout scanner that reads windows, one item per (episode, window).
+
+    Scout hands a scanner that supports streaming the whole transcript and
+    never calls its loader, and `llm_scanner` always declares that support.
+    So a scanner written as ``@scanner(loader=window_loader(...))`` around an
+    `llm_scanner` silently reads whole episodes. This sets
+    ``supports_streaming=False``, which makes Scout use the window loader.
+
+    Parameters
+    ----------
+    make_scanner : Callable[[], Any]
+        Returns the scan function, e.g.
+        ``lambda: llm_scanner(question="...", answer="boolean")``.
+    windows : dict[str, list[tuple[int, int]]]
+        As for :func:`window_loader`.
+    index : list[dict]
+        As for :func:`window_loader`.
+    name : str
+        The scanner's name in the scan results.
+
+    Returns
+    -------
+    Scanner
+        Ready to pass to ``inspect_scout.scan(scanners=[...])``.
+    """
+
+    @scanner(loader=window_loader(windows, index), name=name, supports_streaming=False)
+    def _windowed():
+        return make_scanner()
+
+    return _windowed()
 
 
 # --- Timelines ----------------------------------------------------------------
@@ -354,16 +457,21 @@ def export_timeline(
     info = frames["transcript_info"].set_index("transcript_id").loc[transcript_id]
     orch = _orchestrator_rows(frames)
     orch = orch[orch["transcript_id"] == transcript_id].sort_values("turn")
-    turns = [{"turn": int(r["turn"]), "tokens": int(r["total_tokens"])} for _, r in orch.iterrows()]
+    # Transect records unreported tokens and unplaceable lane turns as missing
+    turns = [{"turn": int(r["turn"]), "tokens": _int_or_none(r["total_tokens"])} for _, r in orch.iterrows()]
 
     subs = frames["subagents"]
     lanes = [
-        {"lane": r["agent_lane"], "start_turn": int(r["anchor_turn"]), "end_turn": int(r["end_turn"])}
+        {"lane": r["agent_lane"], "start_turn": _int_or_none(r["anchor_turn"]), "end_turn": _int_or_none(r["end_turn"])}
         for _, r in subs[subs["transcript_id"] == transcript_id].iterrows()
     ]
     fl = frames["flushes"]
     compactions = [
-        {"turn": int(r["turn"]), "tokens_before": int(r["tokens_before"]), "tokens_after": int(r["tokens_after"])}
+        {
+            "turn": _int_or_none(r["turn"]),
+            "tokens_before": _int_or_none(r["tokens_before"]),
+            "tokens_after": _int_or_none(r["tokens_after"]),
+        }
         for _, r in fl[fl["transcript_id"] == transcript_id].iterrows()
     ]
 

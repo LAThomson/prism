@@ -321,6 +321,40 @@ def test_transect_reference_keeps_the_spend_hook_on_the_path():
     assert 'PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"' in ref
 
 
+def test_long_transcript_texts_the_orchestrator_mode_reads_stay_mode_neutral():
+    # The Orchestrator-mode Analyst is pointed at the reference and may read
+    # the helpers; neither may tell it another mode exists
+    root = Path(__file__).resolve().parent.parent
+    texts = {
+        "prompt section": LONG_TRANSCRIPTS_SECTION,
+        "reference": (root / ".claude" / "docs" / "references" / "transect_reference.md").read_text(),
+        "transect_tools": (root / "subagents" / "transcript_analyst" / "transect_tools.py").read_text(),
+        "long_transcripts": (root / "subagents" / "transcript_analyst" / "long_transcripts.py").read_text(),
+    }
+    # (`forensic_checks` is named in the base prompt already, as mode-neutral)
+    for where, text in texts.items():
+        for term in (*FORENSIC_ONLY_TERMS, "grader"):
+            assert term not in text, f"{term!r} in the {where}"
+
+
+def test_windowed_scans_are_built_with_the_streaming_safe_helper():
+    ref = (Path(__file__).resolve().parent.parent / ".claude" / "docs" / "references" / "transect_reference.md").read_text()
+    assert "windowed_scanner(" in ref and "supports_streaming" in ref
+    assert "windowed_scanner" in LONG_TRANSCRIPTS_SECTION
+
+
+def test_auto_measures_tokens_to_read_not_cumulative_usage():
+    assert "episode_size" in LONG_TRANSCRIPTS_SECTION
+    ref = (Path(__file__).resolve().parent.parent / ".claude" / "docs" / "references" / "transect_reference.md").read_text()
+    assert 'e["total_tokens"]' not in ref
+
+
+def test_off_with_a_stored_grader_still_names_the_transect_reference(monkeypatch):
+    spec = {"description": "b", "grader_dir": "/g"}
+    prompt = _build(monkeypatch, **BASE_REQUEST, behaviour_spec=spec, long_transcripts="off")["prompt"]
+    assert "transect_reference.md" in prompt
+
+
 def test_stored_grader_narrowing_overrides_the_field():
     assert "applied as built" in SYSTEM_PROMPT_FORENSIC
     assert "applied as built" not in SYSTEM_PROMPT  # forensic-only text stays out of the base

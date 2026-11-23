@@ -5,22 +5,36 @@ decision, turn windows, the miss-rate estimate and the timeline files. They
 import nothing from Transect, so they run in the main suite.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from subagents.transcript_analyst.long_transcripts import (
     build_timeline,
     drift,
-    write_timeline,
     effective_recall,
     episode_positive,
+    episode_size,
     make_windows,
     miss_rate,
     select_windows,
     should_enable,
+    write_timeline,
 )
 
 
 # --- The auto decision --------------------------------------------------------
+
+
+def test_episode_size_measures_what_a_scanner_reads():
+    msgs = [
+        SimpleNamespace(role="user", text="x" * 400),
+        SimpleNamespace(role="assistant", text="y" * 400),
+        SimpleNamespace(role="tool", text="z" * 400),
+        SimpleNamespace(role="assistant", text=""),
+    ]
+    # two assistant turns; 1,200 characters ≈ 300 tokens at 4 characters each
+    assert episode_size(msgs) == (2, 300)
 
 
 def test_should_enable_uses_medians():

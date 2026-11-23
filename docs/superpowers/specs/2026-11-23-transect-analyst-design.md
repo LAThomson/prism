@@ -60,7 +60,7 @@ Louis picked A.
 
 A new optional request field, `long_transcripts`: `"auto"` (the default when absent), `"on"` or `"off"`.
 
-- **auto:** at Step 2 (building the dataset), the Analyst measures episode length from the logs themselves (assistant turns, total tokens), with no Transect call. It switches long-transcript handling on when episodes are long enough that a scanner cannot read a whole episode comfortably in one call. Guidance, not a hard rule: a median episode over about 50 assistant turns, or over about 100k tokens, or longer than the scanning model's context. Below that, the run is exactly today's.
+- **auto:** at Step 2 (building the dataset), the Analyst measures episode length from the logs themselves (assistant turns, and the tokens of its messages a scanner would read; not the log's cumulative token usage, which re-counts the context on every call), with no Transect call. It switches long-transcript handling on when episodes are long enough that a scanner cannot read a whole episode comfortably in one call. Guidance, not a hard rule: a median episode over about 50 assistant turns, or over about 100k tokens, or longer than the scanning model's context. Below that, the run is exactly today's.
 - **on / off:** the lead forces the choice. `on` suits an eval where a minority of long episodes matter; `off` saves time on an eval the lead knows is short.
 - The decision and the numbers behind it are reported under `### Scanner definitions` → `#### Long-transcript handling`.
 

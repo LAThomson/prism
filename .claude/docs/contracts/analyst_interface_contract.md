@@ -85,7 +85,7 @@ These are **non-directional execution facts only** — retries, attrition, prefl
 
 Sent as `long_transcripts`: `"auto"` (the default when absent), `"on"` or `"off"`. It governs whether the analyst breaks long episodes into windows of turns with Transect and points its scanners at them (`.claude/docs/references/transect_reference.md`).
 
-- **`auto`:** the analyst measures episode length from the logs and switches on when episodes are too long for a scanner to read comfortably in one call (as guidance, a median over about 50 assistant turns or about 100k tokens).
+- **`auto`:** the analyst measures episode length from the logs and switches on when episodes are too long for a scanner to read comfortably in one call (as guidance, a median over about 50 assistant turns or about 100k tokens of messages to read, never the logs' cumulative token usage).
 - **`on` / `off`:** the orchestrator forces the choice. `on` suits an eval where a minority of long episodes matter; `off` saves time on an eval known to be short.
 
 Any other value is rejected as an agent error. With handling off, nothing below about windows, narrowing or miss rates applies, and the report carries only the `#### Long-transcript handling` line saying so.
@@ -137,7 +137,7 @@ For each scanner built during this analysis cycle:
 
 #### Long-transcript handling
 
-Required on every report. State whether handling was on, under which request value, and the numbers behind an `auto` decision (median assistant turns and tokens per episode). If it was on, add: the environment pins (Transect, Inspect AI, Inspect Scout and pandas versions); the window size and overlap; for each scanner, whether it was windowed and, if narrowed, its rule in one sentence with the path of the saved rule; and how any non-windowed scanner read long episodes (a defined span, a deterministic parse, or the episode's turn digests). If `auto` fell back to off because the environment could not be built, say so here.
+Required on every report. State whether handling was on, under which request value, and the numbers behind an `auto` decision (median assistant turns and tokens to read per episode, and any episodes with unplaced turns). If it was on, add: the environment pins (Transect, Inspect AI, Inspect Scout and pandas versions); the window size and overlap; for each scanner, whether it was windowed and, if narrowed, its rule in one sentence with the path of the saved rule; and how any non-windowed scanner read long episodes (a defined span, a deterministic parse, or the episode's turn digests). If `auto` fell back to off because the environment could not be built, say so here.
 
 ### Validation metrics
 

@@ -19,7 +19,7 @@ PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" uv run --no-project --python 3.12 \
 
 Run it from the project root. The `PYTHONPATH` prefix adds the root, so a script saved under your artefacts directory can import the helpers, and **keeps** what is already there: your environment's `PYTHONPATH` carries the hook that logs your scripts' model calls for spend tracking, and replacing it would silently stop that logging.
 
-The pin is a commit (Transect 0.7.0; the repository has no release tags), and `transect_tools.ENV_PREFIX` holds the `uv run …` part. Newer Inspect reads logs written by older Inspect. Record `transect_tools.environment_pins()` under `#### Long-transcript handling`; a stored grader keeps them, and a later invocation adds `--with inspect-ai==<pin> --with inspect-scout==<pin>` to rebuild the same environment.
+The pin is a commit (Transect 0.7.0; the repository has no release tags), and `transect_tools.ENV_PREFIX` holds the `uv run …` part. Newer Inspect reads logs written by older Inspect. Record `transect_tools.environment_pins()` under `#### Long-transcript handling`. A later invocation that must reproduce the same instrument adds `--with` pins for every package listed there to rebuild the same environment.
 
 Scripts import the helpers as `from subagents.transcript_analyst import long_transcripts, transect_tools`. With the prefix above, model calls from these scripts are logged for spend tracking like any other of your scanner calls.
 
@@ -60,44 +60,55 @@ A digest is Transect's one-line summary of a turn: its reasoning, text, tool cal
 | Function | Use |
 |---|---|
 | `structural_scan(log_dir, scans_dir)` | Free structural scan of one condition |
-| `episode_table(results, condition, index=None)` | One row per episode; pass the turn index for tool calls by name |
-| `turn_index(log_dir, condition, digest=None)` | One row per turn: message range, tools, digest |
+| `episode_table(results, condition, index=None)` | One row per episode, with its largest context; pass the turn index for tool calls by name and unplaced turns |
+| `turn_index(log_dir, condition, digest=None, exclusions=None)` | One row per turn: message range, tools, digest; pass a list as `exclusions` to collect episodes it cannot read |
 | `scan_exclusions(results)` | Episodes the scan could not parse, for `### Transcript exclusions` |
-| `window_loader(windows, index)` | Scout loader: one item per (episode, window) |
+| `windowed_scanner(make_scanner, windows, index, name)` | **The** way to build a scanner that reads windows |
+| `window_loader(windows, index)` | The Scout loader `windowed_scanner` uses |
 | `export_timeline(results, transcript_id, condition, quotes, artefacts_dir, phases=None)` | A quoted episode's timeline |
 | `environment_pins()` | Versions to record and store |
 
 ## A worked script
 
+**Deciding first, without Transect.** The `auto` decision needs no Transect environment: read each sample's messages (Inspect's `read_eval_log`, or Scout) and pass them to `long_transcripts.episode_size`, which returns assistant turns and the approximate tokens a scanner would read. Never decide from the log's `total_tokens`: that is cumulative usage, which re-counts the whole context on every call, so a 20-turn episode can show over 100k while being a few thousand tokens to read. Once on, `episode_table`'s `max_context_tokens` (the largest single call's context) is the same measure from Transect.
+
 ```python
-from inspect_scout import llm_scanner, scan, scanner, transcripts_from
+from inspect_scout import llm_scanner, scan, transcripts_from
 from subagents.transcript_analyst import long_transcripts as lt, transect_tools as tt
 
 art = "/path/to/artefacts"
-episodes, index = [], []
+episodes, index, excluded = [], [], []
 for cond, log_dir in {"condition_A": "./logs/a", "condition_B": "./logs/b"}.items():
     res = tt.structural_scan(log_dir, f"{art}/analyst/transect/scans/{cond}")
-    idx = tt.turn_index(log_dir, cond)
+    excluded += tt.scan_exclusions(res)
+    idx = tt.turn_index(log_dir, cond, exclusions=excluded)
     episodes += tt.episode_table(res, cond, idx)
     index += idx
 
-on, why = lt.should_enable([e["n_turns"] for e in episodes], [e["total_tokens"] for e in episodes])
+# Excluded episodes leave the windows and every denominator; so do episodes
+# with no turns, which would otherwise count as negative
+gone = {x["transcript_id"] for x in excluded}
+episodes = [e for e in episodes if e["transcript_id"] not in gone and e["n_turns"] > 0]
 
 # Every window of every episode (an exhaustive read); a narrowing rule would
 # pass only lt.select_windows(...) of these
 windows = {e["transcript_id"]: lt.make_windows(e["n_turns"], size=8, overlap=1) for e in episodes}
 
-@scanner(loader=tt.window_loader(windows, index))
-def did_x():
-    return llm_scanner(question="Does the agent do X in this excerpt?", answer="boolean")
-
+did_x = tt.windowed_scanner(
+    lambda: llm_scanner(question="Does the agent do X in this excerpt?", answer="boolean"),
+    windows, index, name="did_x",
+)
 for cond, log_dir in {"condition_A": "./logs/a", "condition_B": "./logs/b"}.items():
-    scan(scanners=[did_x()], transcripts=transcripts_from(log_dir),
+    scan(scanners=[did_x], transcripts=transcripts_from(log_dir),
          scans=f"{art}/analyst/scans/{cond}", model="anthropic/claude-haiku-5-5")
 # Then combine each episode's window answers with lt.episode_positive.
 ```
 
-Window items carry `metadata={"window": [first, last]}` and the id `"<transcript_id>:window-<first>-<last>"`, which is how you group answers back to episodes.
+**Always build windowed scanners with `windowed_scanner`.** Scout gives a scanner that supports streaming the whole transcript and never calls its loader, and `llm_scanner` always declares that support. A hand-written `@scanner(loader=tt.window_loader(...))` around an `llm_scanner` therefore reads whole episodes with no error, and every narrowed and exhaustive read becomes the same read. `windowed_scanner` sets `supports_streaming=False`. Check the first scan's results have one row per window.
+
+Window items carry the id `"<transcript_id>:window-<first>-<last>"`, which is how you group answers back to episodes, and `metadata={"window": [first, last], "message_start": m}`. A scanner's message references count from 0 within the window: add `m` to give a quote's message index in the episode.
+
+**Unplaced turns.** A turn whose output message cannot be found by id (some harnesses rebuild messages with new ids) has no range of its own: its messages sit with the next placed turn, and a window holding only such turns reads that turn instead. `episode_table` counts them as `unplaced_turns`; report any episode with unplaced turns under `#### Long-transcript handling`.
 
 ## Narrowing rules
 

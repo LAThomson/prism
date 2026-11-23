@@ -44,6 +44,38 @@ MISS_SAMPLE_MIN = 10
 # --- The auto decision --------------------------------------------------------
 
 
+def episode_size(messages: Iterable) -> tuple[int, int]:
+    """How long an episode is to read: assistant turns and approximate tokens.
+
+    Measured on the messages a scanner would read, not on the log's token
+    usage: usage sums every call's input, and each call re-sends the whole
+    context, so a 20-turn episode can show over 100k "total tokens" while
+    being a few thousand tokens to read.
+
+    Parameters
+    ----------
+    messages : Iterable
+        The episode's messages (Inspect `ChatMessage`s, or anything with
+        ``role`` and ``text``).
+
+    Returns
+    -------
+    tuple[int, int]
+        ``(assistant_turns, approx_tokens)``, at about 4 characters a token.
+
+    Examples
+    --------
+    >>> from types import SimpleNamespace as M
+    >>> episode_size([M(role="user", text="x" * 400), M(role="assistant", text="y" * 400)])
+    (1, 200)
+    """
+    turns = chars = 0
+    for m in messages:
+        turns += m.role == "assistant"
+        chars += len(m.text or "")
+    return turns, chars // 4
+
+
 def should_enable(
     turn_counts: list[int],
     token_counts: list[int],
@@ -61,7 +93,8 @@ def should_enable(
     turn_counts : list[int]
         Assistant turns per episode, pooled across conditions.
     token_counts : list[int]
-        Total tokens per episode, in the same order.
+        Tokens to read per episode, in the same order: :func:`episode_size`'s
+        estimate, never the log's cumulative token usage.
     turn_threshold : int
         Switch on when the median turn count exceeds this.
     token_threshold : int

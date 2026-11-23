@@ -373,8 +373,11 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
     ]
     if data.get("behaviour_spec"):
         docs.insert(1, ".claude/docs/contracts/analyst_forensic_addendum.md")
-    # The Transect reference is needed whenever the Analyst may switch on
-    if long_transcripts != "off":
+    # The Transect reference is needed whenever the Analyst may switch on, and
+    # in forensic mode whenever a stored grader may carry a narrowing rule,
+    # which is applied as built even under "off"
+    stored_grader = bool((data.get("behaviour_spec") or {}).get("grader_dir"))
+    if long_transcripts != "off" or stored_grader:
         docs.append(".claude/docs/references/transect_reference.md")
     sections.insert(0, contract_section(*docs))
 

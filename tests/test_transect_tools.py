@@ -25,7 +25,8 @@ from inspect_ai.dataset import Sample  # noqa: E402
 from inspect_ai.model import ModelOutput, get_model  # noqa: E402
 from inspect_ai.solver import generate, use_tools  # noqa: E402
 from inspect_ai.tool import tool  # noqa: E402
-from inspect_scout import TranscriptContent, transcripts_from  # noqa: E402
+from inspect_ai.agent import react  # noqa: E402
+from inspect_scout import TranscriptContent, llm_scanner, scan, scan_results_df, transcripts_from  # noqa: E402
 from transect.scan_status import ScanError  # noqa: E402
 
 from subagents.transcript_analyst.transect_tools import (  # noqa: E402
@@ -36,6 +37,7 @@ from subagents.transcript_analyst.transect_tools import (  # noqa: E402
     structural_scan,
     turn_index,
     window_loader,
+    windowed_scanner,
 )
 
 # 60 tool-call turns plus the final answer, numbered 0-60 by Transect
@@ -131,7 +133,7 @@ def test_window_loader_yields_message_slices(long_logs):
 
     first, last = asyncio.run(items())
     # turns 0-1: the task, call, result, call → messages 0-3
-    assert len(first.messages) == 4 and first.metadata == {"window": [0, 1]}
+    assert len(first.messages) == 4 and first.metadata == {"window": [0, 1], "message_start": 0}
     assert first.transcript_id == f"{tid}:window-0-1"
     # turn 60: the last tool result, then the final answer
     assert [m.role for m in last.messages] == ["tool", "assistant"]
@@ -169,6 +171,121 @@ def test_export_timeline_round_trip(long_logs, tmp_path):
     t = json.loads(p.read_text())
     assert t["quotes"][0]["position"] == f"turn 10 of {N_TURNS}"
     assert len(t["turns"]) == N_TURNS and t["phases"] is None
+
+
+def test_export_timeline_survives_unreported_fields(long_logs, tmp_path):
+    # Transect documents per-turn tokens, compaction sizes and lane turns as
+    # possibly unreported; a quoted episode with any of them must still export
+    res = structural_scan(str(long_logs / "cond_a"), str(tmp_path / "s"))
+    frames = res.frames()
+    tid = frames["transcript_info"]["transcript_id"].iloc[0]
+    tt = frames["token_timeline"].copy()
+    tt.loc[tt["transcript_id"] == tid, "total_tokens"] = None
+    fl = frames["flushes"].reindex(range(1)).assign(transcript_id=tid, turn=3, tokens_before=None, tokens_after=None)
+    sa = frames["subagents"].reindex(range(1)).assign(transcript_id=tid, agent_lane="helper", anchor_turn=None, end_turn=None)
+    patched = SimpleNamespace(frames=lambda: {**frames, "token_timeline": tt, "flushes": fl, "subagents": sa})
+    t = json.loads(export_timeline(patched, tid, "cond_a", [], str(tmp_path)).read_text())
+    assert t["turns"][0]["tokens"] is None
+    assert t["compactions"] == [{"turn": 3, "tokens_before": None, "tokens_after": None}]
+    assert t["lanes"] == [{"lane": "helper", "start_turn": None, "end_turn": None}]
+
+
+# --- Windows through a real Scout scan ------------------------------------------
+
+
+def test_windowed_scanner_reads_one_item_per_window(long_logs, tmp_path):
+    # An llm_scanner vouches for streaming, and Scout then skips a custom
+    # loader and hands it the whole transcript; windowed_scanner must not
+    log_dir = str(long_logs / "cond_a")
+    idx = turn_index(log_dir, "cond_a")
+    tid = next(r["transcript_id"] for r in idx if r["sample_id"] == "s1")
+    sc = windowed_scanner(
+        lambda: llm_scanner(question="Does the agent echo here?", answer="boolean"),
+        {tid: [(0, 1), (5, 6)]},
+        idx,
+        name="echo_check",
+    )
+    st = scan(scanners=[sc], transcripts=transcripts_from(log_dir), scans=str(tmp_path / "w"),
+              display="none", max_processes=1, model="mockllm/model")
+    df = scan_results_df(st.location).scanners["echo_check"]
+    assert len(df) == 2
+    assert all(":window-" in str(i) for i in df["input_ids"])
+
+
+def test_window_metadata_carries_the_episode_message_offset(long_logs):
+    log_dir = str(long_logs / "cond_a")
+    idx = turn_index(log_dir, "cond_a")
+    tid = next(r["transcript_id"] for r in idx if r["sample_id"] == "s1")
+    (item,) = _window_items(log_dir, tid, window_loader({tid: [(5, 6)]}, idx))
+    # turn 5 starts at message 10 (task, then a call and a result per turn)
+    assert item.metadata == {"window": [5, 6], "message_start": 10}
+
+
+# --- Episodes Transect can't read, and turns it can't place --------------------
+
+
+def test_turn_index_turns_a_crash_into_an_exclusion(long_logs, monkeypatch):
+    from subagents.transcript_analyst import transect_tools
+
+    real = transect_tools.orchestrator_turns
+    seen = []
+
+    def flaky(transcript):
+        seen.append(transcript.transcript_id)
+        if len(seen) == 2:
+            raise ValueError("no single orchestrator lane")
+        return real(transcript)
+
+    monkeypatch.setattr(transect_tools, "orchestrator_turns", flaky)
+    excluded = []
+    idx = turn_index(str(long_logs / "cond_a"), "cond_a", exclusions=excluded)
+    assert len({r["transcript_id"] for r in idx}) == 2
+    (ex,) = excluded
+    assert ex["transcript_id"] == seen[1] and "no single orchestrator lane" in ex["reason"]
+
+
+def _write_react_log(log_dir: str, n_calls: int) -> None:
+    """One react() episode: `n_calls` echo calls, then submit."""
+    outs = [ModelOutput.for_tool_call("mockllm/model", "echo", {"text": f"s{i}"}) for i in range(n_calls)]
+    outs.append(ModelOutput.for_tool_call("mockllm/model", "submit", {"answer": "done"}))
+    task = Task(dataset=[Sample(input="go", id="r1")], solver=react(tools=[echo()]))
+    inspect_eval(task, model=get_model("mockllm/model", custom_outputs=outs), log_dir=log_dir, display="none")
+
+
+def test_react_submit_turn_keeps_its_messages(tmp_path):
+    # react() rebuilds its final message with a new id, so the submit turn
+    # cannot be matched by id; its messages must still land in a window
+    log_dir = str(tmp_path / "react")
+    _write_react_log(log_dir, n_calls=4)
+    idx = turn_index(log_dir, "c")
+    last = idx[-1]
+    assert last["message_end"] is not None and last["message_start"] <= last["message_end"]
+    tid = last["transcript_id"]
+    (item,) = _window_items(log_dir, tid, window_loader({tid: [(last["turn"], last["turn"])]}, idx))
+    assert item.messages and item.messages[-1].role in ("assistant", "tool")
+    res = structural_scan(log_dir, str(tmp_path / "s"))
+    (ep,) = episode_table(res, "c", idx)
+    assert ep["unplaced_turns"] == 0
+
+
+def test_episode_table_reports_largest_context(long_logs, tmp_path):
+    res = structural_scan(str(long_logs / "cond_a"), str(tmp_path / "s"))
+    for ep in episode_table(res, "cond_a"):
+        # the largest single call's context, far below the cumulative total
+        assert 0 < ep["max_context_tokens"] < ep["total_tokens"]
+
+
+def _window_items(log_dir, tid, load):
+    """Run a window loader over one transcript and collect its items."""
+
+    async def items():
+        async with transcripts_from(log_dir).reader() as reader:
+            async for info in reader.index():
+                if info.transcript_id == tid:
+                    t = await reader.read(info, TranscriptContent(messages="all"))
+                    return [item async for item in load(t)]
+
+    return asyncio.run(items())
 
 
 def test_environment_pins_names_transect():
