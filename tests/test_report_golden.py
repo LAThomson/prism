@@ -305,6 +305,9 @@ def test_golden_tampering_page_fallback(monkeypatch, tmp_path):
     assert len(claims) == len(transcribed) == src.count("<claim ")
     labels = re.search(r"<labels>.*?</labels>", src, flags=re.S).group(0)
     rounds = re.search(r"<rounds>.*?</rounds>", src, flags=re.S).group(0)
+    # The round notes quote the baseline's counts, which only the records
+    # hold (no transcribed claim covers the baseline); the chips are compared.
+    rounds = re.sub(r"<v\b[^>]*/>", "N", rounds)
     page = tmp_path / "claims_only.html"
     page.write_text(labels + '<ol class="claims">' + "".join(claims) + "</ol>" + rounds, encoding="utf-8")
 

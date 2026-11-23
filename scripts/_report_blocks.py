@@ -297,33 +297,98 @@ def _read_base_file(run: RunData, file: str) -> str:
 # --- renderers --------------------------------------------------------------
 
 
+def _claim_measure() -> str | None:
+    """The measure of the claim being filled, while its card's blocks fill.
+
+    Returns
+    -------
+    str or None
+        The enclosing claim's measure, or None outside a claim (or when the
+        claim's figures were transcribed and name no measure).
+    """
+    return _CTX.claim_measure if _CTX is not None else None
+
+
+def _value_measure(run: RunData, block: Block, cid: str) -> str | None:
+    """The measure a ``<v>`` for one condition reads.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    block : Block
+        The value block; a ``measure`` attribute always wins.
+    cid : str
+        The condition it names.
+
+    Returns
+    -------
+    str or None
+        In order: the block's ``measure``; the condition's own verdict
+        measure (what its rows were scored on); inside a claim, the claim's
+        measure (so a control quoted beside its edit is on the same
+        measure); else the run's primary measure.
+    """
+    if block.attrs.get("measure"):
+        return block.attrs["measure"]
+    if (verdict := run.verdicts.get(cid)) is not None:
+        return verdict.measure
+    return _claim_measure() or run.primary_measure
+
+
+def noise_for(run: RunData, measure: str | None) -> float | None:
+    """A measure's noise band: its range over the run's unmodified draws.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    measure : str | None
+        A measure key, or None for a figure with no measure (a transcribed
+        claim), which gets the run's primary band.
+
+    Returns
+    -------
+    float or None
+        Points; None when fewer than two unmodified draws have the measure.
+    """
+    return run.noise_by_measure.get(measure) if measure else run.noise
+
+
 def render_v(block: Block, run: RunData) -> str:
-    """A named run value: rate, noise, n, kappa or cost.
+    """A named run value: rate, count, noise, n, kappa or cost.
 
     Parameters
     ----------
     block : Block
-        ``<v k="rate|noise|n|kappa|cost" cond="..." [measure="..."]/>``.
+        ``<v k="rate|k|n|kappa" cond="..." [measure="..."]/>``,
+        ``<v k="noise" [measure="..."]/>`` or ``<v k="cost"/>``. Without
+        ``measure``, a condition's figure is on the measure ``_value_measure``
+        picks, and the noise band is the enclosing claim's measure's, else
+        the primary measure's.
     run : RunData
         The run.
 
     Returns
     -------
     str
-        The formatted figure, e.g. ``5.3%``, ``15.0 points``, ``38``,
-        ``0.90``, ``$1.50``.
+        The formatted figure, e.g. ``5.3%``, ``2`` (episodes counted),
+        ``15.0 points``, ``38``, ``0.90``, ``$1.50``.
     """
     (k,) = _need(block, "k")
     if k == "noise":
-        if run.noise is None:
-            raise ReportDataError("the run has no noise band (fewer than two unmodified draws)")
-        return f"{run.noise:.1f} points"
+        measure = block.attrs.get("measure") or _claim_measure() or run.primary_measure
+        band = noise_for(run, measure)
+        if band is None:
+            where = f" for measure '{measure}'" if measure else ""
+            raise ReportDataError(f"the run has no noise band{where} (fewer than two unmodified draws)")
+        return f"{band:.1f} points"
     if k == "cost":
         total = run.spend.get("total_cost_usd")
         if total is None:
             raise ReportDataError("the run has no spend data")
         return f"${total:.2f}"
-    if k not in ("rate", "n", "kappa"):
+    if k not in ("rate", "k", "n", "kappa"):
         raise ReportDataError(f"unknown value kind '{k}'")
     (cid,) = _need(block, "cond")
     _condition(run, cid)
@@ -335,7 +400,7 @@ def render_v(block: Block, run: RunData) -> str:
         if kappa is None:
             raise ReportDataError(f"no kappa recorded for {cid}")
         return f"{kappa:.2f}"
-    measure = block.attrs.get("measure") or run.primary_measure
+    measure = _value_measure(run, block, cid)
     rate = run.rates.get(measure or "", {}).get(cid)
     if rate is None and not block.attrs.get("measure"):
         # A run without records: the page's own transcribed claims are the
@@ -343,7 +408,7 @@ def render_v(block: Block, run: RunData) -> str:
         rate = _transcribed_rate(run, cid)
     if rate is None:
         raise ReportDataError(f"no rate for {cid} on measure '{measure}'")
-    return f"{rate.pct:.1f}%" if k == "rate" else str(rate.n)
+    return {"rate": f"{rate.pct:.1f}%", "k": str(rate.k), "n": str(rate.n)}[k]
 
 
 def _transcribed_rate(run: RunData, cid: str) -> Rate | None:
@@ -461,10 +526,13 @@ def render_run_facts(block: Block, run: RunData) -> str:
 
     spend = run.spend
     if "total_cost_usd" in spend:
+        # Every part spend.py totals, as the cost table lists them, so the
+        # parts sum to the total shown.
         parts = [
             ("Lead", (spend.get("lead") or {}).get("total_cost_usd")),
             ("Helpers", (spend.get("subagents") or {}).get("total_cost_usd")),
             ("Evals", (spend.get("evals") or {}).get("total_cost_usd")),
+            ("Analyst scans", (spend.get("analyst_calls") or {}).get("total_cost_usd")),
         ]
         rows = "".join(f"<li>{k}: ${v:.2f}</li>" for k, v in parts if v is not None)
         items += (
@@ -764,12 +832,15 @@ class _FillContext:
     a claim fails loudly too); ``transcribed`` holds the figures taken from
     the page's own claim attributes, and ``labels`` the writer's display
     names from its ``<labels>`` block, both found by a pre-scan so block
-    order does not matter. It lives only while that ``fill`` runs.
+    order does not matter. ``claim_measure`` is the measure of the claim
+    whose card is being filled, so a control's value block inside it reads
+    the same measure. It lives only while that ``fill`` runs.
     """
 
     errors: list[str]
     transcribed: dict[str, "_Figures"] = field(default_factory=dict)
     labels: dict[tuple[str, str], str] = field(default_factory=dict)
+    claim_measure: str | None = None
 
 
 _CTX: _FillContext | None = None
@@ -975,6 +1046,7 @@ class _Figures:
     reason: str | None = None
     note: str = ""
     kappa: float | None = None
+    measure: str | None = None  # the measure both rates are on; None for transcribed figures
 
 
 def _control_for(run: RunData, cond: Condition) -> Condition | None:
@@ -1030,7 +1102,7 @@ def _record_figures(run: RunData, cid: str) -> _Figures | None:
     for who in (cid, ctl.cid):
         if who not in rates:
             raise ReportDataError(f"no rate for {who} on measure '{measure}'")
-    return _Figures(verdict.check, rates[ctl.cid], rates[cid], verdict.reason, verdict.note, verdict.kappa)
+    return _Figures(verdict.check, rates[ctl.cid], rates[cid], verdict.reason, verdict.note, verdict.kappa, measure)
 
 
 def _figures(run: RunData, cid: str) -> _Figures | None:
@@ -1056,7 +1128,7 @@ def _figures(run: RunData, cid: str) -> _Figures | None:
     ctl = _control_for(run, _condition(run, cid))
     rates = run.rates.get(run.primary_measure or "", {})
     if ctl is not None and cid in rates and ctl.cid in rates:
-        return _Figures(None, rates[ctl.cid], rates[cid])
+        return _Figures(None, rates[ctl.cid], rates[cid], measure=run.primary_measure)
     return None
 
 
@@ -1191,7 +1263,10 @@ def render_claim(block: Block, run: RunData) -> str:
         check, a neutral "no check".
         The heading goes in the row, the rest of the writer's html (nested
         blocks filled) in ``.claim-body`` with the full dot plot after the
-        last wording diff, or the first paragraph if there is none.
+        last wording diff, or the first paragraph if there is none. Both
+        plots draw the noise band of the claim's own measure (none if fewer
+        than two unmodified draws have it), and value blocks in the card
+        default to that measure.
     """
     (cid,) = _need(block, "cond")
     cond = _condition(run, cid)
@@ -1202,16 +1277,27 @@ def render_claim(block: Block, run: RunData) -> str:
     if fig is None:
         fig, source = _transcribed_figures(block), "transcribed"
 
-    # --- the writer's card: heading to the row, the rest to the body
-    inner = _fill_nested(block.inner, run, block.line)
+    # --- the writer's card: heading to the row, the rest to the body. While
+    # it fills, the claim's measure is the default for the values inside it.
+    outer_measure = _CTX.claim_measure if _CTX is not None else None
+    if _CTX is not None:
+        _CTX.claim_measure = fig.measure
+    try:
+        inner = _fill_nested(block.inner, run, block.line)
+    finally:
+        if _CTX is not None:
+            _CTX.claim_measure = outer_measure
     m = re.match(r"\s*<h([1-6])\b[^>]*>(.*?)</h\1>", inner, flags=re.S)
     if m is None:
         raise ReportDataError("a claim must start with a heading, e.g. <h3>what the evidence shows</h3>")
     heading, body = m.group(2), inner[m.end() :]
     failed = fig.check == "failed"
+    # The band is the claim's own measure's spread (none if fewer than two
+    # unmodified draws have that measure).
+    band = noise_for(run, fig.measure)
     plot = (
         '<div class="side2"><div class="plot">'
-        + dot_plot_svg(fig.control, fig.edited, run.noise, hollow=failed)
+        + dot_plot_svg(fig.control, fig.edited, band, hollow=failed)
         + '</div><div class="vf-slot"></div></div>'
     )
     diffs = list(re.finditer(r'<div class="diff vdiff[^"]*">.*?</div>', body, flags=re.S))
@@ -1232,7 +1318,7 @@ def render_claim(block: Block, run: RunData) -> str:
         f'<li class="claim{" failed" if failed else ""} is-open" data-source="{source}">'
         f'<button type="button" class="claim-row" aria-expanded="true"><span class="chev">▸</span>'
         f'<span class="ch">{heading}</span>'
-        f'<span class="plot" data-small>{dot_plot_svg(fig.control, fig.edited, run.noise, small=True, hollow=failed)}</span>'
+        f'<span class="plot" data-small>{dot_plot_svg(fig.control, fig.edited, band, small=True, hollow=failed)}</span>'
         f'<span class="tag {tag}"{title}>{label}</span></button>'
         f'<div class="claim-body">{body}</div></li>'
     )
@@ -1258,7 +1344,8 @@ def render_rate_plot(block: Block, run: RunData) -> str:
     fig = _figures(run, cid)
     if fig is None:
         raise ReportDataError(f"no rates for {cid} and its control")
-    return f'<div class="plot">{dot_plot_svg(fig.control, fig.edited, run.noise, hollow=fig.check == "failed")}</div>'
+    band = noise_for(run, fig.measure)
+    return f'<div class="plot">{dot_plot_svg(fig.control, fig.edited, band, hollow=fig.check == "failed")}</div>'
 
 
 def render_predict_plot(block: Block, run: RunData) -> str:
@@ -1304,7 +1391,7 @@ def render_predict_plot(block: Block, run: RunData) -> str:
     for label, direction, _ in predictions:
         if not label or not direction:
             raise ReportDataError("each prediction needs a label and a direction")
-    return f'<div class="plot">{predict_svg(rate, run.noise, predictions)}</div>'
+    return f'<div class="plot">{predict_svg(rate, noise_for(run, measure), predictions)}</div>'
 
 
 def render_rate_grid(block: Block, run: RunData) -> str:
@@ -1409,13 +1496,17 @@ def render_rounds(block: Block, run: RunData) -> str:
         )
 
     items = []
+    unmarked: set[str] = set()  # why some chips carry no mark, for the key
     for rnd in run.rounds:
         chips = []
         for cid in rnd.cids:
             fig = _figures(run, cid) if is_edit(run.conditions[cid]) else None
             if fig is None:
                 continue
-            # A no-check chip is neutral and unmarked, like one with rates only
+            # A no-check chip is neutral and unmarked, like one with rates
+            # only (no verdict record), which the key names apart
+            if fig.check in (None, "none"):
+                unmarked.add("no check" if fig.check == "none" else "no record")
             cls = {"passed": "chip pass", "failed": "chip fail", "none": "chip none"}.get(fig.check or "", "chip")
             mark = {"passed": "✓ ", "failed": "✗ "}.get(fig.check or "", "")
             change = f"{fig.control.pct:.1f}→{fig.edited.pct:.1f}% ({_signed(fig.edited.pct - fig.control.pct)})"
@@ -1424,9 +1515,9 @@ def render_rounds(block: Block, run: RunData) -> str:
         items.append(entry(rnd.index, round_label(rnd.index), chips, summary))
     if "report" in summaries or "report" in problems:
         items.append(entry("report", "Report", [], summaries.get("report")))
-    no_check = any('class="chip none"' in item for item in items)
+    no_mark = f" · no mark: {' or '.join(sorted(unmarked))}" if unmarked else ""
     key = (
-        f'<p class="rounds-key">Edits: ✓ check passed · ✗ check failed{" · no mark: no check" if no_check else ""}. '
+        f'<p class="rounds-key">Edits: ✓ check passed · ✗ check failed{no_mark}. '
         "Problems: ~ minor · ! weakened or voided a result</p>"
     )
     return f'<ol class="rounds">{"".join(items)}</ol>{key}'
@@ -1534,10 +1625,11 @@ def render_chart(block: Block, run: RunData) -> str:
     block : Block
         ``<chart kind="line|hist|heatmap|bars" measure="m" conds="c_a,c_b" |
         rounds="all" [measures="m1,m2"] title="..." alt="..."/>``. ``line``
-        with ``rounds="all"`` plots each round's control (joined, purple, grey
-        noise band when the run has one) and each edit as its own point (blue,
-        hollow when its check failed, filled when it had none); ``heatmap`` takes ``measures`` instead
-        of ``measure``.
+        with ``rounds="all"`` plots each round's control (joined, purple, with
+        the charted measure's grey noise band when it has one) and each edit
+        as its own point (blue, hollow when its check failed, filled when it
+        had none; grey when the run has no verdict record for it);
+        ``heatmap`` takes ``measures`` instead of ``measure``.
     run : RunData
         The run.
 
@@ -1572,11 +1664,16 @@ def render_chart(block: Block, run: RunData) -> str:
     shown = {c: (f"{n} ({c})" if taken.count(n) > 1 else n) for c, n in names.items()}
 
     def style(cid: str) -> str:
-        """Plot role of a condition: control, edit, edit whose check failed, or edit with no check."""
+        """Plot role: control, edit (check passed), failed, nocheck, or norecord (no verdict, so no claim either way)."""
         if not is_edit(run.conditions[cid]):
             return "control"
         verdict = run.verdicts.get(cid)
-        return {"failed": "failed", "none": "nocheck"}.get(verdict.check if verdict else "", "edit")
+        if verdict is None:
+            return "norecord"
+        return {"failed": "failed", "none": "nocheck"}.get(verdict.check, "edit")
+
+    # The band is the charted measure's own spread over unmodified draws.
+    noise = noise_for(run, measure)
 
     # The axis label says what the measure is, with its unit: the writer's
     # name for it, else the Analyst's description, else the cleaned key.
@@ -1629,8 +1726,8 @@ def render_chart(block: Block, run: RunData) -> str:
             if ctls:
                 ctl.append((label, rates[ctls[0]].pct))
                 ctl_iv.append(rates[ctls[0]].wilson95)
-                if run.noise is not None:
-                    bands.append((label, rates[ctls[0]].pct - run.noise, rates[ctls[0]].pct + run.noise))
+                if noise is not None:
+                    bands.append((label, rates[ctls[0]].pct - noise, rates[ctls[0]].pct + noise))
             for c in in_round:
                 if is_edit(run.conditions[c]):
                     edits.append((label, rates[c].pct))
@@ -1647,8 +1744,8 @@ def render_chart(block: Block, run: RunData) -> str:
             series = {name: [(shown[c], rates[c].pct) for c in have]}
             intervals = {name: [rates[c].wilson95 for c in have]}
             styles = {name: [style(c) for c in have]}
-            if run.noise is not None:
-                bands = [(shown[c], rates[c].pct - run.noise, rates[c].pct + run.noise) for c in have if style(c) == "control"] or None
+            if noise is not None:
+                bands = [(shown[c], rates[c].pct - noise, rates[c].pct + noise) for c in have if style(c) == "control"] or None
     if not series:
         raise ReportDataError(f"no rates for measure '{measure}' in the chosen conditions")
 
@@ -1714,7 +1811,7 @@ def fill(source: str, run: RunData) -> FillResult:
         run.transcribed.clear()
         ctx = _FillContext(errors, _prescan_claims(spans, run), _prescan_labels(spans, run))
     else:
-        ctx = _FillContext(errors, outer.transcribed, outer.labels)
+        ctx = _FillContext(errors, outer.transcribed, outer.labels, outer.claim_measure)
     _CTX = ctx  # nested blocks report into this call's errors
     out, pos = [], 0
     for start, end, block in spans:

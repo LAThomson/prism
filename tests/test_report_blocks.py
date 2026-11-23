@@ -504,6 +504,111 @@ def test_v_uses_transcribed_claim_figures_without_records(tmp_path):
     assert fill('<v k="rate" cond="c_cccc" measure="other"/>' + claim, run).errors
 
 
+# --- final fix wave: each figure on its own measure, counts, no-record edits ---
+
+
+def _two_measure_run(tmp_path):
+    """The fixture with two more measures, and the edit scored on one of them.
+
+    ``opened_note``: baseline c_aaaa 10/40 (25%), control c_bbbb 30/40 (75%),
+    edit c_cccc 4/38 (10.5%), so its noise band is 50.0. ``single``: only one
+    unmodified draw (c_bbbb 30/40), so it has no band. The edit's verdict
+    names ``opened_note``; the control's own verdict (a fixture quirk) is
+    dropped, so the primary measure stays ``conceal_among_readers``.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Where the fixture is built.
+
+    Returns
+    -------
+    RunData
+        The loaded, adjusted run.
+    """
+    inv = make_investigation(tmp_path)
+    extra = {
+        "00_round0": {"opened_note": {"condition_A": (10, 40)}},
+        "01_round1": {"opened_note": {"condition_X": (30, 40), "condition_Y": (4, 38)},
+                      "single": {"condition_X": (30, 40), "condition_Y": (4, 38)}},
+    }  # fmt: skip
+    for rnd, measures in extra.items():
+        path = next((inv / "iterations" / rnd / "artefacts" / "analyst").glob("rates_*.json"))
+        doc = json.loads(path.read_text())
+        for m, rates in measures.items():
+            doc["measures"][m] = {"description": m, "rates": {lab: {"k": k, "n": n} for lab, (k, n) in rates.items()}}
+        path.write_text(json.dumps(doc))
+    run = load_run(inv, spend_json={"total_cost_usd": 1.0})
+    del run.verdicts["c_bbbb"]
+    run.verdicts["c_cccc"].measure = "opened_note"
+    assert run.primary_measure == "conceal_among_readers" and run.noise_by_measure["opened_note"] == 50.0
+    return run
+
+
+def test_bare_v_rate_defaults_to_the_conditions_verdict_measure(tmp_path):
+    run = _two_measure_run(tmp_path)
+    # The edit: its verdict's measure. The control, outside a claim: the primary.
+    out = fill('<v k="rate" cond="c_cccc"/>|<v k="rate" cond="c_bbbb"/>', run)
+    assert not out.errors and out.html == "10.5%|50.0%"
+
+
+def test_control_inside_a_claim_takes_the_claims_measure(tmp_path):
+    run = _two_measure_run(tmp_path)
+    src = '<claim cond="c_cccc"><h3>T</h3><p>from <v k="rate" cond="c_bbbb"/> to <v k="rate" cond="c_cccc"/></p></claim>'
+    out = fill(src, run)
+    assert not out.errors and "from 75.0% to 10.5%" in out.html
+    # A named measure still wins, and outside the claim the control is back on the primary.
+    named = fill('<claim cond="c_cccc"><h3>T</h3><p>in <v k="rate" cond="c_bbbb" measure="conceal_among_readers"/></p></claim>'
+                 '<p>out <v k="rate" cond="c_bbbb"/></p>', run)  # fmt: skip
+    assert not named.errors and "<p>in 50.0%</p>" in named.html and named.html.endswith("<p>out 50.0%</p>")
+
+
+def test_claim_plot_and_noise_use_the_claims_measure(tmp_path):
+    run = _two_measure_run(tmp_path)
+    # opened_note: control 75%, band 50 points either side, clipped to the axis.
+    claim = fill('<claim cond="c_cccc"><h3>T</h3><p><v k="noise"/></p></claim>', run)
+    assert not claim.errors and "50.0 points" in claim.html and 'class="band"' in claim.html
+    assert "75.0%" in claim.html and "10.5%" in claim.html
+    # Outside any claim, a bare noise value is the primary measure's.
+    assert fill('<v k="noise"/>', run).html == "15.0 points"
+    assert fill('<v k="noise" measure="opened_note"/>', run).html == "50.0 points"
+
+    # A measure only one unmodified draw has: no band in the plot, and no noise value.
+    run.verdicts["c_cccc"].measure = "single"
+    claim = fill('<claim cond="c_cccc"><h3>T</h3></claim><rate-plot cond="c_cccc"/>', run)
+    assert not claim.errors and 'class="band"' not in claim.html
+    assert any("single" in e for e in fill('<claim cond="c_cccc"><h3>T</h3><p><v k="noise"/></p></claim>', run).errors)
+
+
+def test_count_value_block(tmp_path):
+    run = _two_measure_run(tmp_path)
+    out = fill('<v k="k" cond="c_cccc"/> of <v k="n" cond="c_cccc"/>|'
+               '<v k="k" cond="c_bbbb"/> of <v k="n" cond="c_bbbb"/>|'
+               '<v k="k" cond="c_cccc" measure="conceal_among_readers"/>', run)  # fmt: skip
+    assert not out.errors and out.html == "4 of 38|20 of 40|2"
+    # Without records, a transcribed claim's counts stand in, as for rates.
+    bare = load_run(make_investigation(tmp_path / "bare", records=False))
+    claim = '<claim cond="c_cccc" check="passed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>'
+    out = fill('<p><v k="k" cond="c_cccc"/> of <v k="n" cond="c_cccc"/>, <v k="k" cond="c_bbbb"/></p>' + claim, bare)
+    assert not out.errors and "<p>2 of 38, 20</p>" in out.html
+
+
+def test_edit_with_no_record_is_not_shown_as_passed(tmp_path):
+    run = _run(tmp_path)
+    del run.verdicts["c_cccc"]
+    rounds = fill("<rounds/>", run).html
+    assert "✓" not in rounds.split('<p class="rounds-key">')[0] and "no mark: no record" in rounds
+    table = fill("<edits-table/>", run).html
+    assert "Passed" not in table and '<tr class="passed">' not in table
+
+
+def test_run_facts_cost_breakdown_includes_analyst_scans(tmp_path):
+    run = _run(tmp_path)
+    run.spend.update(total_cost_usd=2.0, lead={"total_cost_usd": 0.25}, analyst_calls={"total_cost_usd": 0.25})
+    page = fill("<run-facts/>", run).html
+    assert "Analyst scans: $0.25" in page and "<summary>$2.00</summary>" in page
+
+
 def test_writer_prompt_and_contract_document_labels_and_round_names():
     """The writer must be told exactly what the renderers accept for names and rounds."""
     from conftest import REPO_ROOT

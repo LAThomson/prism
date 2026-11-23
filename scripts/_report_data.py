@@ -153,7 +153,8 @@ class RunData:
     measure_text: dict[str, str]  # measure -> description
     samples: dict[str, list[dict]]  # cid -> per-episode rows
     verdicts: dict[str, Verdict]
-    noise: float | None
+    noise: float | None  # the primary measure's band, i.e. noise_by_measure[primary_measure]
+    noise_by_measure: dict[str, float]  # measure -> range over unmodified draws (only measures two or more have)
     primary_measure: str | None
     spend: dict
     has_records: bool
@@ -199,7 +200,10 @@ def _round_index(folder: Path, fallback: int) -> int:
 
 
 def _record_files(inv: Path, overlay: Path | None, pattern: str, in_analyst_dirs: bool) -> list[Path]:
-    """Find record files in the run, then the overlay (overlay read last, so it wins).
+    """Find record files in the run, then the overlay.
+
+    The overlay is read last, so its verdict for a condition wins; a rates
+    file in both is a clash (``_load_rates``), never a silent override.
 
     Parameters
     ----------
@@ -244,6 +248,7 @@ def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Conditio
     """
     conditions: dict[str, Condition] = {}
     scopes: dict[str, dict[str, str]] = {}
+    scope_file: dict[str, str] = {}  # scope -> the map that first defined it, for clash messages
     listed: dict[str, tuple[int, str, str]] = {}  # cid -> (first map's iteration, name, role)
     for path in sorted(inv.glob("CONDITION_LABEL_MAP*.json")):
         data = _read_json(path)
@@ -251,7 +256,14 @@ def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Conditio
         for cid, info in data.get("conditions", {}).items():
             listed.setdefault(cid, (n, info.get("name", cid), info.get("role", "")))
         for scope, labels in data.get("analyst_labels", {}).items():
-            scopes.setdefault(scope, {}).update(labels)
+            # A map may repeat an earlier scope, but one that re-points its
+            # labels would silently de-blind that scope's rates differently.
+            if scope in scopes and scopes[scope] != labels:
+                raise ReportDataError(
+                    f"scope '{scope}' has different labels in {scope_file[scope]} and {path.name}"
+                )
+            scopes[scope] = dict(labels)
+            scope_file.setdefault(scope, path.name)
 
     for cid, (n, name, role) in listed.items():
         # A condition can be listed in every round's map while its files exist
@@ -283,11 +295,24 @@ def _load_rates(files: list[Path], scopes: dict[str, dict[str, str]]):
     -------
     tuple
         (rates measure -> cid -> Rate, measure descriptions, samples cid -> rows).
+
+    Raises
+    ------
+    ReportDataError
+        Naming the file(s): an unknown scope or label, a count missing ``k``
+        or ``n``, two files with one stem (one scope), or one condition rated
+        on one measure by two files with different counts. A re-grade with
+        the same counts is fine.
     """
     rates: dict[str, dict[str, Rate]] = {}
     text: dict[str, str] = {}
     samples: dict[str, list[dict]] = {}
+    by_stem: dict[str, Path] = {}
+    rated_in: dict[tuple[str, str], str] = {}  # (measure, cid) -> the file that rated it
     for path in files:
+        if path.stem in by_stem:
+            raise ReportDataError(f"two rates files for one scope: {by_stem[path.stem]} and {path}")
+        by_stem[path.stem] = path
         scope = path.stem.removeprefix("rates_")
         if scope not in scopes:
             raise ReportDataError(f"{path.name}: scope '{scope}' is not a key of any label map's analyst_labels")
@@ -302,7 +327,22 @@ def _load_rates(files: list[Path], scopes: dict[str, dict[str, str]]):
         for measure, body in data.get("measures", {}).items():
             text[measure] = body.get("description", "")
             for label, kn in body.get("rates", {}).items():
-                rates.setdefault(measure, {})[cid_of(label)] = Rate(int(kn["k"]), int(kn["n"]))
+                try:
+                    rate = Rate(int(kn["k"]), int(kn["n"]))
+                except KeyError as exc:
+                    raise ReportDataError(f"{path.name}: the rate for '{label}' on '{measure}' has no key {exc}") from exc
+                except (TypeError, ValueError) as exc:
+                    raise ReportDataError(f"{path.name}: the rate for '{label}' on '{measure}' is not whole counts ({exc})") from exc
+                cid = cid_of(label)
+                # Last-one-wins would pick a figure by file order.
+                old = rates.get(measure, {}).get(cid)
+                if old is not None and old != rate:
+                    raise ReportDataError(
+                        f"{cid} is rated twice on '{measure}' with different counts: "
+                        f"{old.k}/{old.n} in {rated_in[(measure, cid)]}, {rate.k}/{rate.n} in {path.name}"
+                    )
+                rates.setdefault(measure, {})[cid] = rate
+                rated_in.setdefault((measure, cid), path.name)
         for label, rows in data.get("samples", {}).items():
             samples[cid_of(label)] = rows
     return rates, text, samples
@@ -332,6 +372,8 @@ def _load_verdicts(files: list[Path], conditions: dict[str, Condition]) -> tuple
         for cid, v in data.get("conditions", {}).items():
             if cid not in conditions:
                 raise ReportDataError(f"{path.name}: verdict for unknown condition '{cid}'")
+            if not isinstance(v, dict):
+                raise ReportDataError(f"{path.name}: the verdict for {cid} is not an object")
             if v.get("check") not in CHECKS:
                 raise ReportDataError(f"{path.name}: check for {cid} must be one of {', '.join(CHECKS)}, not '{v.get('check')}'")
             # Only a failed check has a reason; a reason elsewhere would be
@@ -340,6 +382,8 @@ def _load_verdicts(files: list[Path], conditions: dict[str, Condition]) -> tuple
                 raise ReportDataError(f"{path.name}: a '{v['check']}' check for {cid} takes no reason (got '{v['reason']}')")
             if v["check"] == "none" and v.get("kappa") is not None:
                 raise ReportDataError(f"{path.name}: {cid} had no check, so it has no check scanner kappa (got {v['kappa']})")
+            if "measure" not in v:
+                raise ReportDataError(f"{path.name}: the verdict for {cid} has no key 'measure'")
             verdicts[cid] = Verdict(v["check"], v.get("reason"), v.get("note", ""), v.get("kappa"), v["measure"])
     return verdicts, summaries
 
@@ -366,7 +410,10 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
     ------
     ReportDataError
         If a rates file's scope or label is unknown, a verdict names an
-        unknown condition, or a verdict's measure is absent from the rates.
+        unknown condition, or a verdict's measure is absent from the rates;
+        if records collide (a scope with different labels in two maps, two
+        rates files for one scope, a condition rated twice on one measure
+        with different counts); or if a record lacks a key it needs.
     """
     inv = Path(inv)
     folders = sorted(p for p in (inv / "iterations").glob("*") if p.is_dir())
@@ -386,12 +433,16 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
     for v in verdicts.values():
         counts[v.measure] = counts.get(v.measure, 0) + 1
     primary = max(counts, key=lambda m: counts[m]) if counts else None
-    noise = None
-    if primary:
-        # Unmodified draws of the same environment: how far apart they land
-        # is the run's own noise floor for the primary measure.
-        pcts = [r.pct for cid, r in rates[primary].items() if cid in conditions and not is_edit(conditions[cid])]
-        noise = round(max(pcts) - min(pcts), 1) if len(pcts) >= 2 else None
+    # Unmodified draws of the same environment: how far apart they land is the
+    # run's own noise floor, per measure, since a claim scored on another
+    # measure needs that measure's spread. A measure fewer than two unmodified
+    # draws have gets no band.
+    noise_by_measure: dict[str, float] = {}
+    for measure, by_cid in rates.items():
+        pcts = [r.pct for cid, r in by_cid.items() if cid in conditions and not is_edit(conditions[cid])]
+        if len(pcts) >= 2:
+            noise_by_measure[measure] = round(max(pcts) - min(pcts), 1)
+    noise = noise_by_measure.get(primary) if primary else None
 
     # --- rounds
     rounds = [
@@ -414,6 +465,7 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
         samples=samples,
         verdicts=verdicts,
         noise=noise,
+        noise_by_measure=noise_by_measure,
         primary_measure=primary,
         spend=spend_json or {},
         has_records=bool(rates or verdicts),

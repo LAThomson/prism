@@ -31,6 +31,17 @@ def test_each_key_pattern_is_an_error(tmp_path):
     assert len(KEY_NUMBER_PATTERNS) >= 5
 
 
+def test_confidence_level_95_percent_is_not_a_bare_rate(tmp_path):
+    # "95%" naming an interval's confidence level is not a run figure; any
+    # other percentage, 95% included, still has to be a value block.
+    run = _run(tmp_path)
+    for text in ("a 95% interval", "the 95% confidence interval", "(95% CI)", "95% Wilson intervals", "a 95 % interval"):
+        r = _checked(f"<p>Each rate has {text}.</p>", run)
+        assert not r.errors and not r.warnings, (text, r.errors, r.warnings)
+    for text in ("95% of episodes", "a 90% interval", "fell to 95%"):
+        assert _checked(f"<p>{text}</p>", run).errors, text
+
+
 def test_bare_number_in_v_block_is_fine(tmp_path):
     run = _run(tmp_path)
     r = _checked('<p>fell to <v k="rate" cond="c_cccc"/> against <v k="noise"/> noise, n=<v k="n" cond="c_cccc"/></p>', run)

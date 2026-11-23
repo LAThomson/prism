@@ -1,7 +1,8 @@
 """The builder's checks on a filled report page (spec section 5.4).
 
 Value blocks make the key figures right by construction, so a key figure typed
-bare in the writer's prose is an error. Other bare numbers are compared loosely
+bare in the writer's prose is an error ("95%" as an interval's confidence
+level aside). Other bare numbers are compared loosely
 with the run's own figures and the unmatched ones become warnings for the cold
 reader. A prose final answer that contradicts the log, a numbered claim
 reference, and any external script are the other findings.
@@ -25,6 +26,13 @@ KEY_NUMBER_PATTERNS = (
     re.compile(r"(?:κ|\bkappa)\s*[=≈~:]?\s*[-−]?\d*\.?\d+", re.I),
     re.compile(r"\bn\s*=\s*\d+", re.I),
     re.compile(r"\$\s?\d[\d,]*(?:\.\d+)?"),
+)
+
+# "95%" naming an interval's confidence level ("a 95% interval", "95% CI",
+# "95% Wilson intervals") is a convention, not a run figure, so it is exempt.
+# Any other percentage, 95% included, must be a value block.
+_CONFIDENCE_LEVEL_RE = re.compile(
+    r"(?<![\w.])95\s?%(?=\s*(?:[A-Za-z]+\s+){0,2}(?:confidence|intervals?|CIs?)\b)", re.I
 )
 
 # Blocks whose content is quoted material, not the writer's own sentences.
@@ -97,6 +105,8 @@ def _known_figures(run: RunData) -> list[float]:
             known += [lo, hi]
         # A writer's "fell by 40" is a difference of two rates.
         known += [abs(a - b) for a, b in itertools.combinations(pcts, 2)]
+    # Every measure's noise band, since a claim may quote its own measure's.
+    known += list(run.noise_by_measure.values())
     if run.noise is not None:
         known.append(run.noise)
     known += [v.kappa for v in run.verdicts.values() if v.kappa is not None]
@@ -140,8 +150,9 @@ def _bare_numbers(prose: str) -> tuple[list[str], list[str]]:
     -------
     tuple[list[str], list[str]]
         The key-pattern matches (as written), then the other numbers as
-        written, dates, labels and ids excluded.
+        written, dates, labels, ids and a "95%" confidence level excluded.
     """
+    prose = _CONFIDENCE_LEVEL_RE.sub(" ", prose)
     key: list[str] = []
     for pattern in KEY_NUMBER_PATTERNS:
         for m in pattern.finditer(prose):

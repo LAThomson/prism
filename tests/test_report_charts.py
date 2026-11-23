@@ -123,8 +123,34 @@ def test_noise_band_drawn_when_run_has_noise(tmp_path):
     run = _run(tmp_path)
     assert run.noise == 15.0
     assert "Noise band" in _rounds_line(run)
-    run.noise = None
+    run.noise, run.noise_by_measure = None, {}
     assert "Noise band" not in _rounds_line(run)
+
+
+def test_noise_band_is_the_charted_measures_own(tmp_path):
+    # A measure with one unmodified draw has no band, even though the
+    # primary measure has one.
+    run = _run(tmp_path)
+    run.rates["single"] = {"c_bbbb": run.rates["conceal_among_readers"]["c_bbbb"]}
+    assert run.noise == 15.0 and "single" not in run.noise_by_measure
+    out = fill('<chart kind="bars" measure="single" conds="c_bbbb" title="t" alt="a"/>', run).html
+    assert "Noise band" not in out
+    run.noise_by_measure["single"] = 4.0
+    out = fill('<chart kind="bars" measure="single" conds="c_bbbb" title="t" alt="a"/>', run).html
+    assert "Noise band" in out
+
+
+def test_edit_with_no_record_has_a_neutral_style_and_legend(tmp_path):
+    # Without a verdict nothing says the check passed: grey, filled, "no record".
+    run = _run(tmp_path)
+    del run.verdicts["c_cccc"]
+    out = _rounds_line(run)
+    assert ("Edits", "Round 1", "5.3", "norecord") in _points(out)
+    group = out.split("pt|Edits|Round 1|5.3|norecord")[1].split("</g>")[0]
+    assert "fill: #8a919e" in group
+    assert "Edit, no record" in out and "Edit, check passed" not in out
+    bars = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"/>', run).html
+    assert ("Conceal among readers", "Edit removed", "5.3", "norecord") in _points(bars)
 
 
 def test_rate_axis_is_fixed_0_to_100_and_whiskers_clipped():

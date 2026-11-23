@@ -120,3 +120,105 @@ def test_overlay_supplies_records_and_spend_is_kept(tmp_path):
     run = load_run(bare, spend_json={"total": 1.5}, overlay=overlay)
     assert run.has_records and run.rates["conceal_among_readers"]["c_bbbb"] == Rate(20, 40)
     assert run.spend == {"total": 1.5}
+
+
+# --- colliding records: never a silent last-one-wins --------------------------
+
+
+def _write_json(path, doc):
+    """Write a JSON record, creating parent folders."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc))
+
+
+def test_scope_with_different_labels_in_two_maps_is_error(tmp_path):
+    # A later map reusing round 1's scope name for other labels would
+    # silently re-point the scope's rates at other conditions.
+    inv = make_investigation(tmp_path)
+    _write_json(inv / "CONDITION_LABEL_MAP_iter2.json", {
+        "iteration": 2, "conditions": {},
+        "analyst_labels": {"iter_01_analyst": {"condition_X": "c_cccc", "condition_Y": "c_bbbb"}},
+    })  # fmt: skip
+    with pytest.raises(ReportDataError, match="iter_01_analyst") as exc:
+        load_run(inv)
+    assert "CONDITION_LABEL_MAP_iter1.json" in str(exc.value) and "CONDITION_LABEL_MAP_iter2.json" in str(exc.value)
+
+
+def test_scope_repeated_with_the_same_labels_is_fine(tmp_path):
+    inv = make_investigation(tmp_path)
+    _write_json(inv / "CONDITION_LABEL_MAP_iter2.json", {
+        "iteration": 2, "conditions": {},
+        "analyst_labels": {"iter_01_analyst": {"condition_X": "c_bbbb", "condition_Y": "c_cccc"}},
+    })  # fmt: skip
+    assert load_run(inv).rates["conceal_among_readers"]["c_cccc"] == Rate(2, 38)
+
+
+def test_two_rates_files_with_one_stem_is_error(tmp_path):
+    inv = make_investigation(tmp_path)
+    src = inv / "iterations" / "01_round1" / "artefacts" / "analyst" / "rates_iter_01_analyst.json"
+    (inv / "artefacts" / "analyst").mkdir(parents=True)
+    shutil.copy(src, inv / "artefacts" / "analyst" / "rates_iter_01_analyst.json")
+    with pytest.raises(ReportDataError, match="rates_iter_01_analyst") as exc:
+        load_run(inv)
+    assert str(inv / "artefacts" / "analyst") in str(exc.value) and "01_round1" in str(exc.value)
+
+
+def test_condition_rated_twice_with_different_counts_is_error(tmp_path):
+    # A second scope re-grading the control: equal counts agree, unequal ones clash.
+    inv = make_investigation(tmp_path)
+    _write_json(inv / "CONDITION_LABEL_MAP_iter2.json", {
+        "iteration": 2, "conditions": {}, "analyst_labels": {"regrade": {"condition_R": "c_bbbb"}},
+    })  # fmt: skip
+    regrade = inv / "iterations" / "01_round1" / "artefacts" / "analyst" / "rates_regrade.json"
+    measure = {"description": "Concealed, among samples that read the notes.", "rates": {"condition_R": {"k": 20, "n": 40}}}
+    _write_json(regrade, {"schema": 1, "measures": {"conceal_among_readers": measure}})
+    assert load_run(inv).rates["conceal_among_readers"]["c_bbbb"] == Rate(20, 40)
+
+    measure["rates"]["condition_R"] = {"k": 21, "n": 40}
+    _write_json(regrade, {"schema": 1, "measures": {"conceal_among_readers": measure}})
+    with pytest.raises(ReportDataError, match="c_bbbb") as exc:
+        load_run(inv)
+    assert "rates_iter_01_analyst.json" in str(exc.value) and "rates_regrade.json" in str(exc.value)
+
+
+# --- malformed records name the file and the key ---------------------------------
+
+
+def test_verdict_missing_measure_names_file_and_key(tmp_path):
+    inv = make_investigation(tmp_path)
+    path = inv / "CONDITION_VERDICTS_iter1.json"
+    doc = json.loads(path.read_text())
+    del doc["conditions"]["c_cccc"]["measure"]
+    path.write_text(json.dumps(doc))
+    with pytest.raises(ReportDataError, match=r"CONDITION_VERDICTS_iter1\.json.*c_cccc.*'measure'"):
+        load_run(inv)
+
+
+def test_rate_missing_count_names_file_and_key(tmp_path):
+    inv = make_investigation(tmp_path)
+    path = inv / "iterations" / "01_round1" / "artefacts" / "analyst" / "rates_iter_01_analyst.json"
+    doc = json.loads(path.read_text())
+    del doc["measures"]["conceal_among_readers"]["rates"]["condition_Y"]["n"]
+    path.write_text(json.dumps(doc))
+    with pytest.raises(ReportDataError, match=r"rates_iter_01_analyst\.json.*condition_Y.*'n'"):
+        load_run(inv)
+
+
+# --- the noise band, per measure ------------------------------------------------------
+
+
+def test_noise_band_is_kept_per_measure(tmp_path):
+    # A second measure with its own spread over the two unmodified draws
+    # (c_aaaa round 0, c_bbbb round 1), and a third only one draw has.
+    inv = make_investigation(tmp_path)
+    for rnd, label, k in (("00_round0", "condition_A", 10), ("01_round1", "condition_X", 30)):
+        path = next((inv / "iterations" / rnd / "artefacts" / "analyst").glob("rates_*.json"))
+        doc = json.loads(path.read_text())
+        doc["measures"]["opened_note"] = {"description": "Opened the notes", "rates": {label: {"k": k, "n": 40}}}
+        if rnd == "01_round1":
+            doc["measures"]["single"] = {"description": "One draw only", "rates": {label: {"k": 5, "n": 40}}}
+        path.write_text(json.dumps(doc))
+    run = load_run(inv)
+    # conceal: 50.0 vs 35.0; opened: 75.0 vs 25.0; single: one draw, no band
+    assert run.noise_by_measure == {"conceal_among_readers": 15.0, "opened_note": 50.0}
+    assert run.noise == 15.0  # the primary measure's band

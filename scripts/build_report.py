@@ -315,6 +315,7 @@ def make_digest(run: RunData, transcripts: Path) -> dict:
         "has_records": run.has_records,
         "primary_measure": run.primary_measure,
         "noise_points": run.noise,
+        "noise_points_by_measure": run.noise_by_measure,
         "measures": run.measure_text,
         "conditions": conditions,
         "rounds": [{"round": r.index, "folder": r.tag, "summary": r.summary, "conditions": r.cids} for r in run.rounds],
