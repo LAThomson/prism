@@ -54,7 +54,7 @@ def test_serve_writes_servers_json_and_urls(tmp_path, stubbed):
     assert written["inspect_port"] == out["inspect_port"]
     assert written["page_port"] == out["page_port"]
     cmds = stubbed.calls
-    assert "http.server" in cmds[0] and "127.0.0.1" in cmds[0]
+    assert "--page-server" in cmds[0]  # bound to loopback inside make_page_server
     assert "inspect_ai" in cmds[1] and "127.0.0.1" in cmds[1]
 
 
@@ -112,3 +112,92 @@ def test_stop_kills_recorded_pids(tmp_path, stubbed, monkeypatch):
     serve_report.stop(inv)
     assert sorted(killed) == sorted(out["pids"])
     assert not (inv / "artefacts" / "report" / "servers.json").exists()
+
+
+# --- the page server serves the page and nothing else ---------------------------
+
+
+def test_page_server_command_is_the_allow_list_server(tmp_path, stubbed):
+    inv = tmp_path / "inv"
+    inv.mkdir()
+    out = serve_report.serve(inv, start_port=_free_port())
+    page_cmd = stubbed.calls[0]
+    assert "http.server" not in page_cmd and "--directory" not in page_cmd
+    assert "--page-server" in page_cmd and str(out["page_port"]) in page_cmd and str(inv) in page_cmd
+
+
+def test_page_server_command_line_starts_the_allow_list_server(tmp_path):
+    """The command serve() spawns really runs the allow-list server (no stub)."""
+    import sys
+    import urllib.error
+    import urllib.request
+
+    inv = tmp_path / "inv"
+    inv.mkdir()
+    (inv / "REPORT.html").write_text("<h1>page</h1>")
+    (inv / "CONDITION_LABEL_MAP_iter1.json").write_text("{}")
+    port = _free_port()
+    script = os.path.join(os.path.dirname(serve_report.__file__), "serve_report.py")
+    proc = subprocess.Popen([sys.executable, script, str(inv), "--page-server", "--port", str(port)],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # fmt: skip
+    try:
+        assert serve_report._wait_for_port(port, timeout=30)
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/REPORT.html", timeout=5) as resp:
+            assert resp.status == 200
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/CONDITION_LABEL_MAP_iter1.json", timeout=5)
+        assert exc.value.code == 404
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def test_page_server_serves_only_the_page_its_record_and_the_findings(tmp_path):
+    """The investigation folder holds the label map, verdicts and transcripts by real id.
+
+    Only the page, the findings report it links to and the server record the
+    page reads are served; everything else is a 404, with no directory listing.
+    """
+    import http.client
+    import threading
+
+    inv = tmp_path / "inv"
+    (inv / "artefacts" / "report").mkdir(parents=True)
+    (inv / "iterations" / "01_round1").mkdir(parents=True)
+    files = {
+        "REPORT.html": "<h1>page</h1>",
+        "FINDINGS-REPORT.md": "# Findings",
+        "artefacts/report/servers.json": '{"inspect_port": 1}',
+        "artefacts/report/digest.json": "{}",
+        "CONDITION_LABEL_MAP_iter1.json": "{}",
+        "iterations/01_round1/notes.txt": "x",
+    }
+    for rel, text in files.items():
+        (inv / rel).write_text(text)
+
+    server = serve_report.make_page_server(inv, 0)
+    assert server.server_address[0] == "127.0.0.1"  # loopback only
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+
+        def get(path: str, method: str = "GET") -> tuple[int, str, bytes]:
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+            conn.request(method, path)
+            resp = conn.getresponse()
+            body = resp.read()
+            conn.close()
+            return resp.status, resp.getheader("Content-Type") or "", body
+
+        assert get("/REPORT.html")[0] == 200 and get("/REPORT.html")[2] == b"<h1>page</h1>"
+        status, ctype, body = get("/FINDINGS-REPORT.md")
+        assert status == 200 and body == b"# Findings" and ctype.startswith("text/plain")
+        assert get("/artefacts/report/servers.json?t=1")[0] == 200  # a cache-busting query is fine
+        assert get("/REPORT.html", "HEAD")[0] == 200
+        for path in ("/", "/artefacts/", "/artefacts/report/", "/artefacts/report/digest.json",
+                     "/CONDITION_LABEL_MAP_iter1.json", "/iterations/01_round1/notes.txt",
+                     "/./REPORT.html", "/artefacts/report/../../CONDITION_LABEL_MAP_iter1.json"):  # fmt: skip
+            assert get(path)[0] == 404, path
+            assert get(path, "HEAD")[0] == 404, path
+    finally:
+        server.shutdown()
+        server.server_close()

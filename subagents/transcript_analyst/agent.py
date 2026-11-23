@@ -6,6 +6,7 @@ from typing import Any
 from subagents.runner import (
     INVESTIGATION_REQUESTS,
     LABEL_MAP_PATTERN,
+    REPORT_FILES,
     contract_section,
     reask_section,
     run_agent,
@@ -110,6 +111,8 @@ RESTRICTED_FILES: dict[str, str] = {
         "Environment Mapper briefing: the inventory of surfaces the "
         "investigation may vary."
     ),
+    # The HTML report page and its build folder tie condition ids to roles.
+    **REPORT_FILES,
 }
 
 # The per-iteration condition label map (`CONDITION_LABEL_MAP_iter<N>.json`)

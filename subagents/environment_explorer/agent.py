@@ -3,7 +3,7 @@
 from typing import Any
 
 from subagents.environment_explorer.system_prompt import SYSTEM_PROMPT
-from subagents.runner import contract_section, reask_section, run_agent
+from subagents.runner import REPORT_FILES, contract_section, reask_section, run_agent
 
 ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
 DISALLOWED_TOOLS = ["Edit", "Bash", "WebSearch", "WebFetch"]
@@ -36,6 +36,8 @@ RESTRICTED_FILES: dict[str, str] = {
     "CANDIDATES.md": "Candidate-explanation ledger (Model Forensics mode).",
     "INVESTIGATION-LOG.md": "Investigation history: hypotheses, findings, rates.",
     "FINDINGS-REPORT.md": "Investigation synthesis: explanations and evidence.",
+    # The HTML report page and its build folder tie condition ids to roles.
+    **REPORT_FILES,
 }
 
 

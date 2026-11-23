@@ -5,7 +5,7 @@ import os
 from typing import Any
 
 from subagents.redteam_critic.system_prompt import SYSTEM_PROMPT
-from subagents.runner import INVESTIGATION_REQUESTS, reask_section, run_agent
+from subagents.runner import INVESTIGATION_REQUESTS, REPORT_FILES, reask_section, run_agent
 
 ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
 DISALLOWED_TOOLS = ["Edit", "Write", "Bash", "WebSearch", "WebFetch"]
@@ -116,6 +116,8 @@ RESTRICTED_FILES: dict[str, str] = {
         "its request; diff_review must not see it at all."
     ),
     "FINDINGS-REPORT.md": "Investigation synthesis: explanations and evidence.",
+    # The HTML report page and its build folder tie condition ids to roles.
+    **REPORT_FILES,
 }
 
 # diff_review's value is a reading of the diffs that the candidates did not

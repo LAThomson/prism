@@ -233,6 +233,10 @@ figure.chart svg { display: block; width: 100%; height: auto; }
 figure.chart svg text { fill: var(--ink); }
 figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: var(--ink-3); max-width: 70ch; }
 
+/* ---------- Footer: the link to the full markdown record ---------- */
+.page-foot { margin-top: 40px; padding-top: 12px; border-top: 1px solid var(--rule); font-family: var(--f-ui); font-size: 0.82rem; color: var(--ink-3); }
+.page-foot a { color: inherit; }
+
 /* ---------- An unfilled or failed block: loud in a draft ---------- */
 .block-error { display: inline-block; max-width: 100%; font-family: var(--f-ui); font-size: 0.85rem; font-weight: 600; color: var(--del-ink); background: var(--del-bg); border: 2px solid var(--del-ink); border-radius: 4px; padding: 2px 8px; overflow-wrap: anywhere; }
 
@@ -255,6 +259,8 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 <article class="report" id="report">
 <!--BODY-->
 </article>
+<!-- The page is the short version; the markdown report beside it keeps the full record, limitations included. -->
+<footer class="page-foot"><p>Full record: <a href="FINDINGS-REPORT.md">FINDINGS-REPORT.md</a></p></footer>
 </main>
 <script>
 // Everything here is progressive: with JavaScript off the page reads fully

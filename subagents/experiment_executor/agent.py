@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from subagents.experiment_executor.system_prompt import SYSTEM_PROMPT
-from subagents.runner import contract_section, run_agent
+from subagents.runner import REPORT_FILES, contract_section, run_agent
 
 ALLOWED_TOOLS = ["Bash", "Read", "Glob", "Grep"]
 # Write is disallowed outright, not merely left off ALLOWED_TOOLS: sub-agents
@@ -53,6 +53,8 @@ RESTRICTED_FILES: dict[str, str] = {
         "`execute_evals.py report` instead."
     ),
     "logs_quarantined/": "Quarantined logs of an aborted run (score-bearing).",
+    # The HTML report page and its build folder tie condition ids to roles.
+    **REPORT_FILES,
 }
 
 

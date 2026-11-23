@@ -690,6 +690,18 @@ ALWAYS_RESTRICTED: dict[str, str] = {
     ),
 }
 
+# The HTML report's page and build folder (`scripts/build_report.py`): the
+# digest, page sources and transcripts filed by real id all tie condition ids
+# to roles and names. Every investigative role adds these to its own list; the
+# report roles read them, so they are not in ALWAYS_RESTRICTED.
+REPORT_FILES: dict[str, str] = {
+    "artefacts/report/": (
+        "The HTML report's build folder: its digest and page sources name each "
+        "condition's role and real name."
+    ),
+    "REPORT.html": "The HTML report page: it names each condition's role and real name.",
+}
+
 # The launcher's persisted requests (`investigations/<name>/requests/`, see
 # `scripts/launch_subagent.py`). Anchored to that layout rather than any
 # directory called `requests/`, which would also catch the `requests` package

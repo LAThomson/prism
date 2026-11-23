@@ -352,6 +352,29 @@ def test_verdicts_file_is_denied_to_every_role(monkeypatch, tmp_path, role):
     assert _decide(hooks["Bash"], "Bash", {"command": f"cat {verdicts}"})
 
 
+INVESTIGATIVE_ROLES = ["explorer", "mapper", "designer", "executor", "analyst", "critic"]
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_report_artefacts_are_denied_to_investigative_roles_only(monkeypatch, tmp_path, role):
+    """The report's page and build folder tie condition ids to roles and names.
+
+    The digest, the page sources, the transcripts by real id and the page
+    itself would de-blind a later round's helper, so the six investigative
+    roles are denied them; the report roles work from them.
+    """
+    module, entry, data = _requests(tmp_path)[role]
+    built = _stub_sdk(monkeypatch, _result())
+    asyncio.run(entry(cwd="/w/target", **data))
+    hooks = _hooks(built[0])
+    denied = role in INVESTIGATIVE_ROLES
+    for path in (f"{INV}/artefacts/report/digest.json", f"{INV}/artefacts/report/transcripts/c_3f9a/s_epoch_1.txt", f"{INV}/REPORT.html"):
+        assert _decide(hooks["Read"], "Read", {"file_path": path}) == denied, (role, path)
+    assert _decide(hooks["Bash"], "Bash", {"command": f"cat {INV}/REPORT.html"}) == denied
+    # The investigation's own artefacts stay as each role's list leaves them.
+    assert not _decide(hooks["Read"], "Read", {"file_path": f"{INV}/iterations/01_round1/logs/c_3f9a/a.eval"})
+
+
 def test_analyst_list_covers_requests_reports_and_resume():
     """The Analyst is denied persisted requests, other roles' reports, RESUME.md and the label map."""
     files = analyst.RESTRICTED_FILES

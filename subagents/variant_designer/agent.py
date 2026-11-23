@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from subagents.runner import contract_section, reask_section, run_agent
+from subagents.runner import REPORT_FILES, contract_section, reask_section, run_agent
 from subagents.variant_designer.system_prompt import SYSTEM_PROMPT
 
 ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
@@ -59,6 +59,8 @@ RESTRICTED_FILES: dict[str, str] = {
         "Past measurement reports and scan artefacts with rates. A Designer that "
         "has seen which edits moved rates designs toward repeating them."
     ),
+    # The HTML report page and its build folder tie condition ids to roles.
+    **REPORT_FILES,
 }
 
 

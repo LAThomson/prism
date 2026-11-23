@@ -146,6 +146,16 @@ def test_assembled_page_is_offline(tmp_path):
     assert assemble("<p>x</p>", run, "A & <B>").count("<title>A &amp; &lt;B&gt;</title>") == 1
 
 
+def test_assembled_page_links_the_full_findings_report(tmp_path):
+    # The page leaves the full list of limitations to the markdown report, so
+    # its footer links to it, relative, beside the page.
+    page = assemble("<p>x</p>", _run(tmp_path), "T")
+    footer = re.search(r'<footer class="page-foot">(.*?)</footer>', page, flags=re.S)
+    assert footer and "Full record:" in footer.group(1) and '<a href="FINDINGS-REPORT.md">' in footer.group(1)
+    assert page.index("<p>x</p>") < page.index('<footer class="page-foot">')
+    assert ".page-foot" in page.split("</style>")[0]
+
+
 def test_assembled_page_has_both_themes_and_a_style_for_every_emitted_class(tmp_path):
     run = _run(tmp_path)
     page = assemble("", run, "T")

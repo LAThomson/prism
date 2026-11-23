@@ -7,6 +7,12 @@ servers (detached, loopback only, like ``launch_subagent.py`` detaches its
 supervisor), records them in ``servers.json`` and prints the links to hand to
 the user. A user on a remote machine reaches them through port forwarding.
 
+The page server hands out three files only: ``REPORT.html``,
+``FINDINGS-REPORT.md`` (which the page's footer links to) and
+``artefacts/report/servers.json``. Everything else in the investigation
+folder (the label map, the verdict records, transcripts filed by real
+condition id) is a 404, and no folder is ever listed.
+
 Usage
 -----
     uv run python scripts/serve_report.py investigations/<name>
@@ -23,6 +29,7 @@ Output files: ``<investigation>/artefacts/report/servers.json`` and
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import shlex
@@ -31,6 +38,8 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.parse
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +47,65 @@ from launch_subagent import _pid_alive, _pid_start_time
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
+
+# The only paths the page server serves, relative to the investigation folder:
+# the page, the full markdown record its footer links to, and the server record
+# the page reads for the Inspect port.
+PAGE_FILES = ("REPORT.html", "FINDINGS-REPORT.md", "artefacts/report/servers.json")
+
+
+class _PageHandler(SimpleHTTPRequestHandler):
+    """Serves ``PAGE_FILES`` from the investigation folder; 404 for anything else.
+
+    The folder also holds the label map, the verdict records and transcripts
+    filed by real condition id, so the paths are matched exactly (no ``..``,
+    no ``./``) and no folder is listed.
+    """
+
+    # Markdown as plain text, so the browser shows the findings report rather
+    # than downloading it.
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".md": "text/plain; charset=utf-8"}
+
+    def _allowed(self) -> bool:
+        """Whether the request names one of ``PAGE_FILES`` exactly (a query string is ignored)."""
+        rel = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+        return rel.startswith("/") and rel[1:] in PAGE_FILES
+
+    def do_GET(self) -> None:  # noqa: N802 - the http.server method name
+        if not self._allowed():
+            self.send_error(404)
+            return
+        super().do_GET()
+
+    def do_HEAD(self) -> None:  # noqa: N802 - the http.server method name
+        if not self._allowed():
+            self.send_error(404)
+            return
+        super().do_HEAD()
+
+    def list_directory(self, path):
+        """Never list a folder (unreachable while every allowed path is a file)."""
+        self.send_error(404)
+        return None
+
+
+def make_page_server(inv: Path, port: int) -> ThreadingHTTPServer:
+    """The allow-list page server for one investigation, bound to loopback.
+
+    Parameters
+    ----------
+    inv : Path
+        The investigation folder.
+    port : int
+        TCP port; 0 picks a free one (the tests).
+
+    Returns
+    -------
+    ThreadingHTTPServer
+        Bound but not yet serving; call ``serve_forever``.
+    """
+    handler = functools.partial(_PageHandler, directory=str(Path(inv).resolve()))
+    return ThreadingHTTPServer((HOST, port), handler)
 
 
 def _port_open(port: int) -> bool:
@@ -243,8 +311,10 @@ def serve(inv: Path, *, start_port: int = DEFAULT_PORT) -> dict[str, Any]:
     inspect_port = _next_free_port(page_port + 1, {page_port})
 
     # Loopback only: the report and raw transcripts must not be exposed on the
-    # network; remote users reach them through port forwarding.
-    page_cmd = [sys.executable, "-m", "http.server", str(page_port), "--directory", str(inv), "--bind", HOST]
+    # network; remote users reach them through port forwarding. The page
+    # server is this script's own allow-list server (see make_page_server),
+    # never a plain file server over the whole investigation folder.
+    page_cmd = [sys.executable, os.path.abspath(__file__), str(inv), "--page-server", "--port", str(page_port)]
     inspect_cmd = [
         sys.executable, "-m", "inspect_ai", "view", "start",
         "--log-dir", str(inv), "--recursive",  # logs sit in iterations/*/logs/*
@@ -305,8 +375,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("investigation", type=Path)
     ap.add_argument("--stop", action="store_true", help="stop the recorded servers")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT, help="first port to try")
+    # Internal: how serve() starts the detached page server on --port.
+    ap.add_argument("--page-server", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
 
+    if args.page_server:
+        make_page_server(args.investigation, args.port).serve_forever()
+        return 0
     if args.stop:
         print("Stopped." if stop(args.investigation) else "No servers recorded.")
         return 0
