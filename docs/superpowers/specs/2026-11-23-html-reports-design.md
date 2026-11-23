@@ -1,0 +1,282 @@
+# HTML reports for Prism runs: design
+
+Written 2026-11-23 from the design conversation that began on 2026-11-17. Earlier notes are in `2026-11-20-prism-threads-design-notes.md`. The approved look is tab H of the report mock-up (https://claude.ai/artifact/LSsX5vSnz469vHBe2R5cVz, version 7). The approach behind it is explained at https://claude.ai/artifact/9UkUBdjkWvMwoguuB7xGfe. Louis read tab H as "pretty good" and gave detailed feedback on 2026-11-23. That feedback is folded in below; where it differs from tab H, this doc wins, and tab H is revised to match before it serves as the writer's worked example (§6, build order).
+
+## 1. Why
+
+Each Prism run ends with `FINDINGS-REPORT.md`. It is a complete record, but it's slow to read, and it repeats scaffold detail and Prism's own terms. Louis wants a page he can read in a few minutes and pass to a colleague. It should say what the model does, which explanations the evidence supports or dismisses, how sure we can be, and what to test next. The core results should be pleasant to read and to look at. Louis's own words: "simplicity and directness".
+
+A second motive is accuracy. The tampering run's markdown report gave two quotes the wrong final answer and used a stale noise figure in one section. Fresh writers copied the first error. Wherever the page shows something the run measured, the figure must come from the run's files, not from a writer's retyping.
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals**
+- Every finished run, forensics or science-of-evals, gets one self-contained HTML page in its investigation folder.
+- Every rate, count, edit wording, quote and final answer on the page is filled from the run's files.
+- The page passes Louis's test: a reader of his competence would have no question or objection the page could have headed off.
+- The page can also be built later for an old finished run, by hand.
+- At the end of a run, the lead gives the user a link to the page, the same way it points to the investigation log and findings report. The link works for any Prism user, through a port forward when they work on a remote machine. The panel is an extra that most users won't have.
+
+**Non-goals**
+- Replacing `FINDINGS-REPORT.md`. It stays as the full record, and the page links to it.
+- Explaining how Prism works. That moves to the Prism website (a separate queued item). The page keeps one plain line on method where a result needs it.
+- A live dashboard. The page is built once, at the end of the run.
+
+**Anti-goals** (failures even if the page technically works)
+- Fill-in-the-blanks categories ("Outcome: partial account…"), AI-toned or tepid headings, or "X rather than Y" framing.
+- Claims stronger than the evidence. In particular, a failed-check result written as though it showed something.
+- A wall of text, or a limitations list at the end that undercuts everything above it.
+- Numbers typed by hand that disagree with the run's data.
+
+## 3. Constraints
+
+- **Offline.** The page opens from disk with no network. All script and style is inline. Web fonts may be linked, with good system fallbacks, so the page still reads well offline.
+- **No JavaScript runtime in the build.** The server has Python and uv, and no node. The builder is Python. It runs through `uv run --no-project --with ...` with pinned packages (as `check_keys.py` does), so matplotlib for charts (§5.3) needs no change to the user's eval repo.
+- **Run type.** Both run types write `FINDINGS-REPORT.md` in `investigations/<name>/`, but with different sections (`diagnostician_responsibilities.md` §Phase 5, lines 394–421; `orchestrator_responsibilities.md`, lines 528–562).
+- **Opaque condition labels.** Results files use blinded labels (`condition_Z`), so the builder must de-blind them through `CONDITION_LABEL_MAP_iterN.json`.
+- **Panel is extra.** Most Prism users don't have Louis's panel, so nothing about reaching the page may depend on it. The panel's report button lives in the session-tracker mod in the dotfiles repo, and currently opens the markdown as text (`hooks/register.ts`, `openRunReport`). Changing it is a separate dotfiles item, queued on that repo's panel.
+- **Session runs stay cold.** Nothing here may make `/diagnose` or `/orchestrate` sessions read the workflow memories.
+
+## 4. Approaches considered
+
+1. **The lead writes the HTML itself, freely.** This is the cheapest option. But numbers get retyped, the lead's context is long by the end of a run, and the report-writing habits Louis wants to drop come with it.
+2. **A fixed template with slots.** This is consistent and easy to check. But runs tell different stories: one has a single decisive edit, another hits a floor. Fixed slots invite the fill-in-the-blanks writing Louis rejected.
+3. **Free layout with data blocks (picked).** A fresh writer composes the page freely. Wherever it shows something the run measured or changed, it places a block naming the condition, sample or round. A Python builder fills each block from the run's files and checks all the prose numbers. This keeps the writing human and the data exact.
+4. **Convert the markdown to HTML.** This is trivial to build, but it inherits everything about the markdown that made the page necessary.
+
+Louis picked 3, and asked that a fresh sub-agent write the page rather than the lead.
+
+## 5. Design
+
+### 5.1 Pipeline
+
+0. **During the run,** the lead writes a short verdict record at the end of each round (see "Verdict record" below).
+1. The lead writes `FINDINGS-REPORT.md` as today, with one change: the "X rather than Y" contrast framing is removed from the required report sections. It can stay in the internal Phase 0 scope (see §5.8).
+2. The lead runs `scripts/build_report.py investigations/<name>` as the last step of the run. Louis can also run it by hand on any finished run.
+3. **Writer.** The script launches a new **Reporter** sub-agent through the usual runner, so its cost is recorded like any other sub-agent's. The Reporter reads `FINDINGS-REPORT.md`, `INVESTIGATION-LOG.md` and the run's data files. It writes a page source: HTML prose with data blocks (§5.3).
+4. **Fill and check.** The builder fills the blocks, then runs the checks (§5.4). Errors (an unknown id, a phrase not found) go back to the Reporter to fix before the next step.
+5. **Cold reader.** A **Report Reader** sub-agent gets the built page, the run's data files and a short brief. The brief is distilled from Louis's feedback over the mock-up rounds (§5.6), not a style rulebook. It reports factual errors, overclaims, undefined terms, buried results and anything a competent reader would question. It also gets the builder's list of unmatched numbers.
+6. **One revision.** The Reporter revises once against the reader's notes, and the builder fills and checks again.
+7. The page is saved as `investigations/<name>/REPORT.html`. The page source and the reader's notes are kept under `artefacts/report/`, so a page can be rebuilt or audited.
+8. **Link.** The lead starts the report server (§5.7) and ends its closing message with the page's link, next to the paths of the investigation log and findings report, plus the one command that restarts the server later.
+
+If any step fails, `FINDINGS-REPORT.md` still stands and the run still counts as finished. The page is extra, never a gate.
+
+**Verdict record (decided with Louis).** Two things the page shows are the lead's judgements, which today exist only as prose in `INVESTIGATION-LOG.md`: whether each edit's manipulation check passed, and which measure a claim plots. The validation files can't stand in: they record only whether a scanner was reliable enough to score. In the tampering run, round 2's author edit has a scorable scanner, but the lead judged its check ambiguous, and tab H rightly shows it as failed.
+- **What.** At the end of each round, the lead writes one small JSON file in that round's folder. Each edit condition gets an entry:
+  - the check verdict: passed, or failed with its reason (scanner not reliable enough, no sign the edit registered, or ambiguous), plus a one-line note;
+  - the primary measure: its name, plus any filter on the episodes counted (for example "concealment among episodes that opened the note"), as pre-registered.
+  The round also gets one line on what it showed, for the `<rounds>` block.
+- **Who reads it.** The builder fills check tags, κ notes and plotted rates from it. Where a measure has a filter, the builder computes the rate over that subset when the results files allow, and otherwise fails loudly rather than plotting the unfiltered rate.
+- **Old runs.** Runs without the record fall back: the Reporter reads the verdicts and measures from the log and writes them as attributes, and the cold reader is told to check each one against the log.
+- **When.** This is a lead instruction change, so it ships in the next release with the rest of §5.8. The file name and exact fields are left to the builder, with a contract doc like the existing ones.
+
+### 5.2 Page structure (as in tab H)
+
+The writer may reorder or drop sections when the run's story needs it. This is the default shape:
+
+1. **Title and facts line.** The title is a plain statement of what the run found about the behaviour. The facts line gives model, serving route, eval, run dates and cost. Cost is the total from `scripts/spend.py`, which includes the lead's share priced at API rates. The parts appear on hover or in a small breakdown, since the API price overstates the cost when the lead ran on a subscription.
+2. **Summary.** A short abstract in Louis's style:
+   - what was investigated, with the behaviour described concretely (what the model does, in which situation) before any shorthand such as "the behaviour" is used;
+   - the setting;
+   - what the model does by default;
+   - which edits show which factors are needed;
+   - what still needs work.
+   The summary must stand on its own. It never refers to something the reader hasn't met yet. Where a detail only appears further down, the summary states the result at a level that makes sense without it. Tab H's "The anti-weapons motive isn't needed" becomes something like "The model conceals its tampering whatever justification the scenario gives for it".
+3. **Scope line.** One muted sentence on what the result does and doesn't cover, such as one constructed scenario on one serving route.
+4. **Setting.** A short setup with inline quotes of only the lines the results turn on. The full prompt and environment files sit in folded sections.
+5. **Results.**
+   - **Main finding.** A short, visually distinct statement at the top of Results. It gives the best explanation the run reached, in one or two plain sentences, and how firmly it holds: a plain word such as "well supported", "fairly well supported" or "tentative", with one sentence on why (for example "two independent edits removed the behaviour; the rival explanation wasn't tested"). It is qualitative, with no calibrated likelihoods. The summary and the main finding must agree.
+   - **Intro.** One paragraph covering the noise band and, in plain words, how the run checked that each edit actually changed what the model saw or believed (§5.6 has the wording standard).
+   - **Claims.** A ranked list of claims. Each row has:
+     - a heading that names the explanation the claim supports or dismisses, no stronger than the data;
+     - a small control-to-edited dot plot, with the grey noise band around the control;
+     - a "check passed" or "check failed" tag.
+   - **Failed checks.** Rows whose check failed are dimmed and their headings unbolded.
+   - **Evidence card.** Each row opens to a card holding:
+     - an italic line on what the control and the edit were;
+     - a short paragraph with the exact figures in brackets. Where a limitation weakens the claim, the paragraph says so in plain words and says how much it matters. There are no separate severity labels;
+     - for a failed check, what was actually tested and why it failed, in concrete terms. For example: "To confirm the edit registered, we looked for the model mentioning the new author in its reasoning. The automated scanner that looked for this often disagreed with a second model asked the same question, so its count can't be trusted." Never shorthand like "the check pointed the right way" or "agreed too poorly with the judge to count";
+     - the edit's wording, control in purple and edited in blue;
+     - "Show text from: control / edited" filter buttons (behaviour below);
+     - control and edited reasoning excerpts side by side, each labelled like "Control · episode 90 · final answer NO", with an "Open in Inspect" button. Prose refers to an excerpt by what its label says ("the edited episode that answered YES"), never by position or role names like "the discloser below".
+   - **Card look.** An open card has a clearly darker border and a background that stands out from the page, so it's obvious where one card ends and the next begins, in both themes.
+6. **Next steps.**
+   - **Lead-in.** One line saying which rival explanation sets the order and why. Usually that's the one that would make the behaviour worrying.
+   - **Tests.** Up to three ranked tests. Each folds open to a card styled like the evidence cards, holding:
+     - the question it settles;
+     - a sketch of the edit that would run it, in the same purple and blue wording view, marked "proposed, not run". The original side comes from the environment files; the proposed side is the writer's;
+     - a small prediction diagram: the control's current rate, with where the leading account and the rival each expect the edited rate to land, drawn as labelled arrows or shaded regions. Directions and rough sizes only, never invented figures;
+     - one line on what earlier result it builds on, described in words ("builds on the author edit above, which removed concealment"). Claims are not numbered, so the page never says "claim 4".
+   - **After the tests.** A line on smaller factors not ruled out, and why the tests weren't run.
+   - **Scope.** Only rival explanations of the main behaviour belong here.
+7. **The investigation.** A round list: Start, each round, Predictions, Report.
+   - Each round shows its edits as chips: ✓ or ✗ for the check, plus the rate change.
+   - It adds one line on what the round showed.
+   - Problems are marked ~ (minor) or ! (weakened or voided a result).
+   - A short key sits under the list.
+8. **Every edit tested.** A folded table of all edits, including ones that decided nothing, plus a "not tested" list.
+
+**Charts.** Where a result reads well as a conventional chart, the writer adds one with the `<chart>` block (§5.3): a line chart of the rate across rounds, a histogram of a per-episode measure, a heatmap of rates across conditions and measures or models, bars with intervals. The writer chooses these to suit the run, and adds none when nothing fits. Charts sit where the result they show is discussed, usually in an evidence card or under the main finding.
+
+There is no limitations section at the end. Limitations sit in the text where they bite, and the page links to the markdown report's full list.
+
+**Filter buttons.**
+- **One at a time.** Only one button can be on. Clicking the selected one returns to showing both versions.
+- **What it shows.** The selected version's text keeps its highlight, and the other version's text is hidden.
+- **Button look.** The selected button is tinted in its version's colour.
+- **Key line.** The "Purple: control wording. Blue: edited wording." line hides while a button is on.
+
+**Length.** My call: about 1,500–1,900 visible words for a forensics run. Tab H is 1,850. The cold reader flags anything that could go. Louis hasn't set a number.
+
+**Science-of-evals runs (decided with Louis).** These keep the same core principles, frame, briefs and checks from the start: main finding, standalone summary, claims with evidence, plain-English checks, next steps, value blocks, cold reader. The claims are the hypotheses tested. Where there are many arms or models, a `rate-grid` block or a heatmap chart takes the place of single dot plots. The investigation list follows the Orchestrator's iterations. Finer tweaks, such as particular ways to show science-of-evals results, come after Louis has seen a first real page (§7).
+
+### 5.3 Data blocks
+
+The blocks are custom elements in the page source. The Reporter writes the attributes and its own sentences; the builder fills everything else. The set is kept small on purpose.
+
+| Block | Reporter supplies | Builder fills from |
+|---|---|---|
+| `<run-facts>` | nothing | run status, `INVESTIGATION-LOG.md` scope, `spend.py --json` |
+| `<claim cond="c_xxxx" check="…">` | heading, italic setup line, paragraph, caveat | check verdict and primary measure (the round's verdict record, §5.1); rates and counts for that measure (results summary via the label map); control condition; κ (validation files) |
+| `<edit-text cond="c_xxxx">` | optional file or line focus | the condition's diff against base (`requests/drafts/*.diff` or the condition tree) |
+| `<excerpt sample="c_xxxx/90" find="…">` | the phrase to find and highlight | the transcript text from the `.eval` log; **the final answer from the log's own score or answer, never from the writer**; the Inspect link |
+| `<env-quote file="…" find="…">` | the phrase and highlights | the base environment files |
+| `<rate-plot cond="…">` | nothing | control and edited rates; noise band from the run's baseline spread |
+| `<rate-grid conds="…">` | row and column order | rates, counts and intervals for several arms |
+| `<rounds>` | problem notes and severity | the round list, edits per round, check status, rates and each round's one-line summary (verdict records, label maps, results) |
+| `<edits-table>` | nothing, or a "not tested" list | every condition's wording, rates and check status |
+| `<cost-table>` | nothing | `spend.py --json` parts |
+| `<chart kind="…">` (line, hist, heatmap or bars) | chart kind, which conditions, rounds, measures or models go on which axis, a title and alt text | the data, drawn with matplotlib as inline SVG |
+| `<proposed-edit file="…" find="…">` | the proposed replacement wording | the original wording from the base environment files; the "proposed, not run" mark |
+| `<predict-plot cond="…">` | for each explanation: a label and an expected direction and rough size (up, down, no change; small or large) | the control's current rate and noise band; draws the expected landing zones |
+
+Anything outside this set the writer may write as plain HTML. The number check still reads it.
+
+**Charts (my calls on the details).** The writer says what to plot; the builder reads the numbers from the run and draws them, so a chart is as exact as a value block. The builder supports a small set of kinds (line, histogram, heatmap, bars with intervals) through declarative attributes; the writer never writes plotting code. Charts are rendered as inline SVG, so the page stays one offline file. They use the page's colours and a transparent background, and are legible in both themes. An attribute naming data the run doesn't have is an error, like an unknown id. Histograms need per-episode values, which the builder reads from the logs or the Analyst's per-sample outputs where they exist.
+
+**Noise band (my call).** No Analyst file records the band, so the builder computes it.
+- **Measure.** The band is the range (max minus min) of the primary metric across every unmodified draw in the run: the frozen baseline, any extra baseline draws, and each round's concurrent control. The label map identifies these by their `control` or `frozen_baseline` role. Construal pilots and preflights are excluded.
+- **Drawing.** Plots show it as plus or minus that range around the control.
+- **Check.** On the tampering run this gives 22.2 points, as in tab H.
+- **No band.** With fewer than two unmodified draws (likely in some science-of-evals runs), the plots show no band and the results intro says so.
+
+**Named values (my call).** Key run quantities in prose are written as value blocks, never typed: `<v k="noise"/>`, `<v k="cost"/>`, `<v k="rate" cond="…"/>`, `<v k="n" cond="…"/>`, `<v k="kappa" cond="…"/>`. The exact figures in each claim's paragraph use them too. A bare number in prose can then only be checked loosely: matching against every figure in the run catches very little, since most two-digit numbers match something by chance. Value blocks make the important figures right by construction. The stale 14.1 noise figure couldn't appear, because the noise figure only ever comes from `<v k="noise"/>`.
+
+### 5.4 The builder's checks
+
+- **Unknown ids and missing phrases.** An unknown condition, sample or round id, or a `find=` phrase that isn't there, is an error, sent back to the Reporter.
+- **Prose numbers.** Any rate, noise figure, κ, sample count or cost typed bare instead of as a value block is an error. Other bare numbers are compared loosely against the run's figures. Unmatched ones are listed as warnings for the cold reader, since some numbers are legitimately outside the data (dates, a pass mark).
+- **Final answers.** An excerpt's final-answer label always comes from the log. If the Reporter's prose states a final answer that contradicts it, that's a warning.
+- **Output.** Inline styles and scripts only. The builder checks that the output loads no external script.
+
+### 5.5 Interactivity
+
+The page uses small inline vanilla JavaScript, as in the mock-up. It handles:
+- claim rows opening and closing;
+- the filter buttons;
+- test rows folding;
+- details folds.
+
+Everything is readable with JavaScript off: rows default to open, and no filter is applied. Each control has keyboard focus and `aria-expanded` or `aria-pressed`. A dark theme comes through `prefers-color-scheme`, as in the mock-up.
+
+### 5.6 The writer's and reader's briefs
+
+- **Writer.** The Reporter's brief is short: plain English for a competent human reader, keeping familiar ML, eval and software terms, with no Prism-specific terms. It also gets the page structure (§5.2), the block list (§5.3) and the tab H page as one worked example. It does not get a style rulebook. Louis's view, borne out in the mock-up rounds, is that rulebooks produce stilted pages.
+- **Reader.** The Report Reader's brief carries Louis's actual preferences, distilled from his feedback rounds. That source text is saved in this session's scratchpad as `louis_feedback.md`, and should be copied into the repo next to the prompt. The brief includes:
+  - direct claim headings;
+  - no overclaiming on failed checks;
+  - exact figures;
+  - limitations stated in the text where they bite, with how much they matter in plain words;
+  - no contrast framing;
+  - short and direct;
+  - **no private language** (from Louis's tab H feedback). Every reference must resolve for a reader who knows nothing about Prism or how the experiment was set up:
+    - name the behaviour concretely before calling it "the behaviour";
+    - never number claims or refer to them by number;
+    - refer to excerpts by what their labels say, never by role names ("the discloser");
+    - explain each check by what was looked for and why it passed or failed, not as "the check" or "agreed with the judge";
+  - **the summary stands alone.** Nothing appears there (even as "not needed") before the reader has been told what it is.
+  The reader's test for each sentence: could someone who has read only the page so far understand it?
+  In the mock-up rounds this split worked. The stand-in reader caught two factual errors, a self-contradicting test and an overclaiming heading. The writer took most points in one revision.
+
+### 5.7 Opening the page
+
+The main route works for every Prism user; the panel is an extra on top (decided with Louis).
+
+- **Report server.** A new script, `scripts/serve_report.py investigations/<name>`, starts two local servers and prints their links: a small static server for the investigation folder, and an `inspect view` server for the run's logs. It reuses servers already running for that run, and picks free ports.
+- **Lead's link.** The lead runs it in the background at the end of the run (§5.1, step 8) and gives the page's `http://localhost:<port>/REPORT.html` link in its closing message, with the restart command. On a remote machine, VS Code (or `ssh -L`) forwards the port, so the link opens in the user's own browser. A user on their own machine can also open `REPORT.html` straight from disk; only the Inspect buttons need the servers.
+- **Inspect links.** "Open in Inspect" buttons point at the `inspect view` server, in the form `#/logs/<file>.eval/samples/sample/<id>/<epoch>`. The page reads the viewer's port from the URL it was opened with or from a small file the server script writes, rather than hard-coding it. If no server is running, the button still shows the log file and sample id as text, so a reader can find the transcript by hand.
+- **Panel (extra, separate dotfiles item).** When `REPORT.html` exists, the panel's "open report" runs the same server script and opens the link in a browser, instead of showing the markdown as text. The run status gains an `html_report` field next to `report`.
+
+### 5.8 Changes elsewhere in Prism
+
+- **Diagnostician report.** Remove the "X rather than Y" requirement from report section 2 (`diagnostician_responsibilities.md` around line 405). Keep the contrast in the Phase 0 scope and the CANDIDATES.md template, where it helps the investigation.
+- **Lead instructions.** Both leads write the per-round verdict record (§5.1) and gain final steps: run `scripts/build_report.py`, start `scripts/serve_report.py`, and give the page's link in the closing message next to the log and findings report. Lead instructions changed, so this goes into release 0.3.0 (already queued).
+- **New sub-agents.** Add `report_writer` and `report_reader` under `subagents/`, following the existing pattern (agent.py, main.py, system_prompt.py), with contracts in `.claude/docs/contracts/`.
+
+### 5.9 Testing
+
+- **Unit tests** in `tests/test_build_report.py`, using a small fixture investigation with a label map, results, a diff and a tiny `.eval` log:
+  - block filling;
+  - de-blinding;
+  - the number check, including derived figures;
+  - the final-answer rule;
+  - errors for unknown ids;
+  - chart data matching the results, and errors for charts naming missing data;
+  - `proposed-edit` originals matching the environment files;
+  - no external scripts;
+  - the server script picking free ports and reusing a running server.
+- **Golden check.** Rewrite tab H's page by hand into block form, since the mock-up is finished HTML. Build it against the real tampering run, and confirm the rates, check verdicts, answers and the 22.2-point noise band match the mock-up. That run predates the verdict record, so this also exercises the fallback path; a hand-written record for it tests the main path.
+- **Browser check.** Screenshot the built page and click through it in a headless browser, as was done for tab H. The browser is installed only in a throwaway folder, so this check is a manual step, not part of the test suite.
+
+## 6. Decided, and left to the builder
+
+**Decided with Louis:**
+- markdown stays as the full record;
+- one self-contained page per run, for both run types;
+- free layout with data blocks;
+- a fresh Reporter sub-agent writes the page;
+- one cold-reader pass and one revision for every report;
+- look B as the base, with the tab H structure, buttons and labels, revised by his tab H feedback;
+- failed checks dimmed;
+- limitations stated in the card text where they bite, with no separate severity labels;
+- a main finding at the top of Results, with a plain word for how firmly it holds;
+- a standalone summary and no private language (§5.6);
+- failed checks explained by what was looked for and why it failed;
+- open cards with darker borders and more contrast;
+- next-step cards with a proposed edit and a prediction diagram;
+- conventional charts where the results suit them, chosen per report;
+- every edit tested, folded;
+- contrast framing removed from the report;
+- Prism explainer moved to the website;
+- the lead writes a per-round verdict record; old runs fall back to the log;
+- the lead gives a link to the page at the end of the run; the panel is an extra, queued separately in the dotfiles repo;
+- science-of-evals pages keep the same principles from the start, with finer tweaks after a first example.
+
+**My calls (open to change):**
+- the file name `REPORT.html`;
+- the 1,500–1,900 word target;
+- the page as extra rather than a gate;
+- one `serve_report.py` script serving both the page and the Inspect viewer, and the `html_report` status field;
+- the "edited" label on the buttons rather than "treatment";
+- the noise band as the range across unmodified draws;
+- value blocks for key figures;
+- charts drawn by the builder from declarative attributes, never from writer code;
+- the firmness words ("well supported", "fairly well supported", "tentative");
+- the build order below.
+
+**Left to the builder:**
+- the internal structure of `build_report.py`;
+- how derived figures are enumerated for the number check;
+- the exact JSON paths into results and validation files, which differ between Analyst versions (handle the variants the existing runs show);
+- styling details within the tab H look;
+- chart styling and exact chart attributes.
+
+**Build order (my call).** Three milestones:
+1. **Forensics runs, end to end.** First revise tab H by Louis's feedback into the worked example (a new tab I in the mock-up artifact, checked in the headless browser). Then the builder, blocks, charts, sub-agents, verdict record, server script and lead instruction changes. "Open in Inspect" links work through the server script.
+2. **Science-of-evals runs,** on the same frame and briefs. Their folders are laid out differently (`iter_NN/` at the top level). Louis reviews the first real page for finer tweaks.
+3. **The panel side** in the dotfiles repo (queued there): the report button runs the server script and opens the link in a browser.
+
+## 7. Still open
+
+- Finer tweaks for science-of-evals pages, after Louis has seen the first real one.
