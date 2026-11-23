@@ -49,6 +49,8 @@ Inspect ships a first-class OpenRouter provider. Model strings are `openrouter/<
 
 The Executor therefore launches `openrouter/…` models as `uv run --with "openai>=2.45.0" inspect eval ...`, declaring the dependency per invocation rather than relying on the target repo's environment. This follows the same pattern as the sub-agent launchers (`uv run --with claude-agent-sdk==<pin> ...`) and avoids mutating the user's eval environment, whose pinned versions may be load-bearing for reproducibility. The floor moves as Inspect's requirement moves — when Inspect names a higher minimum in its error, use that value rather than concluding the environment is broken.
 
+The same holds for direct routes. Some eval repos keep the provider SDKs out of their default dependencies (inspect_evals has them only in its `test` group), so a direct `anthropic/`, `openai/` or `google/` model can fail every sample within seconds. When the repo's `.venv` lacks the SDK, the runner adds it to that pair's commands as `uv run --with <sdk>==<uv.lock version>` and notes this in the report's **Additional Notes**; when the SDK is installed, the environment's own version is used.
+
 **Why routing has to be pinned.** OpenRouter resolves one model id to one of several upstream providers, and those providers are not interchangeable measurement instruments. For the same model id they differ in quantization, in which sampling parameters they honour, and in maximum context and completion length — differences large enough to change results. Unpinned, upstream provider varies freely across a run and becomes confounded with condition.
 
 The relevant `-M` arguments (all forwarded by Inspect into OpenRouter's `extra_body`):

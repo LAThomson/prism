@@ -189,6 +189,68 @@ def test_build_pairs_limit_probe_and_multi_model_log_dirs(tmp_path):
     assert "--metadata route=direct" in pairs[0].command
 
 
+def _repo_env(root, packages: dict[str, str], lock: dict[str, str] | None = None) -> None:
+    """Give ``root`` a fake project ``.venv`` (and optionally a ``uv.lock``)."""
+    site = root / ".venv" / "lib" / "python3.12" / "site-packages"
+    site.mkdir(parents=True)
+    (root / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    for name, version in packages.items():
+        (site / f"{name}-{version}.dist-info").mkdir()
+    if lock is not None:
+        (root / "uv.lock").write_text("version = 1\n\n" + "".join(
+            f'[[package]]\nname = "{n}"\nversion = "{v}"\nsource = {{ registry = "https://pypi.org/simple" }}\n\n'
+            for n, v in lock.items()
+        ))
+
+
+def test_build_pairs_adds_a_missing_direct_route_sdk_at_the_locked_version(tmp_path):
+    # The sycophancy run: inspect_evals keeps the provider SDKs in its `test`
+    # group only, so every direct-route pair failed preflight until the lead
+    # installed them by hand, which leads may no longer do.
+    _repo_env(tmp_path, {"anthropic": "2.1.0"}, lock={"openai": "3.35.1", "anthropic": "2.1.0"})
+    _, req = make_request(tmp_path, models=["openai/gpt-5", "anthropic/claude-haiku-4-5"])
+    pairs = ee.build_pairs(req, 4)
+    by_model = {p.model: p for p in pairs if p.condition == "baseline"}
+    openai, anthropic = by_model["openai/gpt-5"], by_model["anthropic/claude-haiku-4-5"]
+    # Missing: added on every command of the pair, pinned to the lockfile.
+    for cmd in (openai.command, openai.preflight_command, openai.retest_command):
+        assert cmd.startswith("uv run --with openai==3.35.1 inspect eval")
+    assert openai.added_sdk == "openai==3.35.1"
+    # Installed: the environment's own version is left to do its job.
+    assert anthropic.command.startswith("uv run inspect eval")
+    assert anthropic.added_sdk is None
+
+
+def test_build_pairs_adds_an_unpinned_sdk_when_the_lock_lacks_it(tmp_path):
+    _repo_env(tmp_path, {}, lock={})
+    _, req = make_request(tmp_path, models=["anthropic/claude-haiku-4-5"])
+    pairs = ee.build_pairs(req, 4)
+    assert pairs[0].command.startswith("uv run --with anthropic inspect eval")
+    assert pairs[0].added_sdk == "anthropic"
+
+
+def test_build_pairs_leaves_sdks_alone_without_a_venv_or_for_openrouter(tmp_path):
+    # No environment to read: nothing is guessed. OpenRouter keeps its own pin.
+    _, req = make_request(tmp_path, models=["openai/gpt-5", "openrouter/openai/gpt-4o-mini"])
+    pairs = ee.build_pairs(req, 4)
+    assert all(p.added_sdk is None for p in pairs)
+    assert pairs[0].command.startswith("uv run inspect eval")
+    _repo_env(tmp_path, {})
+    pairs = ee.build_pairs(req, 4)
+    router = next(p for p in pairs if p.model.startswith("openrouter/"))
+    assert router.command.startswith("uv run --with 'openai>=2.45.0' inspect eval")
+    assert router.added_sdk is None
+
+
+def test_sdk_notes_name_each_added_requirement_once(tmp_path):
+    _repo_env(tmp_path, {}, lock={"openai": "3.35.1"})
+    _, req = make_request(tmp_path, models=["openai/gpt-5"])
+    notes = ee.sdk_notes(ee.build_pairs(req, 4))
+    assert len(notes) == 1
+    assert "`openai==3.35.1`" in notes[0] and "openai/gpt-5" in notes[0]
+    assert "environment" in notes[0]
+
+
 def test_validate_request_catches_contract_violations(tmp_path):
     _, req = make_request(tmp_path)
     req["conditions"]["Bad-Name"] = {"task": "missing.py"}

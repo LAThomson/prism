@@ -8,6 +8,10 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 - `scripts/check_keys.py` now warns about three problems that cost a sycophancy run two wasted surveys and a model. These are a key that looks like another provider's (judged from its prefix; no value is ever shown), a direct route whose SDK is missing from the eval repo's environment, and little left on the OpenRouter key (its own limit or its workspace budget, whichever is tighter). `--offline` skips the OpenRouter lookup. Both lead agents now act on these warnings before running anything.
 
+### Eval runner
+
+- When the eval repo's environment lacks the SDK a direct `anthropic/`, `openai/` or `google/` model needs, the runner adds it to that model's commands with `uv run --with`, at the version the repo's `uv.lock` names, and says so in the report's Additional Notes. The environment itself is never changed. An installed SDK is used as it is.
+
 ### Fixes
 
 - The lead agents are now actually blocked from changing the eval repo's environment (`uv pip install`, `uv add`, `uv sync` and similar). Removing the allow rule in 0.2.0 was not enough when the user's own Claude settings allow `uv pip` everywhere, as a sycophancy run showed; project deny rules outrank that.

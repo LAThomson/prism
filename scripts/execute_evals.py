@@ -63,6 +63,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+# Shared with the lead's start-up key check, so both judge "is the SDK
+# installed" the same way (both scripts sit side by side in `scripts/`).
+from check_keys import find_venv, installed_packages, normalise_name
+
 # ---------------------------------------------------------------------------
 # Shutdown event — set by SIGINT / SIGTERM handlers
 # ---------------------------------------------------------------------------
@@ -132,6 +136,15 @@ TIMED_OUT = "Process timed out after"
 
 # `openai` floor Inspect's OpenRouter provider needs; see the contract.
 OPENROUTER_OPENAI_PIN = "openai>=2.45.0"
+
+# The SDK each direct route needs in the eval repo's environment. When the
+# environment lacks it, the runner adds it to that pair's `uv run` (see
+# `missing_sdk_requirement`), as it always does for OpenRouter's `openai`.
+DIRECT_ROUTE_SDKS: dict[str, str] = {
+    "anthropic/": "anthropic",
+    "openai/": "openai",
+    "google/": "google-genai",
+}
 
 # Override keys the runner acts on. Anything else is recorded as unrecognised.
 RECOGNISED_OVERRIDES = {
@@ -1928,6 +1941,93 @@ class PairPlan:
     # pins sample ids, one per id and three per id
     probe_samples: int = 1
     retest_samples: int = 3
+    # The provider SDK the runner added to this pair's `uv run` because the
+    # eval repo's environment lacks it (e.g. "openai==3.35.1"); None otherwise.
+    added_sdk: str | None = None
+
+
+def locked_version(lock_path: str, package: str) -> str | None:
+    """The version a ``uv.lock`` fixes for ``package``.
+
+    Parameters
+    ----------
+    lock_path : str
+        The lockfile.
+    package : str
+        A distribution name, e.g. ``"openai"``.
+
+    Returns
+    -------
+    str | None
+        e.g. ``"3.35.1"``; None when the file is unreadable or lacks the package.
+    """
+    try:
+        with open(lock_path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    # Each entry opens `[[package]]` / `name = "…"` / `version = "…"`.
+    m = re.search(r'^name = "' + re.escape(package) + r'"\nversion = "([^"]+)"', text, re.MULTILINE)
+    return m.group(1) if m else None
+
+
+def missing_sdk_requirement(model: str, cwd: str) -> str | None:
+    """The SDK requirement to add to a direct-route pair whose environment lacks it.
+
+    Leads may not install packages into the eval repo's environment, so a
+    repo that keeps the provider SDKs out of its default dependencies (as
+    inspect_evals does) would otherwise fail every direct-route pair at
+    preflight. Declaring the SDK per run leaves the environment untouched.
+    The lockfile's version is used when it names one, so the run gets the
+    version the repo itself would install.
+
+    Parameters
+    ----------
+    model : str
+        The Inspect model id, e.g. ``"openai/gpt-5"``.
+    cwd : str
+        Where the pair's commands run (inside the eval repo).
+
+    Returns
+    -------
+    str | None
+        ``"openai==3.35.1"`` (locked), ``"openai"`` (not in the lock), or
+        None: not a direct route Prism knows, no ``.venv`` to read (nothing is
+        guessed), or the SDK is already installed.
+    """
+    package = next((pkg for prefix, pkg in DIRECT_ROUTE_SDKS.items() if model.startswith(prefix)), None)
+    if package is None:
+        return None
+    venv = find_venv(cwd)
+    if venv is None or normalise_name(package) in installed_packages(venv):
+        return None
+    version = locked_version(os.path.join(os.path.dirname(venv), "uv.lock"), package)
+    return f"{package}=={version}" if version else package
+
+
+def sdk_notes(pairs: list[PairPlan]) -> list[str]:
+    """Report notes naming each SDK the runner added, and for which models.
+
+    Parameters
+    ----------
+    pairs : list[PairPlan]
+        The run's pairs.
+
+    Returns
+    -------
+    list[str]
+        One note per added requirement, e.g. "Added `openai==3.35.1` to every
+        command for openai/gpt-5 with `uv run --with`: …".
+    """
+    models_by_req: dict[str, list[str]] = {}
+    for p in pairs:
+        if p.added_sdk and p.model not in models_by_req.setdefault(p.added_sdk, []):
+            models_by_req[p.added_sdk].append(p.model)
+    return [
+        f"Added `{req}` to every command for {', '.join(models)} with `uv run --with`: "
+        "the eval repo's environment lacks it, and the environment itself was left unchanged."
+        for req, models in models_by_req.items()
+    ]
 
 
 def task_location(exp_dir: str, task: str) -> tuple[str, str]:
@@ -1973,7 +2073,9 @@ def build_pairs(
     namespaced ``--tags``, ``--metadata condition/model/route``,
     ``--no-fail-on-error``, ``--retry-on-error 3``, ``--max-connections``.
     Routing ``model_args`` become ``-M key=<json>``; ``openrouter/`` models get
-    the ``openai`` pin on the ``uv run`` prefix. Every command of a pair runs
+    the ``openai`` pin on the ``uv run`` prefix, and a direct-route model whose
+    SDK the eval repo's environment lacks gets that SDK there
+    (`missing_sdk_requirement`). Every command of a pair runs
     from its task file's directory (``PairPlan.cwd``, see `task_location`), so
     the task argument is the file's name; log directories stay absolute.
 
@@ -2024,8 +2126,11 @@ def build_pairs(
             preflight_log_dir = os.path.join(exp_dir, "logs", PREFLIGHT_DIRNAME, pid)
 
             prefix = ["uv", "run"]
+            added_sdk = missing_sdk_requirement(model, cwd)
             if model.startswith("openrouter/"):
                 prefix += ["--with", OPENROUTER_OPENAI_PIN]
+            elif added_sdk:
+                prefix += ["--with", added_sdk]
 
             def render(log_directory: str, *, limit: int | None, sample_id: Any, epochs: int | None) -> str:
                 parts = prefix + ["inspect", "eval", task, "--model", model, "--display", "plain"]
@@ -2080,6 +2185,7 @@ def build_pairs(
                     cwd=cwd,
                     probe_samples=n_ids,
                     retest_samples=3 * n_ids,
+                    added_sdk=added_sdk,
                 )
             )
     return pairs
@@ -2763,6 +2869,7 @@ def prepare_run(
             return "", [f"--only names unknown pair ids: {', '.join(sorted(unknown))}; known: {', '.join(p.id for p in pairs)}"]
         pairs = [p for p in pairs if p.id in wanted]
         notes.append(f"Run restricted with --only to: {', '.join(p.id for p in pairs)}.")
+    notes.extend(sdk_notes(pairs))
 
     # Run directory under the experiment's artefacts.
     exp_dir = os.path.abspath(request["experiment_dir"])

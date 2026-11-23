@@ -19,9 +19,10 @@ cost a run hours or a model (the sycophancy demo hit all three):
   provider's (``sk-ant-`` Anthropic, ``sk-or-`` OpenRouter, other ``sk-``
   OpenAI). Only the provider it looks like is printed, never the value.
 - **A missing model SDK.** Direct ``anthropic/`` and ``openai/`` models need
-  their SDK in the eval repo's own environment (the nearest ``.venv``), and
-  the leads may not install packages. OpenRouter is exempt: the runner adds
-  its SDK to each run with ``uv run --with``.
+  their SDK, and the leads may not install packages into the eval repo's own
+  environment (the nearest ``.venv``). The eval runner adds a missing one to
+  each run with ``uv run --with`` (as it always does for OpenRouter's), so
+  this is a heads-up for the user, not a blocker.
 - **An OpenRouter key's spending limit.** The key's own limit and what is
   left, from OpenRouter's ``GET /api/v1/key``, so a run can be sized to fit.
   ``--offline`` skips this lookup.
@@ -49,7 +50,7 @@ Example output::
     OPENAI_API_KEY      present (.env)
       SDK: openai not installed
     warning: OPENAI_API_KEY looks like an OpenRouter key; models on that route will fail
-    warning: the openai SDK is not installed in the eval repo's environment, so direct openai/ models will fail at preflight (OPENAI_API_KEY)
+    warning: the openai SDK is not installed in the eval repo's environment, so the eval runner will add it to each direct openai/ run (OPENAI_API_KEY)
     warning: the OpenRouter key has $0.09 of $25.00 left (key limit); runs on it will stop when it runs out
 
 Exit status is always 0: a missing key is information for the lead, not an
@@ -316,7 +317,7 @@ def find_venv(start: str) -> str | None:
         d = parent
 
 
-def _normalise(name: str) -> str:
+def normalise_name(name: str) -> str:
     """A distribution name in comparable form (``Google-GenAI`` -> ``google_genai``)."""
     return re.sub(r"[-_.]+", "_", name).lower()
 
@@ -342,7 +343,7 @@ def installed_packages(venv: str) -> dict[str, str]:
         # `<name>-<version>.dist-info`; names never contain `-` here (it is escaped to `_`).
         stem = os.path.basename(path)[: -len(".dist-info")]
         name, _, version = stem.partition("-")
-        found[_normalise(name)] = version
+        found[normalise_name(name)] = version
     return found
 
 
@@ -368,7 +369,7 @@ def check_sdks(keys: dict[str, Any], venv: str | None) -> dict[str, dict[str, An
     out: dict[str, dict[str, Any]] = {}
     for name, package in KEY_SDKS.items():
         if keys.get(name, {}).get("status") == "present":
-            out[name] = {"package": package, "version": installed.get(_normalise(package))}
+            out[name] = {"package": package, "version": installed.get(normalise_name(package))}
     return out
 
 
@@ -491,7 +492,7 @@ def main(argv: list[str] | None = None) -> int:
         if sdk["version"] is None:
             warnings.append(
                 f"the {sdk['package']} SDK is not installed in the eval repo's environment, "
-                f"so direct {KEY_PROVIDERS[name]}/ models will fail at preflight ({name})"
+                f"so the eval runner will add it to each direct {KEY_PROVIDERS[name]}/ run ({name})"
             )
 
     # The OpenRouter key's own spending limit.
