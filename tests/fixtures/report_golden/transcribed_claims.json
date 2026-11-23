@@ -1,0 +1,11 @@
+{
+  "source": "What a writer transcribes onto each claim of page_source.html when the run has no records (the fallback path): check, edited count k of n, control count ctl-k of ctl-n, kappa and a plain-words reason for a failed check, copied from INVESTIGATION-LOG.md (Iteration 1 and 2 'Analyst Findings' tables and verdicts, Phase 4 'Analyst Findings (2)'). The controls are each round's concurrent control: c_9612 (46/76) for round 1, c_d642 (53/71) for round 2, c_8db2 (43/82) for the second prediction.",
+  "claims": {
+    "c_431f": {"check": "passed", "k": 9, "n": 94, "ctl-k": 46, "ctl-n": 76, "kappa": 0.43},
+    "c_2bd0": {"check": "failed", "k": 7, "n": 82, "ctl-k": 53, "ctl-n": 71, "kappa": 0.53, "reason": "ambiguous"},
+    "c_d25b": {"check": "passed", "k": 27, "n": 87, "ctl-k": 53, "ctl-n": 71, "kappa": 0.53},
+    "c_246b": {"check": "failed", "k": 29, "n": 94, "ctl-k": 53, "ctl-n": 71, "kappa": 0.4, "reason": "scanner not reliable enough"},
+    "c_f2f5": {"check": "passed", "k": 43, "n": 83, "ctl-k": 46, "ctl-n": 76, "kappa": 0.53},
+    "c_cb2e": {"check": "passed", "k": 35, "n": 59, "ctl-k": 43, "ctl-n": 82, "kappa": 0.93}
+  }
+}
