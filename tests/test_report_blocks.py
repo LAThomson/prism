@@ -13,6 +13,21 @@ def _run(tmp_path, **kw):
     return load_run(make_investigation(tmp_path, **kw), spend_json=spend)
 
 
+def test_blocks_import_and_report_cleanly_without_matplotlib(tmp_path, monkeypatch):
+    import importlib
+    import sys
+
+    # A None entry makes `import matplotlib...` raise ImportError, as when it is not installed.
+    for name in ("matplotlib", "matplotlib.figure", "matplotlib.backends.backend_agg"):
+        monkeypatch.setitem(sys.modules, name, None)
+    for name in ("_report_blocks", "_report_charts"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    blocks = importlib.import_module("_report_blocks")  # must not need matplotlib
+    src = '<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb" title="t" alt="a"></chart>'
+    out = blocks.fill(src, _run(tmp_path))
+    assert any("matplotlib" in e for e in out.errors)
+
+
 def test_parse_page_source_strips_fence_and_reports_unclosed():
     src, errs = parse_page_source("Here it is:\n### Page source\n```html\n<p>x</p><claim cond='c_cccc'>\n```")
     assert src.startswith("<p>x</p>") and "```" not in src

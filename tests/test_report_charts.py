@@ -1,5 +1,7 @@
 """Tests for scripts/_report_charts.py and the ``chart`` block."""
 
+import re
+
 import pytest
 
 pytest.importorskip("matplotlib")
@@ -66,3 +68,82 @@ def test_hist_needs_per_episode_samples(tmp_path):
     run.samples = {}
     out = fill('<chart kind="hist" measure="conceal_among_readers" conds="c_bbbb" title="t" alt="a"></chart>', run)
     assert any("conceal_among_readers" in e and "samples" in e for e in out.errors)
+
+
+# --- values, roles, axes: read back from the SVG's per-point ids
+
+
+def _points(html_text):
+    """Plotted points as (series, label, value, style) read back from the SVG."""
+    return [tuple(m.split("|")[1:]) for m in re.findall(r'id="(pt\|[^"]*)"', html_text)]
+
+
+def _rounds_line(run):
+    return fill('<chart kind="line" measure="conceal_among_readers" rounds="all" title="t" alt="a"></chart>', run).html
+
+
+def test_rounds_line_plots_each_edit_with_run_values_and_no_mean(tmp_path):
+    pts = _points(_rounds_line(_run(tmp_path)))
+    # Fixture: baseline 14/40 at Start; round 1 control 20/40 and edit 2/38.
+    assert ("Control", "Start", "35.0", "control") in pts
+    assert ("Control", "Round 1", "50.0", "control") in pts
+    assert ("Edits", "Round 1", "5.3", "edit") in pts
+    assert not any("mean" in p[0].lower() for p in pts)
+
+
+def test_failed_check_edit_is_hollow_and_roles_have_colours(tmp_path):
+    run = _run(tmp_path)
+    run.verdicts["c_cccc"].check = "failed"
+    out = _rounds_line(run)
+    assert ("Edits", "Round 1", "5.3", "failed") in _points(out)
+    assert "#a2569d" in out and "#3f7fd6" in out  # control purple, edited blue
+    # The failed point's marker has no fill but a blue outline.
+    group = out.split("pt|Edits|Round 1|5.3|failed")[1].split("</g>")[0]
+    assert "fill-opacity: 0" in group and "stroke: #3f7fd6" in group
+
+
+def test_bars_colour_by_role_not_position(tmp_path):
+    out = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"></chart>', _run(tmp_path)).html
+    assert _points(out) == [("conceal_among_readers", "control", "50.0", "control"), ("conceal_among_readers", "edit_removed", "5.3", "edit")]
+
+
+def test_noise_band_drawn_when_run_has_noise(tmp_path):
+    run = _run(tmp_path)
+    assert run.noise == 15.0
+    assert "Noise band" in _rounds_line(run)
+    run.noise = None
+    assert "Noise band" not in _rounds_line(run)
+
+
+def test_rate_axis_is_fixed_0_to_100_and_whiskers_clipped():
+    svg = chart_svg(
+        "bars", {"r": [("a", 98.0), ("b", 1.0)]}, title="t", x_label="", y_label="y",
+        intervals={"r": [(90.0, 120.0), (-5.0, 8.0)]}, rate_axis=True,
+    )
+    ticks = re.findall(r">(\d+)</text>", svg)
+    assert "100" in ticks and "120" not in ticks and "-5" not in ticks
+
+
+def test_y_label_is_measure_description_with_unit(tmp_path):
+    out = _rounds_line(_run(tmp_path))
+    # The label is wrapped over lines, so check its start and its unit separately.
+    assert "Concealed, among samples" in out and "notes (%)" in out
+
+
+def test_hist_is_in_percent_for_binary_measure(tmp_path):
+    out = fill('<chart kind="hist" measure="conceal_among_readers" conds="c_bbbb" title="t" alt="a"></chart>', _run(tmp_path)).html
+    ticks = re.findall(r">(\d+)</text>", out)
+    assert "100" in ticks and "episodes" in out
+
+
+def test_duplicate_condition_names_do_not_overwrite(tmp_path):
+    run = _run(tmp_path)
+    run.conditions["c_cccc"].name = run.conditions["c_bbbb"].name
+    out = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"></chart>', run).html
+    assert len(_points(out)) == 2 and len({p[1] for p in _points(out)}) == 2
+
+
+def test_single_round_line_still_draws(tmp_path):
+    run = _run(tmp_path)
+    run.rounds = run.rounds[:1]
+    assert "<svg" in _rounds_line(run)

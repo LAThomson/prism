@@ -1189,8 +1189,10 @@ def render_chart(block: Block, run: RunData) -> str:
     block : Block
         ``<chart kind="line|hist|heatmap|bars" measure="m" conds="c_a,c_b" |
         rounds="all" [measures="m1,m2"] title="..." alt="..."/>``. ``line``
-        with ``rounds="all"`` plots each round's control and the mean of its
-        edits; ``heatmap`` takes ``measures`` instead of ``measure``.
+        with ``rounds="all"`` plots each round's control (joined, purple, grey
+        noise band when the run has one) and each edit as its own point (blue,
+        hollow when its check failed); ``heatmap`` takes ``measures`` instead
+        of ``measure``.
     run : RunData
         The run.
 
@@ -1217,51 +1219,94 @@ def render_chart(block: Block, run: RunData) -> str:
     for cid in cids:
         _condition(run, cid)
 
+    # Display names are keyed by cid internally; a name shared by two
+    # conditions gets its id appended so neither silently overwrites the other.
+    names = {c: cond.name for c, cond in run.conditions.items()}
+    taken = [n for c, n in names.items() if c in cids or all_rounds]
+    shown = {c: (f"{n} ({c})" if taken.count(n) > 1 else n) for c, n in names.items()}
+
+    def style(cid: str) -> str:
+        """Plot role of a condition: control, edit, or edit whose check failed."""
+        if run.conditions[cid].role != "variant":
+            return "control"
+        verdict = run.verdicts.get(cid)
+        return "failed" if verdict is not None and verdict.check == "failed" else "edit"
+
+    # The axis label says what the measure is, with its unit.
+    desc = run.measure_text.get(measure) or measure
+    unit_label = desc.strip().rstrip(".") + " (%)"
+
     # --- gather the series for this kind
     intervals: dict | None = None
-    x_label, y_label = "", "%"
+    styles: dict | None = None
+    bands: list | None = None
+    x_label, y_label = "", unit_label
     series: dict[str, list[tuple[str, float]]] = {}
+    rate_axis = True
     if kind == "hist":
         # Per-episode values only exist when the run kept sample rows.
+        raw: dict[str, list[float]] = {}
         for cid in cids:
             values = [row[measure] for row in run.samples.get(cid, []) if row.get(measure) is not None]
             if values:
-                series[run.conditions[cid].name] = [("", float(v)) for v in values]
-        if not series:
+                raw[shown[cid]] = [float(v) for v in values]
+        if not raw:
             raise ReportDataError(f"no per-episode samples for measure '{measure}'")
-        x_label, y_label = measure, "episodes"
+        # 0/1-scaled values are shown as percentages, matching the rate axis.
+        rate_axis = all(0.0 <= v <= 1.0 for vs in raw.values() for v in vs)
+        scale = 100.0 if rate_axis else 1.0
+        series = {n: [("", v * scale) for v in vs] for n, vs in raw.items()}
+        x_label, y_label = (unit_label if rate_axis else desc), "episodes"
     elif kind == "heatmap":
         for cid in cids:
             pts = [(m, run.rates[m][cid].pct) for m in measures if cid in run.rates[m]]
             if pts:
-                series[run.conditions[cid].name] = pts
+                series[shown[cid]] = pts
+        y_label = ""
     elif all_rounds:
         if kind != "line":
             raise ReportDataError('rounds="all" is only for line charts')
-        ctl: list[tuple[str, float]] = []
-        ctl_iv: list = []
-        edited: list[tuple[str, float]] = []
+        # Controls form a joined line; every edit is its own point with its own interval.
+        ctl, ctl_iv, edits, edit_iv, edit_st, bands = [], [], [], [], [], []
         for rnd in run.rounds:
             label = "Start" if rnd.index == 0 else f"Round {rnd.index}"
-            ctl_cids = [c for c in rnd.cids if c in rates and run.conditions[c].role == "control"]
-            if ctl_cids:
-                ctl.append((label, rates[ctl_cids[0]].pct))
-                ctl_iv.append(rates[ctl_cids[0]].wilson95)
-            vs = [rates[c].pct for c in rnd.cids if c in rates and run.conditions[c].role == "variant"]
-            if vs:
-                edited.append((label, round(sum(vs) / len(vs), 1)))
-        series = {n: p for n, p in (("Control", ctl), ("Edited (mean)", edited)) if p}
-        intervals = {"Control": ctl_iv} if ctl else None
+            in_round = [c for c in rnd.cids if c in rates]
+            ctls = [c for c in in_round if run.conditions[c].role == "control"] or [
+                c for c in in_round if run.conditions[c].role != "variant"
+            ]
+            if ctls:
+                ctl.append((label, rates[ctls[0]].pct))
+                ctl_iv.append(rates[ctls[0]].wilson95)
+                if run.noise is not None:
+                    bands.append((label, rates[ctls[0]].pct - run.noise, rates[ctls[0]].pct + run.noise))
+            for c in in_round:
+                if run.conditions[c].role == "variant":
+                    edits.append((label, rates[c].pct))
+                    edit_iv.append(rates[c].wilson95)
+                    edit_st.append(style(c))
+        series = {n: p for n, p in (("Control", ctl), ("Edits", edits)) if p}
+        intervals = {"Control": ctl_iv, "Edits": edit_iv}
+        styles = {"Control": ["control"] * len(ctl), "Edits": edit_st}
+        bands = bands or None
     else:
         have = [c for c in cids if c in rates]
         if have:
-            series = {measure: [(run.conditions[c].name, rates[c].pct) for c in have]}
+            series = {measure: [(shown[c], rates[c].pct) for c in have]}
             intervals = {measure: [rates[c].wilson95 for c in have]}
+            styles = {measure: [style(c) for c in have]}
+            if run.noise is not None:
+                bands = [(shown[c], rates[c].pct - run.noise, rates[c].pct + run.noise) for c in have if style(c) == "control"] or None
     if not series:
         raise ReportDataError(f"no rates for measure '{measure}' in the chosen conditions")
 
-    # --- draw and wrap
-    svg = chart_svg(kind, series, title=title, x_label=x_label, y_label=y_label, intervals=intervals)
+    # --- draw (matplotlib is imported lazily, so a missing install is a writer-facing error, not an import crash)
+    try:
+        svg = chart_svg(
+            kind, series, title=title, x_label=x_label, y_label=y_label,
+            intervals=intervals, styles=styles, bands=bands, rate_axis=rate_axis,
+        )
+    except ImportError as exc:
+        raise ReportDataError(f"charts need matplotlib, which is not installed ({exc})") from exc
     svg = svg.replace("<svg", f'<svg aria-label="{html.escape(alt, quote=True)}"', 1)
     return f'<figure class="chart">{svg}<figcaption>{html.escape(title)}</figcaption></figure>'
 
