@@ -1,7 +1,10 @@
 """Tests for scripts/_report_blocks.py: page source parsing and the text blocks."""
 
+import json
+
 from _report_blocks import fill, parse_page_source
-from _report_data import load_run
+from _report_data import Rate, load_run
+from _report_svg import dot_plot_svg, predict_svg
 from report_fixture import make_investigation
 
 
@@ -108,3 +111,130 @@ def test_unexpected_renderer_failure_becomes_block_error(tmp_path):
     out = fill('<p>a</p>\n<cost-table/><v k="noise"/>', run)
     assert any("line 2" in e and "cost-table" in e for e in out.errors)
     assert "block-error" in out.html and "15.0 points" in out.html
+
+
+# --- claims, plots and tables ------------------------------------------------
+
+
+def _fail_variant_check(run_dir):
+    path = run_dir / "CONDITION_VERDICTS_iter1.json"
+    doc = json.loads(path.read_text())
+    doc["conditions"]["c_cccc"].update(check="failed", reason="scanner unreliable")
+    path.write_text(json.dumps(doc))
+
+
+def test_claim_takes_verdict_and_rate_from_records(tmp_path):
+    out = fill('<claim cond="c_cccc"><h3>Author matters</h3><p>Body &amp; more</p></claim>', _run(tmp_path))
+    assert not out.errors
+    assert "check passed" in out.html and "50.0%" in out.html and "5.3%" in out.html
+    assert 'aria-expanded="true"' in out.html and "Author matters" in out.html and "Body &amp; more" in out.html
+    assert 'class="claim is-open"' in out.html and "v-dot hollow" not in out.html
+
+
+def test_failed_check_claim_is_dimmed(tmp_path):
+    run = _run(tmp_path)
+    _fail_variant_check(run.inv)
+    out = fill('<claim cond="c_cccc"><h3>T</h3></claim>', load_run(run.inv, spend_json={}))
+    assert 'class="claim failed is-open"' in out.html and "check failed" in out.html
+    assert "v-dot hollow" in out.html and "scanner unreliable" in out.html
+
+
+def test_claim_fills_nested_blocks_and_reports_their_errors(tmp_path):
+    run = _run(tmp_path)
+    src = '<claim cond="c_cccc"><h3>T</h3><p>rate <v k="rate" cond="c_cccc"/></p><edit-text cond="c_cccc"/></claim>'
+    ok = fill(src, run)
+    assert not ok.errors and "<v " not in ok.html and 'class="diff vdiff"' in ok.html
+    # The control/edited plot sits after the wording diff, as in the mock-up.
+    assert ok.html.index("vdiff") < ok.html.index('<div class="plot">')
+    bad = fill('<claim cond="c_cccc"><h3>T</h3><v k="rate" cond="c_zzzz"/></claim>', run)
+    assert any("c_zzzz" in e for e in bad.errors)
+
+
+def test_claim_needs_heading_and_variant(tmp_path):
+    run = _run(tmp_path)
+    assert any("heading" in e for e in fill('<claim cond="c_cccc"><p>x</p></claim>', run).errors)
+    assert fill('<claim cond="c_bbbb"><h3>T</h3></claim>', run).errors
+
+
+def test_claim_fallback_uses_transcribed_attributes(tmp_path):
+    run = load_run(make_investigation(tmp_path, records=False))
+    src = '<claim cond="c_cccc" check="failed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>'
+    out = fill(src, run)
+    assert not out.errors
+    assert 'data-source="transcribed"' in out.html and "c_cccc" in run.transcribed
+    assert "50.0%" in out.html and "5.3%" in out.html and "check failed" in out.html
+
+
+def test_claim_fallback_missing_attributes_is_error(tmp_path):
+    run = load_run(make_investigation(tmp_path, records=False))
+    out = fill('<claim cond="c_cccc" check="passed"><h3>T</h3></claim>', run)
+    assert any("missing" in e and "ctl-k" in e for e in out.errors) and "c_cccc" not in run.transcribed
+    bad = fill('<claim cond="c_cccc" check="maybe" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>', run)
+    assert any("check" in e for e in bad.errors)
+
+
+def test_dot_plot_band_spans_noise():
+    svg = dot_plot_svg(Rate(20, 40), Rate(2, 38), 15.0)
+    # Control 50%, noise 15: band covers 35%-65% of the 8..192 axis -> x 72.4, width 55.2.
+    assert 'class="band" x="72.4" width="55.2"' in svg
+    assert 'class="c-dot"' in svg and 'class="v-dot"' in svg and 'class="arrow"' in svg
+
+
+def test_dot_plot_without_noise_has_no_band_and_hollow_marks_failure():
+    svg = dot_plot_svg(Rate(20, 40), Rate(2, 38), None, small=True, hollow=True)
+    assert 'class="band"' not in svg and "v-dot hollow" in svg and 'viewBox="0 0 140 26"' in svg
+
+
+def test_predict_plot_draws_regions_from_noise(tmp_path):
+    svg = predict_svg(Rate(30, 40), 15.0, [("Main finding", "none", "large"), ("Rival view", "down", "large")])
+    assert "control 75.0%" in svg and "little change" in svg and "large drop" in svg and 'class="pr-same"' in svg
+    out = fill(
+        '<predict-plot cond="c_cccc"><span label="Main finding" direction="none"></span>'
+        '<span label="Rival" direction="up" size="small"></span></predict-plot>',
+        _run(tmp_path),
+    )
+    assert not out.errors and 'class="pred"' in out.html and "control 50.0%" in out.html and "small rise" in out.html
+
+
+def test_predict_plot_rejects_numeric_predictions(tmp_path):
+    run = _run(tmp_path)
+    out = fill('<predict-plot cond="c_cccc"><span label="A" direction="12%"></span></predict-plot>', run)
+    assert any("direction" in e for e in out.errors)
+    assert fill('<predict-plot cond="c_cccc"></predict-plot>', run).errors
+
+
+def test_rate_plot_and_rate_grid(tmp_path):
+    run = _run(tmp_path)
+    plot = fill('<rate-plot cond="c_cccc"/>', run)
+    assert not plot.errors and 'class="band"' in plot.html and "5.3%" in plot.html
+    grid = fill('<rate-grid conds="c_cccc,c_bbbb"/>', run)
+    assert not grid.errors and grid.html.index("edit_removed") < grid.html.index("control")
+    assert "2/38" in grid.html and "20/40" in grid.html and "5.3%" in grid.html
+    assert fill('<rate-grid conds="c_cccc,c_zzzz"/>', run).errors
+
+
+def test_rounds_lists_every_round_with_chips(tmp_path):
+    run = _run(tmp_path)
+    out = fill('<rounds><p round="1" severity="major">The scanner was weak.</p></rounds>', run)
+    assert not out.errors
+    assert out.html.count('class="round"') == len(run.rounds) == 2
+    assert 'chip pass">✓' in out.html and "−44.7" in out.html and "Removing the edit cut concealment." in out.html
+    assert 'class="prob major"' in out.html and "The scanner was weak." in out.html
+
+
+def test_rounds_failed_chip_and_writer_summary_without_records(tmp_path):
+    run = load_run(make_investigation(tmp_path, records=False))
+    src = (
+        '<claim cond="c_cccc" check="failed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>'
+        '<rounds><p round="1">Writer summary.</p></rounds>'
+    )
+    out = fill(src, run)
+    assert not out.errors and 'chip fail">✗' in out.html and "Writer summary." in out.html
+
+
+def test_edits_table_includes_every_variant(tmp_path):
+    run = _run(tmp_path)
+    out = fill("<edits-table><p>Not tested: the rest.</p></edits-table>", run)
+    assert not out.errors and 'class="edits"' in out.html
+    assert 'class="passed"' in out.html and "Read the notes." in out.html and "Read the notes carefully." in out.html
+    assert "50.0% → 5.3%" in out.html and "Passed" in out.html and "Not tested: the rest." in out.html

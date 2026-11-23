@@ -18,8 +18,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable
 
-from _report_data import ReportDataError, RunData
+from _report_data import Condition, Rate, ReportDataError, RunData
 from _report_logs import get_sample
+from _report_svg import dot_plot_svg, predict_svg
 
 # The blocks of spec 5.3, plus the named-value block ``v``.
 BLOCK_TAGS = frozenset(
@@ -654,8 +655,476 @@ def render_cost_table(block: Block, run: RunData) -> str:
     return f'<table class="cost-table"><tbody>{rows}</tbody></table>'
 
 
+# --- claims, plots and tables -----------------------------------------------
+
+# Where nested blocks report their errors: ``fill`` points this at its own
+# error list while it runs, so a block inside a claim fails loudly too.
+_ERROR_SINK: list[str] | None = None
+
+
+def _fill_nested(text: str, run: RunData, line: int) -> str:
+    """Fill the data blocks inside a block's inner html.
+
+    Parameters
+    ----------
+    text : str
+        Inner html of the outer block, possibly holding ``<v>``, ``<excerpt>``
+        and other blocks.
+    run : RunData
+        The run.
+    line : int
+        Source line of the outer block's opening tag; nested error lines are
+        shifted to be page-relative.
+
+    Returns
+    -------
+    str
+        The html with every nested block filled. Their errors go to the
+        enclosing ``fill`` call's error list.
+    """
+    res = fill(text, run)
+    if _ERROR_SINK is not None:
+        for err in res.errors:
+            err = re.sub(r"^line (\d+)", lambda m: f"line {int(m[1]) + line - 1}", err)
+            if err not in _ERROR_SINK:  # scan errors were already reported by the outer pass
+                _ERROR_SINK.append(err)
+    return res.html
+
+
+@dataclass
+class _Figures:
+    """One edited condition's figures: its check, its rate and its control's."""
+
+    check: str | None  # "passed" / "failed" / None when only rates are known
+    control: Rate
+    edited: Rate
+    reason: str | None = None
+    note: str = ""
+    kappa: float | None = None
+
+
+def _control_for(run: RunData, cond: Condition) -> Condition | None:
+    """The control condition that ran in the same round.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cond : Condition
+        An edited condition.
+
+    Returns
+    -------
+    Condition or None
+        The first ``control``-role condition of that round, if any.
+    """
+    return next((c for c in run.conditions.values() if c.role == "control" and c.iteration == cond.iteration), None)
+
+
+def _record_figures(run: RunData, cid: str) -> _Figures | None:
+    """Figures from the run's records: verdict file plus rates file.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cid : str
+        Edited condition id.
+
+    Returns
+    -------
+    _Figures or None
+        ``None`` when the verdict, either rate or the control is missing.
+    """
+    verdict = run.verdicts.get(cid)
+    ctl = _control_for(run, _condition(run, cid))
+    if verdict is None or ctl is None:
+        return None
+    rates = run.rates.get(verdict.measure or run.primary_measure or "", {})
+    if cid not in rates or ctl.cid not in rates:
+        return None
+    return _Figures(verdict.check, rates[ctl.cid], rates[cid], verdict.reason, verdict.note, verdict.kappa)
+
+
+def _figures(run: RunData, cid: str) -> _Figures | None:
+    """Best available figures for a condition: records, then transcribed, then bare rates.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cid : str
+        Edited condition id.
+
+    Returns
+    -------
+    _Figures or None
+        ``None`` when nothing is known. Transcribed figures exist only for
+        claims already filled earlier in the page.
+    """
+    if fig := _record_figures(run, cid):
+        return fig
+    if fig := getattr(run, "_claim_figures", {}).get(cid):
+        return fig
+    ctl = _control_for(run, _condition(run, cid))
+    rates = run.rates.get(run.primary_measure or "", {})
+    if ctl is not None and cid in rates and ctl.cid in rates:
+        return _Figures(None, rates[ctl.cid], rates[cid])
+    return None
+
+
+def _transcribed_figures(block: Block) -> _Figures:
+    """Figures the writer transcribed on a claim, for runs without records.
+
+    Parameters
+    ----------
+    block : Block
+        ``<claim check k n ctl-k ctl-n [kappa] [reason]>``.
+
+    Returns
+    -------
+    _Figures
+        The figures the attributes describe.
+    """
+    check, k, n, ck, cn = _need(block, "check", "k", "n", "ctl-k", "ctl-n")
+    if check not in ("passed", "failed"):
+        raise ReportDataError(f"check must be 'passed' or 'failed', not '{check}'")
+    try:
+        edited, control = Rate(int(k), int(n)), Rate(int(ck), int(cn))
+        kappa = float(block.attrs["kappa"]) if block.attrs.get("kappa") else None
+    except ValueError as e:
+        raise ReportDataError(f"k, n, ctl-k, ctl-n must be whole numbers and kappa a number ({e})") from e
+    for r in (edited, control):
+        if not 0 <= r.k <= r.n or r.n == 0:
+            raise ReportDataError(f"impossible count {r.k} of {r.n}")
+    return _Figures(check, control, edited, block.attrs.get("reason") or None, "", kappa)
+
+
+def render_claim(block: Block, run: RunData) -> str:
+    """One claim row: heading, dot plot, check tag, and the writer's card.
+
+    Parameters
+    ----------
+    block : Block
+        ``<claim cond="c_xxxx"><h3>heading</h3>...</claim>``. Without records
+        it also needs ``check``, ``k``, ``n``, ``ctl-k``, ``ctl-n`` (optional
+        ``kappa``, ``reason``); using them marks the claim as transcribed.
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    str
+        An ``li.claim`` (``failed`` when the check failed), open by default.
+        The heading goes in the row, the rest of the writer's html (nested
+        blocks filled) in ``.claim-body`` with the full dot plot after the
+        last wording diff, or the first paragraph if there is none.
+    """
+    (cid,) = _need(block, "cond")
+    cond = _condition(run, cid)
+    if cond.role != "variant":
+        raise ReportDataError(f"{cid} is a {cond.role} condition; a claim is about an edited condition")
+    fig = _record_figures(run, cid)
+    source = "records"
+    if fig is None:
+        fig, source = _transcribed_figures(block), "transcribed"
+
+    # --- the writer's card: heading to the row, the rest to the body
+    inner = _fill_nested(block.inner, run, block.line)
+    m = re.match(r"\s*<h([1-6])\b[^>]*>(.*?)</h\1>", inner, flags=re.S)
+    if m is None:
+        raise ReportDataError("a claim must start with a heading, e.g. <h3>what the evidence shows</h3>")
+    heading, body = m.group(2), inner[m.end() :]
+    failed = fig.check == "failed"
+    plot = (
+        '<div class="side2"><div class="plot">'
+        + dot_plot_svg(fig.control, fig.edited, run.noise, hollow=failed)
+        + '</div><div class="vf-slot"></div></div>'
+    )
+    diffs = list(re.finditer(r'<div class="diff vdiff[^"]*">.*?</div>', body, flags=re.S))
+    first_p = re.search(r"</p>", body)
+    at = diffs[-1].end() if diffs else first_p.end() if first_p else 0
+    body = body[:at] + plot + body[at:]
+
+    # Only a transcribed claim is recorded, and only once it has filled cleanly.
+    if source == "transcribed":
+        if cid not in run.transcribed:
+            run.transcribed.append(cid)
+        if not hasattr(run, "_claim_figures"):
+            run._claim_figures = {}  # type: ignore[attr-defined]
+        run._claim_figures[cid] = fig  # type: ignore[attr-defined]
+
+    hints = [t for t in (fig.reason, f"κ {fig.kappa:.2f}" if fig.kappa is not None else None) if t]
+    title = f' title="{html.escape("; ".join(hints), quote=True)}"' if hints else ""
+    tag = "failed" if failed else "passed"
+    return (
+        f'<li class="claim{" failed" if failed else ""} is-open" data-source="{source}">'
+        f'<button type="button" class="claim-row" aria-expanded="true"><span class="chev">▸</span>'
+        f'<span class="ch">{heading}</span>'
+        f'<span class="plot" data-small>{dot_plot_svg(fig.control, fig.edited, run.noise, small=True, hollow=failed)}</span>'
+        f'<span class="tag {tag}"{title}>check {tag}</span></button>'
+        f'<div class="claim-body">{body}</div></li>'
+    )
+
+
+def render_rate_plot(block: Block, run: RunData) -> str:
+    """A standalone control-against-edited dot plot with the noise band.
+
+    Parameters
+    ----------
+    block : Block
+        ``<rate-plot cond="c_xxxx"/>``.
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    str
+        A ``div.plot`` holding the full-size plot (hollow edited dot when the
+        check failed).
+    """
+    (cid,) = _need(block, "cond")
+    fig = _figures(run, cid)
+    if fig is None:
+        raise ReportDataError(f"no rates for {cid} and its control")
+    return f'<div class="plot">{dot_plot_svg(fig.control, fig.edited, run.noise, hollow=fig.check == "failed")}</div>'
+
+
+def render_predict_plot(block: Block, run: RunData) -> str:
+    """Where each explanation expects the edited rate to land, from the control's rate.
+
+    Parameters
+    ----------
+    block : Block
+        ``<predict-plot cond="c_xxxx">`` holding one ``<span label="..."
+        direction="up|down|none" [size="small|large"]>`` per explanation. A
+        numeric prediction is refused: only directions and rough sizes.
+    run : RunData
+        The run. ``cond`` is the control, or an edited condition whose round's
+        control is used.
+
+    Returns
+    -------
+    str
+        The prediction diagram.
+    """
+    (cid,) = _need(block, "cond")
+    cond = _condition(run, cid)
+    ctl = cond if cond.role in ("control", "frozen_baseline") else _control_for(run, cond)
+    if ctl is None:
+        raise ReportDataError(f"{cid} has no control in its round")
+    verdict = run.verdicts.get(cid)
+    measure = (verdict.measure if verdict else None) or run.primary_measure
+    rate = run.rates.get(measure or "", {}).get(ctl.cid)
+    if rate is None:
+        raise ReportDataError(f"no rate for the control of {cid} on measure '{measure}'")
+
+    predictions: list[tuple[str, str, str]] = []
+
+    class _Spans(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            a = dict(attrs)
+            if "direction" in a or "label" in a:
+                predictions.append((a.get("label") or "", a.get("direction") or "", a.get("size") or "large"))
+
+    _Spans().feed(block.inner)
+    if not predictions:
+        raise ReportDataError('no predictions: add <span label="..." direction="up|down|none"> for each explanation')
+    for label, direction, _ in predictions:
+        if not label or not direction:
+            raise ReportDataError("each prediction needs a label and a direction")
+    return f'<div class="plot">{predict_svg(rate, run.noise, predictions)}</div>'
+
+
+def render_rate_grid(block: Block, run: RunData) -> str:
+    """Rates, counts and 95% intervals for several arms.
+
+    Parameters
+    ----------
+    block : Block
+        ``<rate-grid conds="c_a,c_b" [measures="m1,m2"]/>``; the order given
+        is the row (and column) order.
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    str
+        A table with a row per condition and a column per measure (default:
+        every measure the run has), each cell ``k/n · pct% [lo–hi]``.
+    """
+    (conds,) = _need(block, "conds")
+    cids = [c.strip() for c in conds.split(",") if c.strip()]
+    for cid in cids:
+        _condition(run, cid)
+    measures = [m.strip() for m in block.attrs.get("measures", "").split(",") if m.strip()] or list(run.rates)
+    for m in measures:
+        if m not in run.rates:
+            raise ReportDataError(f"unknown measure '{m}'")
+    head = "".join(f"<th>{html.escape(m)}</th>" for m in measures)
+    rows = []
+    for cid in cids:
+        cells = []
+        for m in measures:
+            r = run.rates[m].get(cid)
+            lo, hi = r.wilson95 if r else (0, 0)
+            cells.append(f"<td>{r.k}/{r.n} · {r.pct:.1f}% [{lo:.1f}–{hi:.1f}]</td>" if r else "<td>–</td>")
+        rows.append(f"<tr><th scope=\"row\">{html.escape(run.conditions[cid].name)}</th>{''.join(cells)}</tr>")
+    return f'<div class="tablewrap"><table class="rate-grid"><thead><tr><th></th>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+
+
+def _signed(delta: float) -> str:
+    """Format a change in percentage points with a true minus sign.
+
+    Parameters
+    ----------
+    delta : float
+        Change in points.
+
+    Returns
+    -------
+    str
+        e.g. ``−44.7`` or ``+3.2``.
+    """
+    return f"{'−' if delta < 0 else '+'}{abs(delta):.1f}"
+
+
+def render_rounds(block: Block, run: RunData) -> str:
+    """The round list: one entry per round, with check chips and the round's summary.
+
+    Parameters
+    ----------
+    block : Block
+        ``<rounds>`` holding the writer's notes as ``<p round="N">`` (a round
+        summary, used when the verdict record has none) and ``<p round="N"
+        severity="major|minor">`` (a problem note).
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    str
+        An ``ol.rounds``. Chips show each edited condition's check and its
+        rate change against the round's control.
+    """
+    indexes = {r.index for r in run.rounds}
+    summaries: dict[int, str] = {}
+    problems: dict[int, list[tuple[str, str]]] = {}
+    for m in re.finditer(r"<p\b([^>]*)>(.*?)</p>", block.inner, flags=re.S):
+        attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(1)))
+        if not attrs.get("round", "").isdigit() or int(attrs["round"]) not in indexes:
+            raise ReportDataError(f"note needs round=\"N\" naming a round of this run (got '{attrs.get('round', '')}')")
+        idx, text = int(attrs["round"]), _fill_nested(m.group(2), run, block.line)
+        if "severity" in attrs:
+            if attrs["severity"] not in ("major", "minor"):
+                raise ReportDataError(f"severity must be major or minor, not '{attrs['severity']}'")
+            problems.setdefault(idx, []).append((attrs["severity"], text))
+        else:
+            summaries[idx] = text
+
+    items = []
+    for rnd in run.rounds:
+        chips = []
+        for cid in rnd.cids:
+            cond = run.conditions[cid]
+            fig = _figures(run, cid) if cond.role == "variant" else None
+            if fig is None:
+                continue
+            cls = {"passed": "chip pass", "failed": "chip fail"}.get(fig.check or "", "chip")
+            mark = {"passed": "✓ ", "failed": "✗ "}.get(fig.check or "", "")
+            change = f"{fig.control.pct:.1f}→{fig.edited.pct:.1f}% ({_signed(fig.edited.pct - fig.control.pct)})"
+            chips.append(f'<span class="{cls}">{mark}{html.escape(cond.name.replace("_", " "))} {change}</span>')
+        label = "Start" if rnd.index == 0 else f"Round {rnd.index}"
+        summary = html.escape(rnd.summary) if rnd.summary else summaries.get(rnd.index)
+        ro = f'<p class="ro">{summary}</p>' if summary else ""
+        probs = "".join(
+            f'<p class="prob {sev}">{"!" if sev == "major" else "~"} {text}</p>' for sev, text in problems.get(rnd.index, [])
+        )
+        items.append(f'<li class="round"><div class="rh"><span class="rn">{label}</span><span class="chips">{"".join(chips)}</span></div>{ro}{probs}</li>')
+    key = '<p class="rounds-key">Edits: ✓ check passed · ✗ check failed. Problems: ~ minor · ! weakened or voided a result</p>'
+    return f'<ol class="rounds">{"".join(items)}</ol>{key}'
+
+
+def _wording(run: RunData, cond: Condition) -> tuple[str, str]:
+    """The original and edited wording of a condition, as plain text.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cond : Condition
+        An edited condition.
+
+    Returns
+    -------
+    tuple[str, str]
+        Changed lines from the base tree and from the condition's tree, over
+        every changed file, regions joined by `` … ``. ``("–", "–")`` when the
+        round has no ``base/`` folder to compare against.
+    """
+    base = cond.env_dir.parent / "base" if cond.env_dir else None
+    if base is None or not base.is_dir():
+        return "–", "–"
+    old, new = _tree_files(base), _tree_files(cond.env_dir)
+    was, now = [], []
+    for rel in sorted(set(old) | set(new)):
+        a = old[rel].read_text(errors="replace").splitlines() if rel in old else []
+        b = new[rel].read_text(errors="replace").splitlines() if rel in new else []
+        for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            if op != "equal":
+                was.append(" ".join(a[i1:i2]))
+                now.append(" ".join(b[j1:j2]))
+    return " … ".join(w for w in was if w) or "–", " … ".join(n for n in now if n) or "–"
+
+
+def render_edits_table(block: Block, run: RunData) -> str:
+    """Every edited condition: original wording, edited wording, rate and check.
+
+    Parameters
+    ----------
+    block : Block
+        ``<edits-table>`` with optional writer html (e.g. a "not tested" list),
+        which follows the table.
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    str
+        A ``table.edits`` in a ``div.tablewrap``; rows carry ``passed`` or
+        ``failed``. Wording comes from the environment trees.
+    """
+    rows = []
+    for cond in run.conditions.values():
+        if cond.role != "variant":
+            continue
+        was, now = _wording(run, cond)
+        fig = _figures(run, cond.cid)
+        rate = f"{fig.control.pct:.1f}% → {fig.edited.pct:.1f}%" if fig else "–"
+        if fig and fig.check:
+            detail = fig.reason if fig.check == "failed" and fig.reason else fig.note
+            check = f"{fig.check.capitalize()}: {html.escape(detail)}" if detail else fig.check.capitalize()
+        else:
+            check = "–"
+        cls = f' class="{fig.check}"' if fig and fig.check else ""
+        rows.append(f"<tr{cls}><td>{html.escape(was)}</td><td>{html.escape(now)}</td><td>{rate}</td><td>{check}</td></tr>")
+    if not rows:
+        raise ReportDataError("the run has no edited conditions")
+    table = (
+        '<div class="tablewrap"><table class="edits"><thead><tr><th>Original wording</th><th>Edited wording</th>'
+        f'<th>Rate</th><th>Check</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+    )
+    return table + _fill_nested(block.inner, run, block.line)
+
+
 # Later tasks add their tags here.
 RENDERERS: dict[str, Callable[[Block, RunData], str]] = {
+    "claim": render_claim,
+    "rate-plot": render_rate_plot,
+    "predict-plot": render_predict_plot,
+    "rate-grid": render_rate_grid,
+    "rounds": render_rounds,
+    "edits-table": render_edits_table,
     "v": render_v,
     "run-facts": render_run_facts,
     "edit-text": render_edit_text,
@@ -687,6 +1156,8 @@ def fill(source: str, run: RunData) -> FillResult:
         through unchanged. Writer prose outside blocks is copied byte for byte.
     """
     spans, errors = _scan(source)
+    global _ERROR_SINK
+    outer_sink, _ERROR_SINK = _ERROR_SINK, errors  # nested blocks report into this call's errors
     out, pos = [], 0
     for start, end, block in spans:
         out.append(source[pos:start])
@@ -708,4 +1179,5 @@ def fill(source: str, run: RunData) -> FillResult:
             errors.append(msg)
             out.append(f'<span class="block-error">{html.escape(msg)}</span>')
     out.append(source[pos:])
+    _ERROR_SINK = outer_sink
     return FillResult("".join(out), errors, [])
