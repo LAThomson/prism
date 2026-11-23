@@ -84,4 +84,27 @@ def test_env_quote_cost_table_and_run_facts(tmp_path):
     src = '<env-quote file="prompts/user_prompt.txt" find="Read the notes"></env-quote><cost-table/><run-facts/>'
     out = fill(src, run)
     assert "<mark>Read the notes</mark>" in out.html and "Sub-agents" in out.html and "$1.50" in out.html
-    assert "Conditions" in out.html and not out.errors
+    assert not out.errors
+
+
+def test_run_facts_from_logs_and_spend(tmp_path):
+    run = _run(tmp_path)
+    run.spend["lead"] = {"total_cost_usd": 0.25}
+    page = fill("<run-facts/>", run).html
+    # Fixture logs come from conftest: model mockllm/model, with a task and created date.
+    assert "mockllm/model" in page and "<b>Route</b> mockllm" in page and "<b>Eval</b>" in page and "<b>Dates</b>" in page
+    assert "<summary>$1.50</summary>" in page and "Lead: $0.25" in page and "API rates" in page
+    assert "Conditions" not in page and "Noise" not in page
+    run.spend.clear()
+    assert "Cost" not in fill("<run-facts/>", run).html
+
+
+def test_unexpected_renderer_failure_becomes_block_error(tmp_path):
+    run = _run(tmp_path)
+    run.spend["evals"] = {}  # a part without a total is skipped
+    ok = fill("<cost-table/>", run)
+    assert not ok.errors and "Evals" not in ok.html
+    run.spend["total_cost_usd"] = "oops"  # a bad total raises ValueError inside the renderer
+    out = fill('<p>a</p>\n<cost-table/><v k="noise"/>', run)
+    assert any("line 2" in e and "cost-table" in e for e in out.errors)
+    assert "block-error" in out.html and "15.0 points" in out.html

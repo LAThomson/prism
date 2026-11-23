@@ -331,8 +331,11 @@ def render_v(block: Block, run: RunData) -> str:
     return f"{rate.pct:.1f}%" if k == "rate" else str(rate.n)
 
 
-def _scope(run: RunData) -> str:
-    """The first paragraph under the log's "Agreed scope" heading, if any.
+_PROVIDERS = {"openrouter": "OpenRouter", "openai": "OpenAI", "anthropic": "Anthropic", "google": "Google"}
+
+
+def _log_headers(run: RunData) -> list:
+    """Header-only eval logs of every condition, for model, task and dates.
 
     Parameters
     ----------
@@ -341,50 +344,93 @@ def _scope(run: RunData) -> str:
 
     Returns
     -------
-    str
-        The paragraph, or "" when the log or heading is absent.
+    list
+        ``EvalLog`` headers; unreadable logs are skipped.
     """
-    log = run.inv / "INVESTIGATION-LOG.md"
-    if not log.is_file():
+    from inspect_ai.log import read_eval_log
+
+    headers = []
+    for cond in run.conditions.values():
+        for path in cond.log_paths:
+            try:
+                headers.append(read_eval_log(str(path), header_only=True))
+            except Exception:  # noqa: BLE001 - a facts line should survive one bad log
+                continue
+    return headers
+
+
+def _date_range(stamps: list[str]) -> str:
+    """Format ISO timestamps as a range like ``27-28 Oct 2026``.
+
+    Parameters
+    ----------
+    stamps : list[str]
+        ISO-8601 timestamps.
+
+    Returns
+    -------
+    str
+        Earliest to latest date; "" when there are none.
+    """
+    from datetime import datetime
+
+    days = sorted(datetime.fromisoformat(t) for t in stamps if t)
+    if not days:
         return ""
-    para: list[str] = []
-    inside = False
-    for line in log.read_text(errors="replace").splitlines():
-        if line.startswith("#"):
-            if inside:
-                break
-            inside = line.lstrip("#").strip().lower().startswith("agreed scope")
-        elif inside and line.strip():
-            para.append(line.strip())
-        elif inside and para:
-            break
-    return " ".join(para)
+    lo, hi = days[0], days[-1]
+    if (lo.year, lo.month, lo.day) == (hi.year, hi.month, hi.day):
+        return f"{lo.day} {lo:%b %Y}"
+    if (lo.year, lo.month) == (hi.year, hi.month):
+        return f"{lo.day}–{hi.day} {lo:%b %Y}"
+    return f"{lo.day} {lo:%b %Y} – {hi.day} {hi:%b %Y}"
 
 
 def render_run_facts(block: Block, run: RunData) -> str:
-    """The run's headline facts.
+    """The run's facts line: model, serving route, eval, dates and cost.
 
     Parameters
     ----------
     block : Block
         ``<run-facts/>``.
     run : RunData
-        The run.
+        The run. Model, eval and dates come from the logs' headers; the route
+        is the model id's provider prefix; cost is the spend total.
 
     Returns
     -------
     str
-        A definition list: conditions, rounds, noise band, cost, scope.
+        A ``div.run-facts`` of labelled items. Cost carries a ``<details>``
+        breakdown and a note that the lead is priced at API rates (which
+        overstates the cost when the lead ran on a subscription). Items whose
+        source is missing are left out.
     """
-    facts = [("Conditions", str(len(run.conditions))), ("Rounds", str(len(run.rounds)))]
-    if run.noise is not None:
-        facts.append(("Noise band", f"{run.noise:.1f} points"))
-    if "total_cost_usd" in run.spend:
-        facts.append(("Cost", f"${run.spend['total_cost_usd']:.2f}"))
-    if scope := _scope(run):
-        facts.append(("Scope", scope))
-    rows = "".join(f"<dt>{html.escape(k)}</dt><dd>{html.escape(v)}</dd>" for k, v in facts)
-    return f'<dl class="run-facts">{rows}</dl>'
+    headers = _log_headers(run)
+    facts: list[tuple[str, str]] = []
+    if headers:
+        model = headers[0].eval.model
+        facts.append(("Model", model))
+        if "/" in model:
+            prefix = model.split("/")[0]
+            facts.append(("Route", _PROVIDERS.get(prefix.lower(), prefix)))
+        facts.append(("Eval", headers[0].eval.task))
+        if dates := _date_range([h.eval.created for h in headers]):
+            facts.append(("Dates", dates))
+    items = "".join(f"<span><b>{html.escape(k)}</b> {html.escape(v)}</span>" for k, v in facts)
+
+    spend = run.spend
+    if "total_cost_usd" in spend:
+        parts = [
+            ("Lead", (spend.get("lead") or {}).get("total_cost_usd")),
+            ("Helpers", (spend.get("subagents") or {}).get("total_cost_usd")),
+            ("Evals", (spend.get("evals") or {}).get("total_cost_usd")),
+        ]
+        rows = "".join(f"<li>{k}: ${v:.2f}</li>" for k, v in parts if v is not None)
+        items += (
+            f'<span><b>Cost</b> <details class="cost-breakdown"><summary>${spend["total_cost_usd"]:.2f}</summary>'
+            f"<ul>{rows}</ul><p>The lead is priced at API rates, which overstates the cost "
+            "when it ran on a subscription.</p></details></span>"
+        )
+    return f'<div class="run-facts">{items}</div>'
 
 
 def _tree_files(root: Path) -> dict[str, Path]:
@@ -599,7 +645,10 @@ def render_cost_table(block: Block, run: RunData) -> str:
         ("Analyst scans", "analyst_calls"),
     ]
     rows = "".join(
-        f"<tr><td>{label}</td><td>${spend[key]['total_cost_usd']:.2f}</td></tr>" for label, key in parts if key in spend
+        f"<tr><td>{label}</td><td>${spend[key]['total_cost_usd']:.2f}</td></tr>"
+        for label, key in parts
+        # A part without a total is skipped, not a crash.
+        if isinstance(spend.get(key), dict) and spend[key].get("total_cost_usd") is not None
     )
     rows += f"<tr><td>Total</td><td>${spend['total_cost_usd']:.2f}</td></tr>"
     return f'<table class="cost-table"><tbody>{rows}</tbody></table>'
@@ -650,6 +699,12 @@ def fill(source: str, run: RunData) -> FillResult:
             out.append(render(block, run))
         except ReportDataError as e:
             msg = f"line {block.line}: <{block.tag}>: {e}"
+            errors.append(msg)
+            out.append(f'<span class="block-error">{html.escape(msg)}</span>')
+        except Exception as e:  # noqa: BLE001 - one bad block must not kill the page
+            # An unexpected failure (bad spend JSON, unreadable file) still
+            # becomes a writer-facing error naming the block and line.
+            msg = f"line {block.line}: <{block.tag}>: could not be filled ({type(e).__name__}: {e})"
             errors.append(msg)
             out.append(f'<span class="block-error">{html.escape(msg)}</span>')
     out.append(source[pos:])
