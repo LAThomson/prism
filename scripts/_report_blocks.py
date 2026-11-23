@@ -657,9 +657,21 @@ def render_cost_table(block: Block, run: RunData) -> str:
 
 # --- claims, plots and tables -----------------------------------------------
 
-# Where nested blocks report their errors: ``fill`` points this at its own
-# error list while it runs, so a block inside a claim fails loudly too.
-_ERROR_SINK: list[str] | None = None
+@dataclass
+class _FillContext:
+    """State of one top-level ``fill`` call, shared by the blocks it fills.
+
+    ``errors`` is the error list nested blocks report into (so a block inside
+    a claim fails loudly too); ``transcribed`` holds the figures taken from
+    the page's own claim attributes, found by a pre-scan so block order does
+    not matter. It lives only while that ``fill`` runs.
+    """
+
+    errors: list[str]
+    transcribed: dict[str, "_Figures"] = field(default_factory=dict)
+
+
+_CTX: _FillContext | None = None
 
 
 def _fill_nested(text: str, run: RunData, line: int) -> str:
@@ -683,11 +695,11 @@ def _fill_nested(text: str, run: RunData, line: int) -> str:
         enclosing ``fill`` call's error list.
     """
     res = fill(text, run)
-    if _ERROR_SINK is not None:
+    if _CTX is not None:
         for err in res.errors:
             err = re.sub(r"^line (\d+)", lambda m: f"line {int(m[1]) + line - 1}", err)
-            if err not in _ERROR_SINK:  # scan errors were already reported by the outer pass
-                _ERROR_SINK.append(err)
+            if err not in _CTX.errors:  # scan errors were already reported by the outer pass
+                _CTX.errors.append(err)
     return res.html
 
 
@@ -734,15 +746,22 @@ def _record_figures(run: RunData, cid: str) -> _Figures | None:
     Returns
     -------
     _Figures or None
-        ``None`` when the verdict, either rate or the control is missing.
+        ``None`` only when the run has no verdict for this condition (or no
+        control in its round), so transcribed attributes may stand in. A
+        verdict that names a measure or rate the run lacks is an error, never
+        a silent fallback.
     """
     verdict = run.verdicts.get(cid)
     ctl = _control_for(run, _condition(run, cid))
     if verdict is None or ctl is None:
         return None
-    rates = run.rates.get(verdict.measure or run.primary_measure or "", {})
-    if cid not in rates or ctl.cid not in rates:
-        return None
+    measure = verdict.measure or run.primary_measure or ""
+    if measure not in run.rates:
+        raise ReportDataError(f"unknown measure '{measure}' in the verdict for {cid}")
+    rates = run.rates[measure]
+    for who in (cid, ctl.cid):
+        if who not in rates:
+            raise ReportDataError(f"no rate for {who} on measure '{measure}'")
     return _Figures(verdict.check, rates[ctl.cid], rates[cid], verdict.reason, verdict.note, verdict.kappa)
 
 
@@ -759,12 +778,12 @@ def _figures(run: RunData, cid: str) -> _Figures | None:
     Returns
     -------
     _Figures or None
-        ``None`` when nothing is known. Transcribed figures exist only for
-        claims already filled earlier in the page.
+        ``None`` when nothing is known. Transcribed figures come from the
+        claims of the page being filled, wherever they sit in it.
     """
     if fig := _record_figures(run, cid):
         return fig
-    if fig := getattr(run, "_claim_figures", {}).get(cid):
+    if _CTX is not None and (fig := _CTX.transcribed.get(cid)):
         return fig
     ctl = _control_for(run, _condition(run, cid))
     rates = run.rates.get(run.primary_measure or "", {})
@@ -798,6 +817,36 @@ def _transcribed_figures(block: Block) -> _Figures:
         if not 0 <= r.k <= r.n or r.n == 0:
             raise ReportDataError(f"impossible count {r.k} of {r.n}")
     return _Figures(check, control, edited, block.attrs.get("reason") or None, "", kappa)
+
+
+def _prescan_claims(spans: list[tuple[int, int, Block]], run: RunData) -> dict[str, _Figures]:
+    """Collect the transcribed figures of every claim on the page.
+
+    Parameters
+    ----------
+    spans : list[tuple[int, int, Block]]
+        The page's outermost blocks.
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    dict[str, _Figures]
+        Condition id to the figures its claim's attributes give, for claims the
+        records do not cover. Claims whose attributes are invalid are left
+        out; their own renderer reports the error.
+    """
+    found: dict[str, _Figures] = {}
+    for _, _, block in spans:
+        cid = block.attrs.get("cond", "")
+        if block.tag != "claim" or cid not in run.conditions:
+            continue
+        try:
+            if _record_figures(run, cid) is None:
+                found[cid] = _transcribed_figures(block)
+        except ReportDataError:
+            continue
+    return found
 
 
 def render_claim(block: Block, run: RunData) -> str:
@@ -847,12 +896,8 @@ def render_claim(block: Block, run: RunData) -> str:
     body = body[:at] + plot + body[at:]
 
     # Only a transcribed claim is recorded, and only once it has filled cleanly.
-    if source == "transcribed":
-        if cid not in run.transcribed:
-            run.transcribed.append(cid)
-        if not hasattr(run, "_claim_figures"):
-            run._claim_figures = {}  # type: ignore[attr-defined]
-        run._claim_figures[cid] = fig  # type: ignore[attr-defined]
+    if source == "transcribed" and cid not in run.transcribed:
+        run.transcribed.append(cid)
 
     hints = [t for t in (fig.reason, f"κ {fig.kappa:.2f}" if fig.kappa is not None else None) if t]
     title = f' title="{html.escape("; ".join(hints), quote=True)}"' if hints else ""
@@ -1156,8 +1201,16 @@ def fill(source: str, run: RunData) -> FillResult:
         through unchanged. Writer prose outside blocks is copied byte for byte.
     """
     spans, errors = _scan(source)
-    global _ERROR_SINK
-    outer_sink, _ERROR_SINK = _ERROR_SINK, errors  # nested blocks report into this call's errors
+    global _CTX
+    outer = _CTX
+    if outer is None:
+        # A top-level fill: rebuild the transcribed state from this page alone,
+        # so nothing carries over from an earlier fill and block order is free.
+        run.transcribed.clear()
+        ctx = _FillContext(errors, _prescan_claims(spans, run))
+    else:
+        ctx = _FillContext(errors, outer.transcribed)
+    _CTX = ctx  # nested blocks report into this call's errors
     out, pos = [], 0
     for start, end, block in spans:
         out.append(source[pos:start])
@@ -1179,5 +1232,5 @@ def fill(source: str, run: RunData) -> FillResult:
             errors.append(msg)
             out.append(f'<span class="block-error">{html.escape(msg)}</span>')
     out.append(source[pos:])
-    _ERROR_SINK = outer_sink
+    _CTX = outer
     return FillResult("".join(out), errors, [])

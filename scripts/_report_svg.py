@@ -210,10 +210,18 @@ def predict_svg(control: Rate, noise: float | None, predictions: list[tuple[str,
             cls, text, said = "pr-same", "little change", "little change"
         elif direction == "down":
             edge = c - band
+            if edge <= 0:
+                raise ReportDataError(
+                    f"'{label}' predicts a drop, but the control ({_pct(c)}) is already within the noise band of 0%"
+                )
             lo, hi = x(0 if size == "large" else edge / 2), x(edge)
             cls, text, said = "pr-drop", f"{size} drop", f"a {size} drop"
         else:
             edge = c + band
+            if edge >= 100:
+                raise ReportDataError(
+                    f"'{label}' predicts a rise, but the control ({_pct(c)}) is already within the noise band of 100%"
+                )
             lo, hi = x(edge), x(100 if size == "large" else edge + (100 - edge) / 2)
             cls, text, said = "pr-drop pr-up", f"{size} rise", f"a {size} rise"
         out.append(

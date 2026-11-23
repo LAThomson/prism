@@ -238,3 +238,48 @@ def test_edits_table_includes_every_variant(tmp_path):
     assert not out.errors and 'class="edits"' in out.html
     assert 'class="passed"' in out.html and "Read the notes." in out.html and "Read the notes carefully." in out.html
     assert "50.0% → 5.3%" in out.html and "Passed" in out.html and "Not tested: the rest." in out.html
+
+
+# --- fix round 1: measure fallback, claim figure state, prediction extremes ---
+
+
+def test_verdict_naming_a_missing_measure_is_an_error_not_a_fallback(tmp_path):
+    run = _run(tmp_path)
+    # The loader already rejects this; the renderers must not paper over it if it slips through.
+    run.verdicts["c_cccc"].measure = "no_such_measure"
+    # Even with transcribed attributes to hand, the claim must not quietly use them.
+    claim = '<claim cond="c_cccc" check="passed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>'
+    for src in (claim, '<rate-plot cond="c_cccc"/>', "<rounds/>", "<edits-table/>"):
+        out = fill(src, run)
+        assert any("unknown measure 'no_such_measure'" in e for e in out.errors), src
+    assert run.transcribed == []
+
+
+def test_rounds_before_claims_still_get_transcribed_chips(tmp_path):
+    run = load_run(make_investigation(tmp_path, records=False))
+    src = '<rounds/><claim cond="c_cccc" check="passed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>'
+    out = fill(src, run)
+    assert not out.errors and 'chip pass">✓' in out.html and "−44.7" in out.html
+
+
+def test_second_fill_drops_figures_of_a_removed_claim(tmp_path):
+    run = load_run(make_investigation(tmp_path, records=False))
+    claim = '<claim cond="c_cccc" check="passed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>'
+    assert "chip pass" in fill("<rounds/>" + claim, run).html and run.transcribed == ["c_cccc"]
+    again = fill("<rounds/>", run)
+    assert "chip" not in again.html.replace('class="chips"', "") and run.transcribed == []
+
+
+def test_predict_svg_rejects_impossible_directions_at_the_extremes(tmp_path):
+    import pytest
+    from _report_data import ReportDataError
+
+    with pytest.raises(ReportDataError, match="drop"):
+        predict_svg(Rate(2, 40), 15.0, [("A", "down", "large")])  # control 5%, band reaches below 0
+    with pytest.raises(ReportDataError, match="rise"):
+        predict_svg(Rate(36, 40), 15.0, [("A", "up", "small")])  # control 90%, band reaches above 100
+    src = '<predict-plot cond="c_cccc"><span label="A" direction="down"></span></predict-plot>'
+    run = _run(tmp_path)
+    assert not fill(src, run).errors  # control 50% with a 15-point band is fine
+    run.rates["conceal_among_readers"]["c_bbbb"] = Rate(2, 40)
+    assert any("drop" in e for e in fill(src, run).errors)
