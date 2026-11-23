@@ -210,6 +210,7 @@ unlink_file ".claude/docs/contracts/mapper_interface_contract.md"
 unlink_file ".claude/docs/investigator/model_forensics_principles.md"
 unlink_file ".claude/docs/investigator/orchestrator_responsibilities.md"
 unlink_file ".claude/docs/references/scout_reference.md"
+unlink_file ".claude/docs/references/transect_reference.md"
 unlink_file ".claude/docs/investigator/subagent_invocation.md"
 unlink_file ".claude/docs/pipelines.json"
 

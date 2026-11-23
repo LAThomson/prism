@@ -120,7 +120,12 @@ def _requests(tmp_path) -> dict:
             analyst,
             analyst.run_transcript_analyst,
             {"topic": "t", "transcript_source": {"condition_A": "/logs/a"}},
-            [f"{CONTRACTS}/analyst_interface_contract.md", f"{REFERENCES}/scout_reference.md"],
+            # long_transcripts defaults to auto, which names the Transect reference
+            [
+                f"{CONTRACTS}/analyst_interface_contract.md",
+                f"{REFERENCES}/scout_reference.md",
+                f"{REFERENCES}/transect_reference.md",
+            ],
         ),
         "critic": (
             critic,
@@ -448,6 +453,9 @@ def _sentinel(key: str, tmp_path) -> tuple[object, str]:
         return {"type": "enabled", "budget_tokens": _NUM}, str(_NUM)
     if key in ("variant_budget", "iteration", "subagent_max_turns"):
         return _NUM, str(_NUM)
+    if key == "long_transcripts":
+        # A closed set of values, so the token is the rendered section, not a sentinel
+        return "on", "## Long Transcripts\n\non"
     if key == "experiment_dir":
         (tmp_path / s).mkdir()
         return str(tmp_path / s), s

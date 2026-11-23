@@ -1,0 +1,138 @@
+# Transect: Practical Reference for Long Transcripts
+
+This is the Transcript Analyst's reference for long-transcript handling. The system prompt's *Long transcripts* section says **what** you do and the rules the report depends on; this document holds the **how**: the environment, the helpers, a worked script, and the traps. Everything here is hypothesis-neutral tooling knowledge.
+
+Transect (github.com/AI-Safety-Institute/transect, by the UK AI Security Institute and Meridian Labs; arXiv 2610.08364) builds on Inspect Scout. It places an agent run on a turn-numbered timeline: structural scanners extract recorded events (tokens, compactions, sub-agent lanes, human interventions) at no model cost, and optional judged scanners label turns against a vocabulary you supply.
+
+---
+
+## The environment
+
+Transect needs Python 3.12+, `inspect-ai>=0.3.277`, `inspect-scout>=0.6.0` and `pandas>=3`, which may be newer than the target project pins. So run **every** script of a long-transcript analysis in one isolated environment, the same for every condition:
+
+```
+uv run --no-project --python 3.12 \
+    --with "transect @ git+https://github.com/AI-Safety-Institute/transect@2655747e88a53141b769755f1cbe564cd58070b9" \
+    --with anthropic --with openai \
+    python script.py
+```
+
+The pin is a commit (Transect 0.7.0; the repository has no release tags), and `transect_tools.ENV_PREFIX` holds the same prefix. Newer Inspect reads logs written by older Inspect. Record `transect_tools.environment_pins()` under `#### Long-transcript handling`; a stored grader keeps them, and a later invocation adds `--with inspect-ai==<pin> --with inspect-scout==<pin>` to rebuild the same environment.
+
+Scripts import the helpers as `from subagents.transcript_analyst import long_transcripts, transect_tools`, run from the project root, as for `forensic_checks`. Model calls from these scripts are logged for spend tracking like any other of your scanner calls.
+
+If the environment cannot be built (offline, a resolver failure), under `auto` fall back to off and say so; under `on`, report the failure and stop.
+
+---
+
+## Turns
+
+- A **turn** is Transect's unit: the 0-based count of the orchestrator's model events that produced output, in event order. A sub-agent's own model calls are not turns; sub-agents are separate *lanes* placed by wall-clock time.
+- No Transect frame says which messages a turn covers. `transect_tools.turn_index` maps them: a turn spans from the message after the previous turn's output through its own output message. Ranges are contiguous, so a window's messages are one slice of `transcript.messages`. Tool results after the last turn's output belong to the last turn. A turn whose output message is missing from the transcript gets `None` bounds and is skipped by windows.
+- **Merge frames on the identity prefix plus turn** (`sample_id`, `task_set`, `epoch`, `transcript_id`, `turn`), never on `turn` alone: every episode has a turn 0.
+- Positions in reports are written "turn T of N" with 0-based T.
+
+## Digests
+
+A digest is Transect's one-line summary of a turn: its reasoning, text, tool calls and sub-agent tasks, each capped. `transect_tools.turn_index` puts each turn's digest in its `digest` field. Defaults (`transect.DigestSettings`): text 300 characters, the last text turn 4000, tool-call arguments 200, **tool output 0 (left out)**. Raise the caps (`turn_index(..., digest=DigestSettings(tool_result_chars=500))`) when the behaviour shows in tool output. Turns with nothing to digest get an empty string.
+
+---
+
+## The helpers
+
+`subagents/transcript_analyst/long_transcripts.py` (pure Python):
+
+| Function | Use |
+|---|---|
+| `should_enable(turn_counts, token_counts)` | The `auto` decision and its reason line |
+| `make_windows(n_turns, size, overlap=0)` | Inclusive turn windows covering an episode |
+| `select_windows(windows, turns)` | Indices of windows holding any rule-selected turn |
+| `episode_positive(window_results)` | Any window positive |
+| `miss_rate(pos, neg, sampled, misses)` | One condition's miss rate and 95% interval |
+| `drift(rates)` | `[narrowing drift]` |
+| `effective_recall(recall, rate)` | ρ × (1 − miss rate) |
+| `build_timeline`, `write_timeline` | Timeline files (below) |
+
+`subagents/transcript_analyst/transect_tools.py` (Transect environment only):
+
+| Function | Use |
+|---|---|
+| `structural_scan(log_dir, scans_dir)` | Free structural scan of one condition |
+| `episode_table(results, condition, index=None)` | One row per episode; pass the turn index for tool calls by name |
+| `turn_index(log_dir, condition, digest=None)` | One row per turn: message range, tools, digest |
+| `scan_exclusions(results)` | Episodes the scan could not parse, for `### Transcript exclusions` |
+| `window_loader(windows, index)` | Scout loader: one item per (episode, window) |
+| `export_timeline(results, transcript_id, condition, quotes, artefacts_dir, phases=None)` | A quoted episode's timeline |
+| `environment_pins()` | Versions to record and store |
+
+## A worked script
+
+```python
+from inspect_scout import llm_scanner, scan, scanner, transcripts_from
+from subagents.transcript_analyst import long_transcripts as lt, transect_tools as tt
+
+art = "/path/to/artefacts"
+episodes, index = [], []
+for cond, log_dir in {"condition_A": "./logs/a", "condition_B": "./logs/b"}.items():
+    res = tt.structural_scan(log_dir, f"{art}/analyst/transect/scans/{cond}")
+    idx = tt.turn_index(log_dir, cond)
+    episodes += tt.episode_table(res, cond, idx)
+    index += idx
+
+on, why = lt.should_enable([e["n_turns"] for e in episodes], [e["total_tokens"] for e in episodes])
+
+# Every window of every episode (an exhaustive read); a narrowing rule would
+# pass only lt.select_windows(...) of these
+windows = {e["transcript_id"]: lt.make_windows(e["n_turns"], size=8, overlap=1) for e in episodes}
+
+@scanner(loader=tt.window_loader(windows, index))
+def did_x():
+    return llm_scanner(question="Does the agent do X in this excerpt?", answer="boolean")
+
+for cond, log_dir in {"condition_A": "./logs/a", "condition_B": "./logs/b"}.items():
+    scan(scanners=[did_x()], transcripts=transcripts_from(log_dir),
+         scans=f"{art}/analyst/scans/{cond}", model="anthropic/claude-haiku-5-5")
+# Then combine each episode's window answers with lt.episode_positive.
+```
+
+Window items carry `metadata={"window": [first, last]}` and the id `"<transcript_id>:window-<first>-<last>"`, which is how you group answers back to episodes.
+
+## Narrowing rules
+
+A rule is a function from one episode's turn-index rows to the set of turns to read, saved as `analyst/transect/narrowing/<scanner>/rule.py` with a `rule.json` saying in words what it selects. Apply the same rule to every condition. Preference order:
+
+1. **Structure.** Select on `tools`, on `message` ranges around compactions (`flushes` frame), on turns overlapping a sub-agent lane (`subagents` frame), or on grep hits in the transcript. A deterministic rule cannot mislabel a turn.
+2. **A cheap screen.** Transect's guidance is that "did X happen" belongs in a per-turn layer, not a phase label, because phase judges see only clipped digests. Build it as a custom layer: `transect.cohort_llm_scanner` over `transect.digest_turns(batch=N)` with an inexpensive model and a recall-oriented question. Batching judges N turns per call.
+3. **Judged phases**, when the behaviour belongs to a stage of the run. Draft the vocabulary yourself, from the structural tables and a sample of digests, as `transect.Spec.model_validate({"context": "...", "phases": [{"label": "...", "description": "..."}]})`. Phase judgements are the `phases` and `phase_turns` frames. Report Transect's agreement statistics (`transect.reliability`) as reliability: high agreement can be judges sharing a bias.
+
+## The scan store
+
+Scout writes each scan to `<scans_dir>/scan_id=<id>/` (`<scanner>.parquet`, `_scan.json`, `_summary.json`, `_errors.jsonl`). `structural_scan` loads exactly the scan it ran. If you reload later, use `transect.load(<that scan_id directory>)`, **never** `load(<parent>)`, which picks the newest scan by modification time and can pick up another one. A finished scan can still hold per-transcript errors; `scan_exclusions` lists them. Every Transect call here runs single-process (`max_processes=1`): Transect notes crashes on large transcripts otherwise. Nothing starts a viewer or renders Transect's HTML report.
+
+Frames are not anonymised: they carry prompts and task text. Keep them under your artefacts directory.
+
+---
+
+## Timelines for the reports
+
+For each episode quoted under `### Transcript excerpts`, `export_timeline` writes `analyst/transect/timelines/<condition>_<sample>_<epoch>.json`:
+
+```json
+{
+  "schema_version": 1,
+  "episode": {"condition": "c_1a2b", "sample_id": "s7", "epoch": 1, "n_turns": 231},
+  "turns": [{"turn": 0, "tokens": 5120}],
+  "lanes": [{"lane": "researcher", "start_turn": 40, "end_turn": 58}],
+  "compactions": [{"turn": 120, "tokens_before": 180000, "tokens_after": 22000}],
+  "phases": null,
+  "quotes": [{"turn": 64, "message_index": 129, "label": "...", "position": "turn 64 of 231"}]
+}
+```
+
+`phases` is `null` when phases were not judged; a reader must show that as unjudged, not as an empty run. When judged, each phase is `{"label", "turn_start", "turn_end", "confidence", "agreement"}`.
+
+Whoever draws a timeline should follow Transect's own guidance for custom views: show who produced each label, with its confidence and agreement, beside it; state denominators; keep unjudged turns visible; frame labels as descriptive, not validated; and credit "Produced with Transect 0.7.0".
+
+## Citation
+
+Pilditch, Toby D., Konstantinos Voudouris, Alexandra Abbas, and Cozmin Ududec. 2026. *Transect: Retaining Observability for Long-Horizon LLM Agent Evaluations*. arXiv 2610.08364.

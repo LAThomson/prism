@@ -14,11 +14,15 @@ from subagents.transcript_analyst.system_prompt import (
     CONSTRUAL_CHECKS_RULE,
     EXECUTION_NOTES_RULE,
     FORENSIC_WORK_ORDER,
+    LONG_TRANSCRIPTS_RULE,
     SYSTEM_PROMPT,
     SYSTEM_PROMPT_FORENSIC,
 )
 
 ALLOWED_TOOLS = ["Bash", "Read", "Write", "Glob", "Grep"]
+
+# The request's `long_transcripts` values; absent means "auto"
+LONG_TRANSCRIPTS_VALUES = ("auto", "on", "off")
 DISALLOWED_TOOLS = ["Edit", "WebSearch", "WebFetch"]
 
 # Files this agent must not read. Mapping of filename pattern → reason.
@@ -258,7 +262,8 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
         ``transcript_source``. Optional: ``scanning_model``, ``constraints``,
         ``construal_checks`` (Orchestrator mode), ``behaviour_spec`` (forensic
         mode), ``artefacts_dir``, ``execution_notes`` (both modes: non-directional
-        execution facts — retries, attrition, exclusions), the re-ask pair ``conformance_defects`` +
+        execution facts — retries, attrition, exclusions), ``long_transcripts``
+        (``"auto"`` by default, ``"on"`` or ``"off"``), the re-ask pair ``conformance_defects`` +
         ``previous_report`` (see `runner.reask_section`), and the shared
         ``subagent_*`` fields.
 
@@ -331,6 +336,17 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
     if notes_section:
         sections.append(notes_section)
 
+    # Long-transcript handling: auto unless the caller forces it. Validated
+    # rather than passed through, since a misspelt value would otherwise read
+    # as an instruction the Analyst has to interpret.
+    long_transcripts = data.get("long_transcripts", "auto")
+    if long_transcripts not in LONG_TRANSCRIPTS_VALUES:
+        raise RuntimeError(
+            f"Transcript analyst: long_transcripts must be one of {LONG_TRANSCRIPTS_VALUES}, "
+            f"got {long_transcripts!r}"
+        )
+    sections.append(f"## Long Transcripts\n\n{long_transcripts}\n\n{LONG_TRANSCRIPTS_RULE}")
+
     if data.get("artefacts_dir"):
         sections.append(f"## Artefacts Directory\n\n{data['artefacts_dir']}")
 
@@ -357,6 +373,9 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
     ]
     if data.get("behaviour_spec"):
         docs.insert(1, ".claude/docs/contracts/analyst_forensic_addendum.md")
+    # The Transect reference is needed whenever the Analyst may switch on
+    if long_transcripts != "off":
+        docs.append(".claude/docs/references/transect_reference.md")
     sections.insert(0, contract_section(*docs))
 
     prompt = "\n\n".join(sections) + "\n"

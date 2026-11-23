@@ -18,6 +18,7 @@ from subagents.transcript_analyst.agent import normalise_construal_checks
 from subagents.transcript_analyst.system_prompt import (
     CONSTRUAL_CHECKS_RULE,
     FORENSIC_WORK_ORDER,
+    LONG_TRANSCRIPTS_SECTION,
     SYSTEM_PROMPT,
     SYSTEM_PROMPT_FORENSIC,
 )
@@ -262,3 +263,34 @@ def test_the_default_validator_is_terra_with_its_fallbacks_in_prompt_and_contrac
         assert model in SYSTEM_PROMPT, f"system prompt lost {model}"
         assert model in contract, f"contract lost {model}"
     assert "**Validator model (default).**" in contract
+
+
+# --- Long transcripts ---------------------------------------------------------
+
+
+def test_long_transcripts_defaults_to_auto(monkeypatch):
+    prompt = _build(monkeypatch, **BASE_REQUEST)["prompt"]
+    assert "## Long Transcripts\n\nauto" in prompt
+    assert ".claude/docs/references/transect_reference.md" in prompt
+
+
+@pytest.mark.parametrize("value", ["on", "off"])
+def test_long_transcripts_values_render(monkeypatch, value):
+    prompt = _build(monkeypatch, **BASE_REQUEST, long_transcripts=value)["prompt"]
+    assert f"## Long Transcripts\n\n{value}" in prompt
+    assert ("transect_reference.md" in prompt) is (value != "off")
+
+
+def test_bad_long_transcripts_value_is_an_agent_error(monkeypatch):
+    with pytest.raises(RuntimeError, match="long_transcripts"):
+        _build(monkeypatch, **BASE_REQUEST, long_transcripts="yes")
+
+
+def test_both_modes_carry_the_long_transcripts_section():
+    assert LONG_TRANSCRIPTS_SECTION in SYSTEM_PROMPT and LONG_TRANSCRIPTS_SECTION in SYSTEM_PROMPT_FORENSIC
+    assert "[narrowing misses]" in LONG_TRANSCRIPTS_SECTION and "[narrowing drift]" in LONG_TRANSCRIPTS_SECTION
+
+
+def test_stored_grader_narrowing_overrides_the_field():
+    assert "applied as built" in SYSTEM_PROMPT_FORENSIC
+    assert "applied as built" not in SYSTEM_PROMPT  # forensic-only text stays out of the base

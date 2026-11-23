@@ -349,6 +349,7 @@ link_file ".claude/docs/contracts/mapper_interface_contract.md"
 link_file ".claude/docs/investigator/model_forensics_principles.md"
 link_file ".claude/docs/investigator/orchestrator_responsibilities.md"
 link_file ".claude/docs/references/scout_reference.md"
+link_file ".claude/docs/references/transect_reference.md"
 link_file ".claude/docs/investigator/subagent_invocation.md"
 link_file ".claude/docs/pipelines.json"
 
