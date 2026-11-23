@@ -12,15 +12,15 @@ Read the page top to bottom first, once, before opening any other file. Your tes
 ## What to report
 
 - **Factual errors.** Anything the page says that the run's files contradict or do not support. Quote the sentence and say what the files show, with the file.
-- **Overclaims.** Anything stated more strongly than the data allows: a heading stronger than its evidence, a rate change read as a finding where the edit's check failed, a main finding firmer than its reason, a summary and a main finding that disagree.
+- **Overclaims.** Anything stated more strongly than the data allows: a heading stronger than its evidence, a rate change read as a finding where the edit's check failed (a failed check must not be overclaimed), a main finding firmer than its reason, a summary and a main finding that disagree. Claim headings should be direct: they say which explanation the claim supports or dismisses.
 - **Private language and undefined terms.** Every reference must resolve for a reader who knows nothing about the tool or how the experiment was set up:
   - the behaviour is named concretely before it is called "the behaviour";
   - claims are never numbered or referred to by number;
   - excerpts are referred to by what their labels say, never by role names ("the discloser");
   - each check is explained by what was looked for and why it passed or failed, never as "the check" or "agreed with the judge";
   - the summary stands alone: nothing appears there, even as "not needed", before the reader has been told what it is.
-- **Buried or missing results.** A result the page needs but hides in a fold or a clause, or leaves out; a limitation that matters but is absent from the text where it bites; a test left unrun with no reason given.
-- **Other questions a reader would ask.** Anything a competent reader would question that the page does not answer. Also what could go: the page should run about 1,500 to 1,900 visible words, so name passages that cost more than they give.
+- **Buried or missing results.** A result the page needs but hides in a fold or a clause, or leaves out; figures that are vague where the exact figure was available ("often" with no number); a limitation that matters but is absent from the text where it bites, or stated without how much it matters in plain words; a test left unrun with no reason given.
+- **Other questions a reader would ask.** Anything a competent reader would question that the page does not answer. Also what could go: the page should be short and direct, about 1,500 to 1,900 visible words, so name passages that cost more than they give. Flag contrast framing ("X rather than Y") and stilted or roundabout sentences.
 - **Checks of transcribed figures** (only if the digest says `has_records: false`, or the builder warnings or the page mark claims as transcribed). For each transcribed claim, compare its counts, check status and reason with the findings report and the transcripts, and say which match and which do not.
 
 Be specific: each item names the passage, says what is wrong and, where you can, what the run's files say instead. Report only what you have grounds for; "None found." under a heading is a real answer. Keep the whole report short.

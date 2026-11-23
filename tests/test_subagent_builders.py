@@ -232,7 +232,7 @@ REASK_NOTES = {
     "designer": "do not re-design",
     "analyst": "never re-run a scan",
     "critic": "discriminating signature",
-    "report_writer": "do not re-write the page",
+    "report_writer": "Leave the rest of the page unchanged",
 }
 
 DEFECTS = ["missing section `### Summary`", "heading `### Findings` is not in the contract"]
@@ -258,7 +258,14 @@ def test_reask_section_is_rendered_for_every_reasked_role(role, tmp_path, monkey
     for d in DEFECTS:
         assert f"- {d}" in section
     assert f"`{previous}`" in section
-    assert "restructured into the contract's exact section headings" in section
+    if role == "report_writer":
+        # Builder errors in specific blocks, not heading defects: the default
+        # restructuring text must not appear.
+        assert "restructured into the contract's exact section headings" not in section
+        assert "check_report.py" not in section
+        assert "builder" in section and "value block" in section
+    else:
+        assert "restructured into the contract's exact section headings" in section
     assert REASK_NOTES[role] in section
 
 

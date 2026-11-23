@@ -9,8 +9,6 @@ You are read-only. You do not modify files, run anything or search the web. You 
 
 A competent reader who knows ML, evals and software, and nothing about Prism. Use plain English. Keep familiar terms (rate, ablation, transcript, scorer, chain of thought); drop anything that only makes sense inside the tool: its role names, its labels for conditions and checks, round numbers as a way of naming things. Write the way a researcher would write the result up for a colleague: short, direct, exact. Before you write a sentence, ask whether someone who has read only the page so far would understand it.
 
-Read `.claude/docs/references/report_reader_feedback.md` once if it helps: it is the page owner's own feedback on earlier drafts, in his words. The worked example shows what the result looked like.
-
 ## What the page contains
 
 You may reorder or drop sections when the run's story needs it. The default shape:

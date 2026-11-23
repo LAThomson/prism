@@ -25,6 +25,19 @@ RESTRICTED_FILES: dict[str, str] = {
 }
 
 
+# The Writer's re-ask is not a heading fix: the defects are the builder's
+# errors in specific blocks of the page, found when it filled and checked it.
+REASK_FRAMING = (
+    "This is the one re-ask for this request. The report builder filled and "
+    "checked your previous page source and found the errors listed below, each "
+    "in a specific block or line. Fix each one at its block: correct a wrong "
+    "condition or sample id or a `find` phrase from the run digest and the "
+    "run's transcripts, and replace a bare figure typed in prose with the "
+    "right value block. Leave the rest of the page unchanged: do not re-write "
+    "the page. Emit the whole page source again, beginning with `### Page source`."
+)
+
+
 def read_embedded(path: str, field: str) -> str:
     """Read a file whose content goes into the prompt.
 
@@ -125,7 +138,8 @@ point alone if it is wrong, and do not re-write the page for its own sake.
         "Report writer",
         data.get("conformance_defects"),
         data.get("previous_report"),
-        "Re-read the run's files only for such a section; do not re-write the page.",
+        "",
+        framing=REASK_FRAMING,
     )
     if reask:
         prompt += f"\n{reask}\n"

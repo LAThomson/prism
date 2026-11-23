@@ -97,6 +97,7 @@ def reask_section(
     conformance_defects: Any,
     previous_report: Any,
     rebuild_note: str,
+    framing: str | None = None,
 ) -> str | None:
     """Render the one-re-ask section, or None on a first attempt.
 
@@ -125,6 +126,10 @@ def reask_section(
     rebuild_note : str
         The role's rule for re-deriving a genuinely missing section, e.g. the
         Analyst's "from your saved artefacts; never re-run a scan".
+    framing : str | None
+        Optional role-specific replacement for the default instruction (the
+        "restructure into the contract's headings" text); ``rebuild_note`` is
+        then unused. The default is unchanged for every other role.
 
     Returns
     -------
@@ -157,6 +162,14 @@ def reask_section(
 
     # --- Render ---------------------------------------------------------------
     defects = "\n".join(f"- {d}" for d in conformance_defects)
+    if framing is not None:
+        # A role whose defects are not heading defects (the Report Writer's
+        # are builder errors in specific blocks) supplies its own instruction.
+        return (
+            f"{REASK_HEADING}\n\n{framing}\n\n"
+            f"Defects:\n\n{defects}\n\n"
+            f"Read your previous report first: `{previous_report}`"
+        )
     return (
         f"{REASK_HEADING}\n\n"
         "This is the one re-ask for this request. Your previous report failed the "

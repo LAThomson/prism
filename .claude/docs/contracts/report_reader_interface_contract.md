@@ -36,7 +36,7 @@ Anything the page says that the run's files contradict or do not support. Each i
 
 ### Overclaims
 
-Anything stated more strongly than the data allows: a heading stronger than its evidence, a rate change read as a finding where the edit's check failed, a main finding firmer than its reason, a summary and a main finding that disagree.
+Anything stated more strongly than the data allows: a heading stronger than its evidence, a rate change read as a finding where the edit's check failed, a main finding firmer than its reason, a summary and a main finding that disagree. Claim headings should be direct, naming the explanation the claim supports or dismisses.
 
 ### Private language and undefined terms
 
@@ -44,11 +44,11 @@ Every reference must resolve for a reader who knows nothing about Prism or how t
 
 ### Buried or missing results
 
-A result the page needs but hides or omits; a limitation that matters but is absent from the text where it bites; a test left unrun with no reason given.
+A result the page needs but hides or omits; figures given vaguely where the exact figure was available; a limitation that matters but is absent from the text where it bites, or stated without how much it matters in plain words; a test left unrun with no reason given.
 
 ### Other questions a reader would ask
 
-Anything a competent reader would question that the page does not answer, and passages that could go.
+Anything a competent reader would question that the page does not answer, and passages that could go. The page should be short and direct; contrast framing ("X rather than Y") and stilted sentences are flagged here.
 
 ### Checks of transcribed figures *(only if applicable)*
 
