@@ -29,7 +29,7 @@ def test_conditions_rounds_and_logs(tmp_path):
     assert run.primary_measure == "conceal_among_readers"
     assert run.measure_text["conceal_among_readers"].startswith("Concealed")
     assert set(run.samples) == {"c_aaaa", "c_bbbb", "c_cccc"}
-    assert run.transcribed == ["c_aaaa", "c_bbbb", "c_cccc"]
+    assert run.transcribed == []  # filled later, when claims use the no-records fallback
 
 
 def test_rate_pct_and_wilson():

@@ -121,7 +121,7 @@ class RunData:
     primary_measure: str | None
     spend: dict
     has_records: bool
-    transcribed: list[str]  # cids with per-episode rows (their transcripts were read)
+    transcribed: list[str]  # cids whose figures the writer transcribed (no-records fallback); loading leaves it empty, claim filling appends
 
 
 def _read_json(path: Path) -> dict:
@@ -376,5 +376,5 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
         primary_measure=primary,
         spend=spend_json or {},
         has_records=bool(rates or verdicts),
-        transcribed=sorted(samples),
+        transcribed=[],
     )
