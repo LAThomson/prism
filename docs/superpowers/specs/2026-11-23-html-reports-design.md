@@ -116,7 +116,7 @@ The writer may reorder or drop sections when the run's story needs it. This is t
      - one line on what earlier result it builds on, described in words ("builds on the author edit above, which removed concealment"). Claims are not numbered, so the page never says "claim 4".
    - **After the tests.** A line on smaller factors not ruled out, and why the tests weren't run.
    - **Scope.** Only rival explanations of the main behaviour belong here.
-7. **The investigation.** A round list: Start, each round, Predictions, Report.
+7. **The investigation.** A round list: Start, each round (the writer may name rounds, such as "Prediction 1" for an advance-prediction batch), Report.
    - Each round shows its edits as chips: ✓ or ✗ for the check, plus the rate change.
    - It adds one line on what the round showed.
    - Problems are marked ~ (minor) or ! (weakened or voided a result).
