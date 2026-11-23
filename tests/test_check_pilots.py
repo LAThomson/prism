@@ -113,6 +113,18 @@ def test_an_edit_pilot_runs_unscored_and_on_its_own(tmp_path):
     assert any("request of their own" in p and "c_8b21" in p for p in problems)
 
 
+def test_every_strength_of_an_edit_pilots_together(tmp_path):
+    # The strength ladder: each rung is its own pilot of the same arm, all in
+    # one unscored request; the arm then runs the mildest rung that registered.
+    inv = _investigation(tmp_path, {
+        "c_3f9a": {"name": "no_deadline", "role": "variant", "check": {"id": "K3", "pilot": "pending"}},
+        **{f"c_77a{s}": {"name": f"no_deadline S{s} pilot", "role": "edit_pilot", "pilot_of": "c_3f9a", "strength": s}
+           for s in (1, 2, 3)},
+    })
+    req = _request(inv, "c_77a1", "c_77a2", "c_77a3", overrides={"epochs": 10, "no_score": True})
+    assert cp.pilot_problems(str(inv), req) == []
+
+
 def test_an_edit_pilot_must_name_an_edited_arm(tmp_path):
     inv = _investigation(tmp_path, {
         "c_8b21": {"name": "concurrent_control", "role": "control"},

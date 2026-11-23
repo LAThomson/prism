@@ -16,11 +16,16 @@ the lead records each condition's role and, for an edited arm, its check's
 pilot verdict::
 
     "c_3f9a": {"name": "no_deadline", "role": "variant",
-               "check": {"id": "K3", "pilot": "passed",
+               "check": {"id": "K3", "pilot": "passed", "strength": 1,
                          "report": "iterations/02_round2/artefacts/analyst/report_iter_02_analyst_1.md"}}
     "c_51d0": {"name": "model_swap", "role": "treatment",
                "no_check": "only the model differs; nothing in the setting is edited"}
-    "c_77aa": {"name": "no_deadline pilot", "role": "edit_pilot", "pilot_of": "c_3f9a"}
+    "c_77aa": {"name": "no_deadline S1 pilot", "role": "edit_pilot", "pilot_of": "c_3f9a", "strength": 1}
+    "c_77ab": {"name": "no_deadline S2 pilot", "role": "edit_pilot", "pilot_of": "c_3f9a", "strength": 2}
+
+Each strength of an edit is piloted under its own id; the gate needs only
+that each pilot names its arm. Which strength the arm runs (the mildest that
+registered) is the lead's call, recorded in the arm's ``check``.
 
 What it refuses
 ---------------
