@@ -319,3 +319,69 @@ def test_cli_reports_a_broken_run_in_one_line(tmp_path, capsys):
     assert "no_such_measure" in err and "\n" not in err
     log = json.loads((inv / "artefacts" / "report" / "build_log.json").read_text())
     assert log["status"] == "failed"
+
+
+def test_symlinked_builder_launches_from_the_target_repo(tmp_path):
+    """Run as a live install's symlink, the builder's launcher roots at the target.
+
+    Python puts the script's directory, symlinks resolved, first on
+    ``sys.path``, so without the builder's own path fix ``import
+    launch_subagent`` loads the scaffold's copy: sub-agents then run with the
+    scaffold as their cwd (missing the target's ``.env``) and receipts relaunch
+    from there. ``-i`` keeps the interpreter alive after ``--help`` exits, so
+    stdin can ask the loaded launcher where it roots.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Holds the fake target repo.
+
+    Returns
+    -------
+    None
+    """
+    import subprocess
+
+    # --- a target repo whose scripts link into this checkout, as install.sh links them
+    target = tmp_path / "target"
+    (target / "scripts").mkdir(parents=True)
+    for name in ("build_report.py", "launch_subagent.py"):
+        (target / "scripts" / name).symlink_to(Path(build_report.SCAFFOLD_ROOT) / "scripts" / name)
+
+    probe = "import launch_subagent; print('ROOT=' + launch_subagent.TARGET_ROOT)\n"
+    proc = subprocess.run(
+        [sys.executable, "-q", "-i", str(target / "scripts" / "build_report.py"), "--help"],
+        input=probe, capture_output=True, text=True, timeout=120,
+    )  # fmt: skip
+    roots = [line.split("ROOT=", 1)[1].strip() for line in proc.stdout.splitlines() if "ROOT=" in line]
+    assert roots == [str(target)], proc.stdout + proc.stderr
+
+
+def test_science_of_evals_run_is_refused_before_any_work(tmp_path, capsys):
+    """A run laid out as ``iter_NN/`` folders (an Orchestrator run) gets one plain line.
+
+    ``load_run`` reads only ``iterations/*/``, so such a run would fail later
+    with a misleading "no rates file defines" error; the builder refuses it
+    up front, writing nothing.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Holds the fake run.
+    capsys : pytest.CaptureFixture
+        Captures the CLI's stderr.
+
+    Returns
+    -------
+    None
+    """
+    inv = tmp_path / "orch_run"
+    (inv / "iter_01" / "logs").mkdir(parents=True)
+    (inv / "FINDINGS-REPORT.md").write_text("# Findings\n")
+    source = tmp_path / "page.html"
+    source.write_text(CLEAN_PAGE)
+
+    assert build_report.main([str(inv), "--source", str(source)]) == 1
+    err = capsys.readouterr().err.strip()
+    assert err == "build_report: science-of-evals pages come in a later release"
+    assert not (inv / "artefacts").exists() and not (inv / "REPORT.html").exists()

@@ -29,6 +29,11 @@ reply), ``reader_notes.md``, ``draft.html`` (the page the reader saw), the
 sub-agents' own outputs, and ``build_log.json`` (each pass's errors, warnings
 and transcribed claims), written on success and on failure.
 
+Only forensics runs (rounds under ``iterations/``) are read for now: a run
+without that folder, such as an Orchestrator run's top-level ``iter_NN/``
+layout, exits 1 with "science-of-evals pages come in a later release" before
+anything is written.
+
 The page is extra, never a gate: any failure exits 1 with a one-line message,
 writes no ``REPORT.html`` and leaves ``FINDINGS-REPORT.md`` as it was; the run
 still counts as finished. Exit 0 prints the page's path.
@@ -47,14 +52,22 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from inspect_ai.log import read_eval_log
+# Python puts this script's directory first on sys.path with symlinks
+# resolved, which in a live install is the scaffold's scripts/. Put the
+# unresolved directory ahead of it, as _live_runs.py does, so the target's
+# linked launch_subagent.py is the one imported: its TARGET_ROOT then roots the
+# sub-agents' cwd (and their .env) and the receipts' relaunch commands at the
+# target repo. The unlinked _report_* helpers still resolve from the scaffold.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import launch_subagent
-from _report_blocks import FillResult, fill, parse_page_source
-from _report_checks import check
-from _report_data import ReportDataError, RunData, load_run
-from _report_logs import dump_all
-from _report_page import assemble
+from inspect_ai.log import read_eval_log  # noqa: E402
+
+import launch_subagent  # noqa: E402
+from _report_blocks import FillResult, fill, parse_page_source  # noqa: E402
+from _report_checks import check  # noqa: E402
+from _report_data import ReportDataError, RunData, load_run  # noqa: E402
+from _report_logs import dump_all  # noqa: E402
+from _report_page import assemble  # noqa: E402
 
 # Resolved through the real path so a symlinked scripts/ (a live install) and a
 # pinned copy both find the scaffold's own files, as subagents/runner.py does.
@@ -164,6 +177,32 @@ def spend_json(inv: Path) -> tuple[dict, str | None]:
     except ValueError as exc:
         return {}, _one_line(f"spend.py printed no JSON: {exc}")
     return (data, None) if isinstance(data, dict) else ({}, "spend.py printed JSON that is not an object")
+
+
+def _refuse_science_of_evals(inv: Path) -> None:
+    """Refuse a run the builder cannot read yet: one with no ``iterations/`` folder.
+
+    Orchestrator (science-of-evals) runs keep their rounds in top-level
+    ``iter_NN/`` folders, which ``load_run`` does not read; left to it, such a
+    run fails later with a misleading "no rates file defines" error.
+
+    Parameters
+    ----------
+    inv : Path
+        Investigation folder.
+
+    Returns
+    -------
+    None
+
+    Raises
+    ------
+    BuildError
+        With the plain line "science-of-evals pages come in a later release",
+        when the folder exists but holds no ``iterations/``.
+    """
+    if inv.is_dir() and not (inv / "iterations").is_dir():
+        raise BuildError("science-of-evals pages come in a later release")
 
 
 def _page_title(filled_html: str, inv: Path) -> str:
@@ -339,8 +378,11 @@ def fill_only(inv: Path, source: Path, overlay: Path | None = None) -> FillResul
     ------
     ReportDataError
         If the run's records are inconsistent.
+    BuildError
+        If the run is a science-of-evals run (no ``iterations/`` folder).
     """
     inv = Path(inv)
+    _refuse_science_of_evals(inv)
     spend, _ = spend_json(inv)
     run = load_run(inv, spend_json=spend, overlay=overlay)
     return fill_and_check(Path(source).read_text(encoding="utf-8"), run, need_heading=False)[1]
@@ -524,8 +566,12 @@ def build(
     ------
     BuildError
         On any failure; ``build_log.json`` records it, and no page is written.
+        A science-of-evals run is refused before any of that (see
+        ``_refuse_science_of_evals``).
     """
     inv = Path(inv).resolve()
+    # Before the try, so a refused run gets no artefacts folder or build log.
+    _refuse_science_of_evals(inv)
     out = report_dir(inv)
     log: dict[str, Any] = {
         "status": "failed",
