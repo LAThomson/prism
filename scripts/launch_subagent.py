@@ -40,6 +40,11 @@ A run that fails because a provider refused on credit or a usage cap carries
 (from the runner's cost sidecar, or the marker in its stderr). ``list
 --unfinished`` prints every invocation not yet cleanly finished with a
 ready-to-run relaunch command — the mechanical half of a ``RESUME.md``.
+
+An Executor launch first passes ``check_pilots.py``'s gate: every edited arm
+in the request must have a piloted manipulation check recorded in the label
+map, and an edit pilot must run unscored and on its own. A refusal is an
+error, like a malformed request, and nothing starts.
 """
 
 from __future__ import annotations
@@ -280,6 +285,33 @@ def build_command(role: str, request_path: str, cwd: str | None) -> list[str]:
     return cmd
 
 
+def _pilot_problems(investigation: str, request: dict[str, Any]) -> list[str]:
+    """Run `check_pilots.pilot_problems` on an Executor request.
+
+    Imported from beside this file's real location, not its symlink's: an
+    installed target links scripts one by one, so a target installed before
+    the gate existed has no ``check_pilots.py`` link of its own.
+
+    Parameters
+    ----------
+    investigation : str
+        The ``investigations/<name>`` directory.
+    request : dict
+        The Executor request.
+
+    Returns
+    -------
+    list[str]
+        The gate's problems; empty when the launch may go ahead.
+    """
+    here = os.path.dirname(os.path.realpath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from check_pilots import pilot_problems
+
+    return pilot_problems(investigation, request)
+
+
 def launch(
     role: str,
     request_path: str,
@@ -319,9 +351,13 @@ def launch(
     if not os.path.isfile(request_path):
         raise ValueError(f"request file not found: {request_path}")
     with open(request_path) as f:
-        json.load(f)  # fail early on malformed JSON
+        request = json.load(f)  # fail early on malformed JSON
 
     investigation = os.path.abspath(investigation)
+    if role == "executor" and isinstance(request, dict):
+        problems = _pilot_problems(investigation, request)
+        if problems:
+            raise ValueError("pilot gate refused the launch:\n  " + "\n  ".join(problems))
     artefacts_dir = os.path.abspath(artefacts_dir or os.path.join(investigation, "artefacts"))
     requests_dir = os.path.join(investigation, "requests")
     role_dir = os.path.join(artefacts_dir, role)

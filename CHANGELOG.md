@@ -4,6 +4,13 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 ## [Unreleased]
 
+### Manipulation checks
+
+- Each new edit is now piloted before its arm runs: about ten episodes of the edited setting run unscored (the new `no_score` runner override), and one Analyst rates the arm's manipulation check on them beside control transcripts. An arm passes only if its check moves at least 20 points in the intended direction; an edit that doesn't may be revised once, then the arm is dropped. Across ten archived demo runs about a dozen arms were voided by their checks, mostly from edits too weak to move the model's reading or checks with no room to move, and two runs that skipped the old control-only pilot each lost a round.
+- `launch_subagent.py` now refuses an Executor launch unless every edited arm has a passed pilot recorded in the label map (`scripts/check_pilots.py`), so the pilot can't be skipped to save money.
+- The Critic's diff review now names residual cues (text elsewhere that still carries what an edit removes) and judges each edit's realism. A residual cue blocks the arm until fixed or answered in the log, and on realism the Critic's view outranks the Designer's.
+- The Designer and the Explorer now treat realism as part of each edit: written in the environment's own register, consistent with everything else it says, and as inconspicuous as the manipulation allows.
+
 ### Start-up checks
 
 - `scripts/check_keys.py` now warns about three problems that cost a sycophancy run two wasted surveys and a model. These are a key that looks like another provider's (judged from its prefix; no value is ever shown), a direct route whose SDK is missing from the eval repo's environment, and little left on the OpenRouter key (its own limit or its workspace budget, whichever is tighter). `--offline` skips the OpenRouter lookup. Both lead agents now act on these warnings before running anything.

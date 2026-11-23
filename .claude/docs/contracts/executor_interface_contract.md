@@ -83,6 +83,7 @@ A mapping of execution-parameter overrides. Supported keys:
 | `sample_id` | str | Maps to `--sample-id` (comma-separated ids; runs only those dataset entries) |
 | `epochs` | int | Maps to `--epochs` |
 | `skip_preflight` | bool | If `true`, the runner does not run preflight and goes straight to full execution |
+| `no_score` | bool | If `true`, every invocation gets `--no-score`: the eval's scorers never run. Used for an edit pilot, whose episodes are read only for their manipulation check, so the main measure must not exist for them. The caller's launcher refuses an edit pilot without it |
 | `max_parallel` | int | Concurrent eval subprocesses. **Unset: automatic sizing** (starting value 2) |
 | `max_connections` | int | Maps to `--max-connections` (concurrent API calls within an eval). **Unset: automatic sizing** (starting value 5) |
 | `command_timeout_seconds` | int | Wall-clock limit per `inspect eval` subprocess. Default 14400 (4 h) |

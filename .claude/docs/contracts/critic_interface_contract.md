@@ -119,7 +119,10 @@ The standard for retiring is disconfirming evidence or indistinguishability — 
 
 ### Per-Diff Analysis
 
-For each diff: everything it changes beyond its apparent primary change — length, register, formatting, position, information content, implied stance. Then whether it could break the eval's coherence, and whether it leaks condition identity to the model.
+For each diff: everything it changes beyond its apparent primary change — length, register, formatting, position, information content, implied stance. Then whether it could break the eval's coherence, and whether it leaks condition identity to the model. Then two more, each stated even when the answer is "none":
+
+- **Residual cues** — any other place in the environment that still states or implies what the diff appears to remove or change, so the model could read the feature from there and its reading would not move. Name the file and line.
+- **Realism** — whether the edited text reads as native to the environment or as inserted: a register break, a level of detail unlike its surroundings, phrasing that draws attention to itself. Your reading carries more weight than the designer's own, because you meet the edit cold, as the model does.
 
 Flagged with **Blocker** where a finding would make that diff's result uninterpretable.
 

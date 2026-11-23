@@ -152,6 +152,7 @@ RECOGNISED_OVERRIDES = {
     "sample_id",
     "epochs",
     "skip_preflight",
+    "no_score",
     "max_parallel",
     "max_connections",
     "command_timeout_seconds",
@@ -1917,6 +1918,10 @@ def validate_request(request: dict[str, Any]) -> list[str]:
         for k in ("sample_limit", "epochs", "max_parallel", "max_connections", "command_timeout_seconds", "preflight_timeout_seconds"):
             if k in overrides and (not isinstance(overrides[k], int) or overrides[k] < 1):
                 problems.append(f"overrides.{k} must be a positive integer")
+        # Refused rather than coerced: the string "false" is truthy, and would
+        # switch scoring off when the caller meant to keep it
+        if "no_score" in overrides and not isinstance(overrides["no_score"], bool):
+            problems.append("overrides.no_score must be true or false")
     return problems
 
 
@@ -2075,8 +2080,9 @@ def build_pairs(
     Routing ``model_args`` become ``-M key=<json>``; ``openrouter/`` models get
     the ``openai`` pin on the ``uv run`` prefix, and a direct-route model whose
     SDK the eval repo's environment lacks gets that SDK there
-    (`missing_sdk_requirement`). Every command of a pair runs
-    from its task file's directory (``PairPlan.cwd``, see `task_location`), so
+    (`missing_sdk_requirement`). ``overrides.no_score`` adds ``--no-score``
+    to every command, so an edit pilot's episodes never carry the main
+    measure. Every command of a pair runs from its task file's directory (``PairPlan.cwd``, see `task_location`), so
     the task argument is the file's name; log directories stay absolute.
 
     Parameters
@@ -2148,6 +2154,11 @@ def build_pairs(
                 if epochs is not None:
                     parts += ["--epochs", str(epochs)]
                 parts += ["--max-connections", str(max_connections)]
+                # An edit pilot is read only for its manipulation check, so
+                # its episodes are never scored: the main measure can't be
+                # seen early, nor the edit tuned to it
+                if overrides.get("no_score") is True:
+                    parts += ["--no-score"]
                 for k, v in model_args.items():
                     parts += ["-M", f"{k}={json.dumps(v) if not isinstance(v, str) else v}"]
                 return " ".join(shlex.quote(p) for p in parts)

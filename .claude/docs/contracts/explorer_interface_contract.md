@@ -63,6 +63,7 @@ For each site where a change could test the hypothesis:
 - **Current content**: the exact text at the site.
 - **Rationale**: why modifying this site bears on the hypothesis.
 - **Variants** (2–3, ranked most-minimal-first): each variant is a unified diff showing exact before/after text, plus the matched control that the variant implies. *Minimal* means altering only what is necessary to manipulate the hypothesised variable — no incidental rewording, reformatting, or restructuring.
+- **Realism and residual cues**: for each variant, whether it reads as native to the environment (the surrounding text's register, conventions and level of detail) or as inserted, and every other place in the environment that still states or implies what it removes or changes. An edit that reads as planted can shift the model's sense that it is being tested, and one that leaves the feature readable elsewhere will not move the model's reading. Each new edit is piloted on that reading before its arm runs, so a residual cue found now saves the arm.
 - **Per-site risks**: confounds, cross-file dependencies, information leakage, or other concerns that attach specifically to this site or to particular variants. Flag any risk that would invalidate the experiment with **Blocker** (see *Conventions* below). Non-Blocker risks are described in prose.
 
 Matched controls must be explicit for every variant; never implied.

@@ -143,6 +143,7 @@
       "Bash(uv run --no-project python scripts/prism_version.py *)",
       "Bash(uv run --no-project python scripts/check_report.py *)",
       "Bash(uv run python scripts/check_blinding.py *)",
+      "Bash(uv run --no-project python scripts/check_pilots.py *)",
       "Bash(uv run python scripts/dump_transcripts.py *)",
       "Bash(uv run python scripts/headroom.py *)",
       "Bash(uv run --no-project python scripts/lint_log.py *)",

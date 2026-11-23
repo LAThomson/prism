@@ -251,6 +251,28 @@ def test_sdk_notes_name_each_added_requirement_once(tmp_path):
     assert "environment" in notes[0]
 
 
+def test_no_score_override_leaves_every_command_of_an_edit_pilot_unscored(tmp_path):
+    # An edit pilot is read only for its manipulation check: the main measure
+    # must never be computed, on the full run or on preflight.
+    _, req = make_request(tmp_path)
+    req["overrides"] = {"epochs": 10, "no_score": True}
+    for p in ee.build_pairs(req, 4):
+        for cmd in (p.command, p.preflight_command, p.retest_command):
+            assert " --no-score" in cmd
+    req["overrides"] = {"epochs": 10}
+    assert all("--no-score" not in p.command for p in ee.build_pairs(req, 4))
+    assert "no_score" in ee.RECOGNISED_OVERRIDES
+
+
+def test_validate_request_refuses_a_non_boolean_no_score(tmp_path):
+    # The string "false" is truthy: coercing it would drop scoring by mistake.
+    _, req = make_request(tmp_path)
+    req["overrides"] = {"no_score": "false"}
+    assert any("no_score must be true or false" in p for p in ee.validate_request(req))
+    req["overrides"] = {"no_score": False}
+    assert not any("no_score" in p for p in ee.validate_request(req))
+
+
 def test_validate_request_catches_contract_violations(tmp_path):
     _, req = make_request(tmp_path)
     req["conditions"]["Bad-Name"] = {"task": "missing.py"}
