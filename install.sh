@@ -313,6 +313,7 @@ link_file "subagents/transcript_analyst/__init__.py"
 link_file "subagents/transcript_analyst/agent.py"
 link_file "subagents/transcript_analyst/call_log/sitecustomize.py"
 link_file "subagents/transcript_analyst/forensic_checks.py"
+link_file "subagents/transcript_analyst/long_transcripts.py"
 link_file "subagents/transcript_analyst/main.py"
 link_file "subagents/transcript_analyst/system_prompt.py"
 

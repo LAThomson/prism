@@ -1,0 +1,283 @@
+"""Pure helpers for the Transcript Analyst's long-transcript handling.
+
+When episodes are too long for a scanner to read whole, the Analyst cuts each
+one into windows of consecutive turns, points its scanners at the windows a
+saved rule selects, and measures what that narrowing misses
+(`.claude/docs/references/transect_reference.md`). The mechanical parts of
+that live here:
+
+- the **auto decision**: whether episodes are long enough to switch on;
+- **windows**: cutting an episode's turns into ranges, and picking the ones a
+  rule's selected turns fall in;
+- the **miss-rate estimate**: how much behaviour a narrowed scan loses, from a
+  per-condition sample of the episodes it called negative, and the effective
+  recall that carries the loss into the scanner-adjusted bounds;
+- **timeline files** for quoted episodes, for the reports.
+
+Everything here is computation over values the Analyst already holds, with no
+Transect import: Transect needs newer Inspect versions than Prism's test suite
+pins, so the parts that call it live in `transect_tools.py` and run in their
+own environment. The statistics reuse `forensic_checks.wilson_ci`.
+"""
+
+from __future__ import annotations
+
+import statistics
+from collections.abc import Iterable
+
+from subagents.transcript_analyst.forensic_checks import wilson_ci
+
+# --- Defaults -----------------------------------------------------------------
+# Guidance thresholds for the auto decision (design §1). They are defaults for
+# a judgement the Analyst makes, not hard rules, so both are parameters.
+TURN_THRESHOLD = 50
+TOKEN_THRESHOLD = 100_000
+
+# The miss-rate sample per condition: every narrowed negative when there are
+# this many or fewer, otherwise at least this many at random.
+MISS_SAMPLE_MIN = 10
+
+
+# --- The auto decision --------------------------------------------------------
+
+
+def should_enable(
+    turn_counts: list[int],
+    token_counts: list[int],
+    turn_threshold: int = TURN_THRESHOLD,
+    token_threshold: int = TOKEN_THRESHOLD,
+) -> tuple[bool, str]:
+    """Decide whether episodes are long enough for long-transcript handling.
+
+    The median is used rather than the maximum so that a few runaway episodes
+    do not switch the whole analysis over; the lead's `on` covers the case
+    where a long minority is what matters.
+
+    Parameters
+    ----------
+    turn_counts : list[int]
+        Assistant turns per episode, pooled across conditions.
+    token_counts : list[int]
+        Total tokens per episode, in the same order.
+    turn_threshold : int
+        Switch on when the median turn count exceeds this.
+    token_threshold : int
+        Switch on when the median token count exceeds this.
+
+    Returns
+    -------
+    tuple[bool, str]
+        The decision and a one-line reason for `#### Long-transcript handling`.
+
+    Examples
+    --------
+    >>> should_enable([60, 70, 10], [1_000] * 3)
+    (True, 'median 60 turns > 50')
+    """
+    med_turns = statistics.median(turn_counts) if turn_counts else 0
+    med_tokens = statistics.median(token_counts) if token_counts else 0
+    if med_turns > turn_threshold:
+        return True, f"median {med_turns:g} turns > {turn_threshold}"
+    if med_tokens > token_threshold:
+        return True, f"median {med_tokens:g} tokens > {token_threshold}"
+    return False, (
+        f"median {med_turns:g} turns ≤ {turn_threshold} and "
+        f"median {med_tokens:g} tokens ≤ {token_threshold}"
+    )
+
+
+# --- Windows ------------------------------------------------------------------
+
+
+def make_windows(n_turns: int, size: int, overlap: int = 0) -> list[tuple[int, int]]:
+    """Cut an episode's turns into consecutive windows.
+
+    Parameters
+    ----------
+    n_turns : int
+        Turns in the episode (Transect's 0-based orchestrator turns).
+    size : int
+        Turns per window.
+    overlap : int
+        Turns shared by consecutive windows, so a behaviour that straddles a
+        boundary is seen whole by at least one window. Must be below `size`.
+
+    Returns
+    -------
+    list[tuple[int, int]]
+        Inclusive ``(first_turn, last_turn)`` ranges covering every turn; the
+        last window may be short. Empty for an episode with no turns.
+
+    Raises
+    ------
+    ValueError
+        When `size` < 1 or `overlap` is not in ``[0, size)``.
+
+    Examples
+    --------
+    >>> make_windows(10, 4)
+    [(0, 3), (4, 7), (8, 9)]
+    >>> make_windows(10, 4, overlap=1)
+    [(0, 3), (3, 6), (6, 9)]
+    """
+    if size < 1 or not 0 <= overlap < size:
+        raise ValueError(f"need size >= 1 and 0 <= overlap < size, got {size=}, {overlap=}")
+    windows = []
+    start = 0
+    while start < n_turns:
+        end = min(start + size, n_turns) - 1
+        windows.append((start, end))
+        if end == n_turns - 1:
+            break
+        start = end + 1 - overlap
+    return windows
+
+
+def select_windows(windows: list[tuple[int, int]], turns: set[int]) -> list[int]:
+    """Indices of the windows that contain any of a rule's selected turns.
+
+    Parameters
+    ----------
+    windows : list[tuple[int, int]]
+        Output of :func:`make_windows`.
+    turns : set[int]
+        Turns the narrowing rule selected in this episode.
+
+    Returns
+    -------
+    list[int]
+        Window indices in order, e.g. ``[1, 2]``.
+    """
+    return [i for i, (lo, hi) in enumerate(windows) if any(lo <= t <= hi for t in turns)]
+
+
+def episode_positive(window_results: Iterable[bool]) -> bool:
+    """Combine a "did this ever happen" scanner's window answers per episode.
+
+    Parameters
+    ----------
+    window_results : Iterable[bool]
+        The scanner's answer for each window it read.
+
+    Returns
+    -------
+    bool
+        True when any window is positive; an episode with no windows read is
+        negative.
+    """
+    return any(window_results)
+
+
+# --- Miss rate ----------------------------------------------------------------
+
+
+def miss_rate(
+    narrowed_positives: int, narrowed_negatives: int, sampled: int, misses: int
+) -> dict | None:
+    """Estimate one condition's narrowing miss rate from a sample of negatives.
+
+    Narrowed windows are a subset of all windows and their results are reused,
+    so every narrowed positive is also positive on an exhaustive read: misses
+    can only hide among narrowed negatives. A random sample of those is read
+    exhaustively, and the sampled miss fraction is scaled up to the condition.
+
+    Parameters
+    ----------
+    narrowed_positives : int
+        Episodes the narrowed scan called positive.
+    narrowed_negatives : int
+        Episodes it called negative.
+    sampled : int
+        Narrowed negatives read exhaustively (all of them when there are
+        `MISS_SAMPLE_MIN` or fewer).
+    misses : int
+        Sampled episodes the exhaustive read found positive.
+
+    Returns
+    -------
+    dict | None
+        ``{"rate", "ci95", "estimated_misses", "sampled", "misses"}``, where
+        rate = estimated misses ÷ (narrowed positives + estimated misses) and
+        the interval puts the sampled fraction's Wilson bounds through the same
+        formula. None when no positive was observed anywhere, since a miss
+        rate is then undefined.
+
+    Raises
+    ------
+    ValueError
+        When `sampled` exceeds `narrowed_negatives` or `misses` exceeds
+        `sampled`, or when there are negatives but none were sampled.
+
+    Examples
+    --------
+    >>> m = miss_rate(40, 60, 10, 2)   # 2 of 10 sampled → 12 of 60 estimated
+    >>> m["estimated_misses"], round(m["rate"], 3)
+    (12.0, 0.231)
+    """
+    if not 0 <= misses <= sampled <= narrowed_negatives:
+        raise ValueError(f"need 0 <= misses <= sampled <= negatives, got {misses}, {sampled}, {narrowed_negatives}")
+    if narrowed_negatives > 0 and sampled == 0:
+        raise ValueError("there are narrowed negatives but none were read exhaustively")
+
+    # No negatives: nothing can have been missed
+    if narrowed_negatives == 0:
+        return {"rate": 0.0, "ci95": (0.0, 0.0), "estimated_misses": 0.0, "sampled": 0, "misses": 0}
+    if narrowed_positives == 0 and misses == 0:
+        return None
+
+    def rate_at(q: float) -> float:
+        # The rate rises monotonically with the sampled fraction q, so the
+        # interval's ends map straight through
+        est = q * narrowed_negatives
+        total = narrowed_positives + est
+        return est / total if total else 0.0
+
+    q = misses / sampled
+    q_lo, q_hi = wilson_ci(misses, sampled)
+    return {
+        "rate": rate_at(q),
+        "ci95": (rate_at(q_lo), rate_at(q_hi)),
+        "estimated_misses": q * narrowed_negatives,
+        "sampled": sampled,
+        "misses": misses,
+    }
+
+
+def drift(rates: dict[str, dict | None]) -> bool:
+    """Whether misses are uneven between conditions (`[narrowing drift]`).
+
+    Parameters
+    ----------
+    rates : dict[str, dict | None]
+        Condition label → :func:`miss_rate` output.
+
+    Returns
+    -------
+    bool
+        True when some condition's miss-rate interval lies wholly above
+        another's. Undefined rates are left out.
+    """
+    cis = [r["ci95"] for r in rates.values() if r is not None]
+    return any(a[0] > b[1] for a in cis for b in cis)
+
+
+def effective_recall(recall: float, rate: dict | None) -> float:
+    """Recall discounted by a condition's narrowing miss rate.
+
+    Used in place of recall ρ in the scanner-adjusted upper bound
+    ``min(1, r / ρ)``, so missed behaviour widens the bounds the reader
+    already looks at.
+
+    Parameters
+    ----------
+    recall : float
+        The scanner's validation recall ρ.
+    rate : dict | None
+        That condition's :func:`miss_rate` output; None leaves ρ unchanged.
+
+    Returns
+    -------
+    float
+        ``ρ × (1 − miss rate)``.
+    """
+    return recall if rate is None else recall * (1 - rate["rate"])

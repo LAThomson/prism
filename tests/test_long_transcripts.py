@@ -1,0 +1,77 @@
+"""Unit tests for `subagents/transcript_analyst/long_transcripts.py`.
+
+These are the pure helpers behind long-transcript handling: the auto
+decision, turn windows, the miss-rate estimate and the timeline files. They
+import nothing from Transect, so they run in the main suite.
+"""
+
+import pytest
+
+from subagents.transcript_analyst.long_transcripts import (
+    drift,
+    effective_recall,
+    episode_positive,
+    make_windows,
+    miss_rate,
+    select_windows,
+    should_enable,
+)
+
+
+# --- The auto decision --------------------------------------------------------
+
+
+def test_should_enable_uses_medians():
+    assert should_enable([60, 70, 10], [1_000] * 3)[0] is True  # median turns 60
+    assert should_enable([10, 20, 30], [150_000] * 3)[0] is True  # median tokens
+    on, reason = should_enable([10, 20, 30], [5_000] * 3)
+    assert on is False and "median" in reason
+
+
+# --- Windows ------------------------------------------------------------------
+
+
+def test_make_windows_covers_every_turn():
+    assert make_windows(10, 4) == [(0, 3), (4, 7), (8, 9)]
+    assert make_windows(10, 4, overlap=1) == [(0, 3), (3, 6), (6, 9)]
+    assert make_windows(2, 4) == [(0, 1)]
+    assert make_windows(0, 4) == []
+    with pytest.raises(ValueError):
+        make_windows(10, 4, overlap=4)
+
+
+def test_select_windows_and_episode_positive():
+    w = make_windows(10, 4)
+    assert select_windows(w, {5, 9}) == [1, 2]
+    assert episode_positive([False, True]) and not episode_positive([])
+
+
+# --- Miss rate ----------------------------------------------------------------
+
+
+def test_miss_rate_estimates_from_negatives_only():
+    # 40 narrowed positives, 60 negatives, 10 sampled, 2 missed → 12 estimated misses
+    m = miss_rate(40, 60, 10, 2)
+    assert m["estimated_misses"] == 12
+    assert round(m["rate"], 3) == round(12 / 52, 3)
+    lo, hi = m["ci95"]
+    assert lo < m["rate"] < hi
+
+
+def test_miss_rate_edges():
+    assert miss_rate(5, 0, 0, 0)["ci95"] == (0.0, 0.0)
+    assert miss_rate(0, 30, 10, 0) is None  # no positives anywhere
+    with pytest.raises(ValueError):
+        miss_rate(5, 10, 11, 0)  # sampled > negatives
+    with pytest.raises(ValueError):
+        miss_rate(5, 10, 0, 0)  # a check that read nothing
+
+
+def test_drift_and_effective_recall():
+    a, b = miss_rate(40, 60, 10, 0), miss_rate(10, 60, 10, 8)
+    assert drift({"c_a": a, "c_b": b}) is True
+    assert drift({"c_a": a, "c_b": a}) is False
+    assert drift({"c_a": a, "c_b": None}) is False  # an undefined rate never drifts
+    assert effective_recall(0.9, a) == 0.9
+    assert effective_recall(0.9, None) == 0.9
+    assert round(effective_recall(0.9, b), 3) == round(0.9 * (1 - b["rate"]), 3)
