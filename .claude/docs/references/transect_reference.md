@@ -11,15 +11,17 @@ Transect (github.com/AI-Safety-Institute/transect, by the UK AI Security Institu
 Transect needs Python 3.12+, `inspect-ai>=0.3.277`, `inspect-scout>=0.6.0` and `pandas>=3`, which may be newer than the target project pins. So run **every** script of a long-transcript analysis in one isolated environment, the same for every condition:
 
 ```
-uv run --no-project --python 3.12 \
+PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" uv run --no-project --python 3.12 \
     --with "transect @ git+https://github.com/AI-Safety-Institute/transect@2655747e88a53141b769755f1cbe564cd58070b9" \
     --with anthropic --with openai \
     python script.py
 ```
 
-The pin is a commit (Transect 0.7.0; the repository has no release tags), and `transect_tools.ENV_PREFIX` holds the same prefix. Newer Inspect reads logs written by older Inspect. Record `transect_tools.environment_pins()` under `#### Long-transcript handling`; a stored grader keeps them, and a later invocation adds `--with inspect-ai==<pin> --with inspect-scout==<pin>` to rebuild the same environment.
+Run it from the project root. The `PYTHONPATH` prefix adds the root, so a script saved under your artefacts directory can import the helpers, and **keeps** what is already there: your environment's `PYTHONPATH` carries the hook that logs your scripts' model calls for spend tracking, and replacing it would silently stop that logging.
 
-Scripts import the helpers as `from subagents.transcript_analyst import long_transcripts, transect_tools`, run from the project root, as for `forensic_checks`. Model calls from these scripts are logged for spend tracking like any other of your scanner calls.
+The pin is a commit (Transect 0.7.0; the repository has no release tags), and `transect_tools.ENV_PREFIX` holds the `uv run …` part. Newer Inspect reads logs written by older Inspect. Record `transect_tools.environment_pins()` under `#### Long-transcript handling`; a stored grader keeps them, and a later invocation adds `--with inspect-ai==<pin> --with inspect-scout==<pin>` to rebuild the same environment.
+
+Scripts import the helpers as `from subagents.transcript_analyst import long_transcripts, transect_tools`. With the prefix above, model calls from these scripts are logged for spend tracking like any other of your scanner calls.
 
 If the environment cannot be built (offline, a resolver failure), under `auto` fall back to off and say so; under `on`, report the failure and stop.
 

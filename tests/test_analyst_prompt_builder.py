@@ -314,6 +314,13 @@ def test_contract_reference_and_guides_carry_long_transcripts():
     assert 'link_file ".claude/docs/references/transect_reference.md"' in install
 
 
+def test_transect_reference_keeps_the_spend_hook_on_the_path():
+    # The runner puts the spend-logging hook on PYTHONPATH; a script that sets
+    # PYTHONPATH to the project root alone would silently stop logging its calls
+    ref = (Path(__file__).resolve().parent.parent / ".claude" / "docs" / "references" / "transect_reference.md").read_text()
+    assert 'PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"' in ref
+
+
 def test_stored_grader_narrowing_overrides_the_field():
     assert "applied as built" in SYSTEM_PROMPT_FORENSIC
     assert "applied as built" not in SYSTEM_PROMPT  # forensic-only text stays out of the base
