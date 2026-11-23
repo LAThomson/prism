@@ -291,6 +291,29 @@ def test_both_modes_carry_the_long_transcripts_section():
     assert "[narrowing misses]" in LONG_TRANSCRIPTS_SECTION and "[narrowing drift]" in LONG_TRANSCRIPTS_SECTION
 
 
+def test_contract_reference_and_guides_carry_long_transcripts():
+    root = Path(__file__).resolve().parent.parent / ".claude" / "docs"
+    contract = (root / "contracts" / "analyst_interface_contract.md").read_text()
+    for s in (
+        "### Long transcripts (optional)",
+        "#### Long-transcript handling",
+        "#### Narrowing miss rate",
+        "[narrowing misses]",
+        "[narrowing drift]",
+        "ρ × (1 − ",
+    ):
+        assert s in contract, s
+    addendum = (root / "contracts" / "analyst_forensic_addendum.md").read_text()
+    assert "applied as built" in addendum
+    ref = (root / "references" / "transect_reference.md").read_text()
+    assert "2655747e88a53141b769755f1cbe564cd58070b9" in ref and "arXiv 2610.08364" in ref
+    for guide in ("orchestrator_analyst_guide.md", "diagnostician_analyst_guide.md"):
+        text = (root / "investigator" / guide).read_text()
+        assert "long_transcripts" in text and "[narrowing drift]" in text, guide
+    install = (root.parent.parent / "install.sh").read_text()
+    assert 'link_file ".claude/docs/references/transect_reference.md"' in install
+
+
 def test_stored_grader_narrowing_overrides_the_field():
     assert "applied as built" in SYSTEM_PROMPT_FORENSIC
     assert "applied as built" not in SYSTEM_PROMPT  # forensic-only text stays out of the base

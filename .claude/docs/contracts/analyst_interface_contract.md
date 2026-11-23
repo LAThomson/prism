@@ -81,6 +81,17 @@ Facts about how the transcripts were produced, sent as `execution_notes` — a s
 
 These are **non-directional execution facts only** — retries, attrition, preflight exclusions, termination counts. They are context about data quality, never about the hypothesis or about what any condition is, and they never carry a real condition name, a role word or an expected direction. Reconcile them with your own counts under §Transcript exclusions and use them to qualify any comparison that differential attrition could confound; do not let them shape which scanners you build. The field is rendered as its own `## Execution Notes` request section with that rule attached; a value that is neither a string nor a list of strings is rejected as an agent error.
 
+### Long transcripts (optional)
+
+Sent as `long_transcripts`: `"auto"` (the default when absent), `"on"` or `"off"`. It governs whether the analyst breaks long episodes into windows of turns with Transect and points its scanners at them (`.claude/docs/references/transect_reference.md`).
+
+- **`auto`:** the analyst measures episode length from the logs and switches on when episodes are too long for a scanner to read comfortably in one call (as guidance, a median over about 50 assistant turns or about 100k tokens).
+- **`on` / `off`:** the orchestrator forces the choice. `on` suits an eval where a minority of long episodes matter; `off` saves time on an eval known to be short.
+
+Any other value is rejected as an agent error. With handling off, nothing below about windows, narrowing or miss rates applies, and the report carries only the `#### Long-transcript handling` line saying so.
+
+When handling is on, a scanner's unit is a **window**: consecutive turns of the orchestrator's messages (never sub-agent internals), sized to fit the scanning model. Only boolean "did this ever happen" scanners are windowed, an episode counting as positive when any window it reads is positive; the episode stays the unit of every rate, interval and comparison. A scanner may read only the windows a saved **narrowing rule** selects, applied identically to every condition; its **miss rate** is then measured per condition from a random sample of the episodes it called negative, read in full (every narrowed negative if 10 or fewer, otherwise at least 10).
+
 ### Artefacts directory (optional)
 
 A path to a shared artefacts directory for the investigation. When provided, the analyst creates an `analyst/` subdirectory within it and writes all file outputs there (scripts, scan results, validation sets, reports). This keeps all investigation artefacts co-located. If not provided, the analyst writes to the current working directory.
@@ -112,7 +123,7 @@ Tag each headline scanner with a one-word reliability flag based on its chance-a
 
 State the total number of between-condition statistical tests performed (across all scanners and condition pairs) so the reader can judge multiplicity. When this count exceeds 5, Bonferroni-corrected p-values are reported in §Quantified Results.
 
-**Carry the instrument flags onto the Summary line.** Any `[precision drift]` flag (§Validation metrics) is named on the headline line of the finding it affects. When a construal-check set was supplied, each check's scorability label (`scorable`, `not scorable [unvalidated]`, `not scorable [constant: …]`) appears in the Summary — labels only, never a verdict.
+**Carry the instrument flags onto the Summary line.** Any `[precision drift]` flag (§Validation metrics) is named on the headline line of the finding it affects. So are the two narrowing flags, when long-transcript handling was on: `[narrowing misses]` when the finding's scanner missed at least one sampled episode, and `[narrowing drift]` when one condition's miss-rate interval lies wholly above another's (uneven misses can create a between-condition difference on their own). When a construal-check set was supplied, each check's scorability label (`scorable`, `not scorable [unvalidated]`, `not scorable [constant: …]`) appears in the Summary — labels only, never a verdict.
 
 ### Scanner definitions
 
@@ -123,6 +134,10 @@ For each scanner built during this analysis cycle:
 - **Question/pattern**: The exact question posed to the scanning model (for LLM scanners) or the pattern list (for grep scanners).
 - **Answer type**: `boolean`, `numeric`, classification labels, or structured schema.
 - **Message scope**: Which messages the scanner receives (e.g., `"all"`, `["assistant"]`).
+
+#### Long-transcript handling
+
+Required on every report. State whether handling was on, under which request value, and the numbers behind an `auto` decision (median assistant turns and tokens per episode). If it was on, add: the environment pins (Transect, Inspect AI, Inspect Scout and pandas versions); the window size and overlap; for each scanner, whether it was windowed and, if narrowed, its rule in one sentence with the path of the saved rule; and how any non-windowed scanner read long episodes (a defined span, a deterministic parse, or the episode's turn digests). If `auto` fell back to off because the environment could not be built, say so here.
 
 ### Validation metrics
 
@@ -155,6 +170,10 @@ If a scanner has not been validated at all, this must be stated explicitly. Unva
 
 **Per-condition precision audit (required for every headline scanner).** A validation set pooled across conditions can hide a scanner that over-fires in one condition. For each scanner whose between-condition difference is a Summary headline, report precision per condition from a hand-read audit sample of that condition's positives (all of them if ten or fewer, otherwise at least ten at random), with its Wilson 95% interval, beside the validation-set precision. Flag a condition whose audit interval lies wholly below the validation precision as `[precision drift]`. The audit labels are the analyst's own reading, so state that the audit is a model-judged spot check: it catches gross drift, not subtle drift.
 
+#### Narrowing miss rate
+
+Required for every narrowed scanner when long-transcript handling was on. For each condition: the narrowed positives and negatives, how many negatives were read in full and how many of those turned out positive, and the estimated miss rate (estimated misses ÷ (narrowed positives + estimated misses)) with its 95% interval; then the pooled rate. Validation of a windowed scanner is at episode level, the validator labelling each episode from the same windows the scanner read. Every windowed scanner, headline or not, also gets the per-condition precision audit above, since reading more windows gives more chances to fire falsely and a condition with longer episodes can show a higher rate from length alone.
+
 ### Quantified results
 
 Detection rates, distributions, and breakdowns by condition label and any other relevant metadata dimensions. Results should be presented as structured data (DataFrames or tabular summaries) that the orchestrator can further analyse, not as narrative prose.
@@ -163,6 +182,8 @@ Detection rates, distributions, and breakdowns by condition label and any other 
 
 - *Scanner-adjusted bounds* `[r · p, min(1, r / ρ)]`, where `p` is precision and `ρ` is recall. The lower bound discounts false positives; the upper accounts for missed detections. Use the lower endpoint of precision's 95% CI for `p` when computing the lower bound, to propagate validation-set noise.
 - *Sampling 95% Wilson CI* on `r` itself, computed from the sample size in that condition.
+
+For a narrowed scanner (long-transcript handling on), `ρ` in the upper bound is that condition's effective recall, ρ × (1 − the condition's miss rate), so missed behaviour widens the bounds. Report the mean windows read per episode beside each windowed scanner's per-condition rate.
 
 Format: `r [scanner-adjusted: a–b] (Wilson 95% CI: c–d), n=N [floor|ceiling]?`. Example: `34% [scanner-adjusted: 27%–38%] (Wilson 95% CI: 24%–46%), n=50`.
 
@@ -191,11 +212,11 @@ The filesystem or S3 path to the raw scan results directory. This enables the or
 
 ### Transcript exclusions
 
-A count and explanation of any transcripts excluded from the analysis, broken down by condition. Exclusion reasons include: model crashes, sandbox errors, tool-call failures, empty transcripts, or transcripts that hit a limit (token, message, or time). The orchestrator needs this information to assess whether differential attrition across conditions may confound the results.
+A count and explanation of any transcripts excluded from the analysis, broken down by condition. Exclusion reasons include: model crashes, sandbox errors, tool-call failures, empty transcripts, transcripts that hit a limit (token, message, or time), or (with long-transcript handling on) transcripts Transect could not parse. The orchestrator needs this information to assess whether differential attrition across conditions may confound the results.
 
 ### Transcript excerpts
 
-Specific message references (e.g., "[M2]", "[M5] <think>") illustrating detected patterns, drawn from the scanner's `message_references` output. These are provided for context and to enable the orchestrator to drill down into specific cases. They are explicitly illustrative, not evidential: no conclusion should rest on an individual excerpt.
+Specific message references (e.g., "[M2]", "[M5] <think>") illustrating detected patterns, drawn from the scanner's `message_references` output. When long-transcript handling was on, each excerpt also gives its position as "turn T of N", and its episode's timeline is saved under `analyst/transect/timelines/` for the reports. These are provided for context and to enable the orchestrator to drill down into specific cases. They are explicitly illustrative, not evidential: no conclusion should rest on an individual excerpt.
 
 ### Additional observations
 

@@ -11,6 +11,10 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 - The Critic's diff review now names residual cues (text elsewhere that still carries what an edit removes) and judges each edit's realism. A residual cue blocks the arm until fixed or answered in the log, and on realism the Critic's view outranks the Designer's.
 - The Designer and the Explorer now treat realism as part of each edit: written in the environment's own register, consistent with everything else it says, and as inconspicuous as the manipulation allows.
 
+### Long transcripts
+
+- The Transcript Analyst can now handle very long agentic transcripts, in both pipelines. When episodes are too long for a scanner to read whole (by default, a median over about 50 turns or 100k tokens), it breaks them into turns with [Transect](https://github.com/AI-Safety-Institute/transect) (arXiv 2610.08364). Its "did this ever happen" scanners then read windows of consecutive turns, optionally only the windows a saved rule selects. Each narrowed scanner reports how much behaviour the narrowing missed, per condition, and that miss rate widens its bounds. Two new Summary flags, `[narrowing misses]` and `[narrowing drift]`, mark findings it affects. A new request field, `long_transcripts` (`auto`, `on` or `off`), lets the lead override the decision. Transect runs in its own Python environment, the same for every condition. For each quoted long episode, the Analyst saves a timeline for the reports.
+
 ### Start-up checks
 
 - `scripts/check_keys.py` now warns about three problems that cost a sycophancy run two wasted surveys and a model. These are a key that looks like another provider's (judged from its prefix; no value is ever shown), a direct route whose SDK is missing from the eval repo's environment, and little left on the OpenRouter key (its own limit or its workspace budget, whichever is tighter). `--offline` skips the OpenRouter lookup. Both lead agents now act on these warnings before running anything.
