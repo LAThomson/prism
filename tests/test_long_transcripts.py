@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from subagents.transcript_analyst.long_transcripts import (
+    MISS_SAMPLE_MIN,
     build_timeline,
     drift,
     effective_recall,
@@ -17,6 +18,8 @@ from subagents.transcript_analyst.long_transcripts import (
     episode_size,
     make_windows,
     miss_rate,
+    misses_flag,
+    newcombe_ci,
     select_windows,
     should_enable,
     write_timeline,
@@ -83,14 +86,40 @@ def test_miss_rate_edges():
         miss_rate(5, 10, 0, 0)  # a check that read nothing
 
 
-def test_drift_and_effective_recall():
-    a, b = miss_rate(40, 60, 10, 0), miss_rate(10, 60, 10, 8)
+def test_sample_size_is_thirty():
+    assert MISS_SAMPLE_MIN == 30
+
+
+def test_newcombe_matches_the_published_example():
+    # Newcombe (1998), example (a): 56/70 vs 48/80 → 0.0524 to 0.3339
+    lo, hi = newcombe_ci(56, 70, 48, 80)
+    assert (round(lo, 4), round(hi, 4)) == (0.0524, 0.3339)
+
+
+def test_drift_uses_a_difference_test():
+    # 0 of 10 sampled misses against 5 of 10: the two intervals overlap, but
+    # the difference in sampled miss fractions excludes zero
+    a, b = miss_rate(40, 60, 10, 0), miss_rate(40, 60, 10, 5)
+    assert a["ci95"][1] > b["ci95"][0]  # overlapping, so the old rule missed it
     assert drift({"c_a": a, "c_b": b}) is True
     assert drift({"c_a": a, "c_b": a}) is False
     assert drift({"c_a": a, "c_b": None}) is False  # an undefined rate never drifts
-    assert effective_recall(0.9, a) == 0.9
+    assert drift({"c_a": a, "c_b": miss_rate(5, 0, 0, 0)}) is False  # nothing sampled there
+
+
+def test_effective_recall_uses_the_cautious_end():
+    a = miss_rate(40, 60, 30, 0)
+    # no misses seen, but the sample can't rule some out, so recall still drops
+    assert effective_recall(0.9, a) == pytest.approx(0.9 * (1 - a["ci95"][1]))
+    assert effective_recall(0.9, a) < 0.9
     assert effective_recall(0.9, None) == 0.9
-    assert round(effective_recall(0.9, b), 3) == round(0.9 * (1 - b["rate"]), 3)
+
+
+def test_misses_flag_fires_on_a_miss_or_a_large_cautious_end():
+    assert misses_flag(miss_rate(40, 60, 30, 0)) is False  # upper end about 15%
+    assert misses_flag(miss_rate(20, 180, 10, 0)) is True  # upper end about 71%
+    assert misses_flag(miss_rate(40, 60, 30, 1)) is True  # any miss seen
+    assert misses_flag(None) is False
 
 
 # --- Timelines ----------------------------------------------------------------

@@ -51,8 +51,10 @@ A digest is Transect's one-line summary of a turn: its reasoning, text, tool cal
 | `select_windows(windows, turns)` | Indices of windows holding any rule-selected turn |
 | `episode_positive(window_results)` | Any window positive |
 | `miss_rate(pos, neg, sampled, misses)` | One condition's miss rate and 95% interval |
-| `drift(rates)` | `[narrowing drift]` |
-| `effective_recall(recall, rate)` | ρ × (1 − miss rate) |
+| `drift(rates)` | `[narrowing drift]`: a Newcombe difference test on each pair of conditions' sampled miss fractions |
+| `misses_flag(rate)` | `[narrowing misses]`: a sampled miss, or an upper 95% bound over 20% |
+| `newcombe_ci(k1, n1, k2, n2)` | 95% interval on a difference of two proportions |
+| `effective_recall(recall, rate)` | ρ × (1 − the miss rate's upper 95% bound) |
 | `build_timeline`, `write_timeline` | Timeline files (below) |
 
 `subagents/transcript_analyst/transect_tools.py` (Transect environment only):

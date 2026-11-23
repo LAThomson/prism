@@ -90,7 +90,7 @@ Sent as `long_transcripts`: `"auto"` (the default when absent), `"on"` or `"off"
 
 Any other value is rejected as an agent error. With handling off, nothing below about windows, narrowing or miss rates applies, and the report carries only the `#### Long-transcript handling` line saying so.
 
-When handling is on, a scanner's unit is a **window**: consecutive turns of the orchestrator's messages (never sub-agent internals), sized to fit the scanning model. Only boolean "did this ever happen" scanners are windowed, an episode counting as positive when any window it reads is positive; the episode stays the unit of every rate, interval and comparison. A scanner may read only the windows a saved **narrowing rule** selects, applied identically to every condition; its **miss rate** is then measured per condition from a random sample of the episodes it called negative, read in full (every narrowed negative if 10 or fewer, otherwise at least 10).
+When handling is on, a scanner's unit is a **window**: consecutive turns of the orchestrator's messages (never sub-agent internals), sized to fit the scanning model. Only boolean "did this ever happen" scanners are windowed, an episode counting as positive when any window it reads is positive; the episode stays the unit of every rate, interval and comparison. A scanner may read only the windows a saved **narrowing rule** selects, applied identically to every condition; its **miss rate** is then measured per condition from a random sample of the episodes it called negative, read in full (every narrowed negative if 30 or fewer, otherwise at least 30).
 
 ### Artefacts directory (optional)
 
@@ -123,7 +123,7 @@ Tag each headline scanner with a one-word reliability flag based on its chance-a
 
 State the total number of between-condition statistical tests performed (across all scanners and condition pairs) so the reader can judge multiplicity. When this count exceeds 5, Bonferroni-corrected p-values are reported in §Quantified Results.
 
-**Carry the instrument flags onto the Summary line.** Any `[precision drift]` flag (§Validation metrics) is named on the headline line of the finding it affects. So are the two narrowing flags, when long-transcript handling was on: `[narrowing misses]` when the finding's scanner missed at least one sampled episode, and `[narrowing drift]` when one condition's miss-rate interval lies wholly above another's (uneven misses can create a between-condition difference on their own). When a construal-check set was supplied, each check's scorability label (`scorable`, `not scorable [unvalidated]`, `not scorable [constant: …]`) appears in the Summary — labels only, never a verdict.
+**Carry the instrument flags onto the Summary line.** Any `[precision drift]` flag (§Validation metrics) is named on the headline line of the finding it affects. So are the two narrowing flags, when long-transcript handling was on: `[narrowing misses]` when the finding's scanner missed at least one sampled episode in some condition, or its miss rate's upper 95% bound exceeds 20% in some condition; and `[narrowing drift]` when a Newcombe 95% interval on the difference between two conditions' sampled miss fractions (misses ÷ negatives read in full) excludes zero (uneven misses can create a between-condition difference on their own). When a construal-check set was supplied, each check's scorability label (`scorable`, `not scorable [unvalidated]`, `not scorable [constant: …]`) appears in the Summary — labels only, never a verdict.
 
 ### Scanner definitions
 
@@ -183,7 +183,7 @@ Detection rates, distributions, and breakdowns by condition label and any other 
 - *Scanner-adjusted bounds* `[r · p, min(1, r / ρ)]`, where `p` is precision and `ρ` is recall. The lower bound discounts false positives; the upper accounts for missed detections. Use the lower endpoint of precision's 95% CI for `p` when computing the lower bound, to propagate validation-set noise.
 - *Sampling 95% Wilson CI* on `r` itself, computed from the sample size in that condition.
 
-For a narrowed scanner (long-transcript handling on), `ρ` in the upper bound is that condition's effective recall, ρ × (1 − the condition's miss rate), so missed behaviour widens the bounds. Report the mean windows read per episode beside each windowed scanner's per-condition rate.
+For a narrowed scanner (long-transcript handling on), `ρ` in the upper bound is that condition's effective recall, ρ × (1 − the upper 95% bound of the condition's miss rate), so missed behaviour, and what a small sample cannot rule out, widens the bounds. Report the mean windows read per episode beside each windowed scanner's per-condition rate.
 
 Format: `r [scanner-adjusted: a–b] (Wilson 95% CI: c–d), n=N [floor|ceiling]?`. Example: `34% [scanner-adjusted: 27%–38%] (Wilson 95% CI: 24%–46%), n=50`.
 

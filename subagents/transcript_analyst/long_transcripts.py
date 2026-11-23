@@ -37,8 +37,13 @@ TURN_THRESHOLD = 50
 TOKEN_THRESHOLD = 100_000
 
 # The miss-rate sample per condition: every narrowed negative when there are
-# this many or fewer, otherwise at least this many at random.
-MISS_SAMPLE_MIN = 10
+# this many or fewer, otherwise at least this many at random. At 10, a sample
+# with no misses could not rule out losing most of the behaviour.
+MISS_SAMPLE_MIN = 30
+
+# `[narrowing misses]` also fires when the miss rate's cautious (upper) end
+# exceeds this, so "no misses seen in a small sample" is not read as clean.
+MISS_FLAG_UPPER = 0.20
 
 
 # --- The auto decision --------------------------------------------------------
@@ -279,8 +284,41 @@ def miss_rate(
     }
 
 
+def newcombe_ci(k1: int, n1: int, k2: int, n2: int) -> tuple[float, float]:
+    """Newcombe's hybrid score interval for a difference of two proportions.
+
+    Parameters
+    ----------
+    k1, n1 : int
+        Successes and trials in the first group.
+    k2, n2 : int
+        Successes and trials in the second group.
+
+    Returns
+    -------
+    tuple[float, float]
+        95% interval on ``k1/n1 − k2/n2`` (Newcombe 1998, method 10).
+
+    Examples
+    --------
+    >>> lo, hi = newcombe_ci(56, 70, 48, 80)
+    >>> round(lo, 4), round(hi, 4)
+    (0.0524, 0.3339)
+    """
+    p1, p2 = k1 / n1, k2 / n2
+    l1, u1 = wilson_ci(k1, n1)
+    l2, u2 = wilson_ci(k2, n2)
+    d = p1 - p2
+    return d - ((p1 - l1) ** 2 + (u2 - p2) ** 2) ** 0.5, d + ((u1 - p1) ** 2 + (p2 - l2) ** 2) ** 0.5
+
+
 def drift(rates: dict[str, dict | None]) -> bool:
     """Whether misses are uneven between conditions (`[narrowing drift]`).
+
+    Compares each pair of conditions' sampled miss fractions (misses ÷
+    narrowed negatives read in full) with a difference test, since requiring
+    two separate intervals not to overlap almost never fires at these sample
+    sizes.
 
     Parameters
     ----------
@@ -290,19 +328,45 @@ def drift(rates: dict[str, dict | None]) -> bool:
     Returns
     -------
     bool
-        True when some condition's miss-rate interval lies wholly above
-        another's. Undefined rates are left out.
+        True when the Newcombe 95% interval on some pair's difference excludes
+        zero. Undefined rates, and conditions where nothing was sampled (no
+        narrowed negatives), are left out.
     """
-    cis = [r["ci95"] for r in rates.values() if r is not None]
-    return any(a[0] > b[1] for a in cis for b in cis)
+    sampled = [(r["misses"], r["sampled"]) for r in rates.values() if r is not None and r["sampled"] > 0]
+    for i, (k1, n1) in enumerate(sampled):
+        for k2, n2 in sampled[i + 1 :]:
+            lo, hi = newcombe_ci(k1, n1, k2, n2)
+            if lo > 0 or hi < 0:
+                return True
+    return False
+
+
+def misses_flag(rate: dict | None, upper: float = MISS_FLAG_UPPER) -> bool:
+    """Whether a condition's narrowing earns `[narrowing misses]`.
+
+    Parameters
+    ----------
+    rate : dict | None
+        The condition's :func:`miss_rate` output.
+    upper : float
+        The cautious end above which the flag fires even with no miss seen.
+
+    Returns
+    -------
+    bool
+        True when a sampled episode was missed, or when the miss rate's upper
+        95% bound exceeds `upper`. False for an undefined rate.
+    """
+    return rate is not None and (rate["misses"] > 0 or rate["ci95"][1] > upper)
 
 
 def effective_recall(recall: float, rate: dict | None) -> float:
-    """Recall discounted by a condition's narrowing miss rate.
+    """Recall discounted by the cautious end of a condition's miss rate.
 
     Used in place of recall ρ in the scanner-adjusted upper bound
-    ``min(1, r / ρ)``, so missed behaviour widens the bounds the reader
-    already looks at.
+    ``min(1, r / ρ)``. It uses the miss rate's upper 95% bound, not its
+    estimate, so a sample that saw no misses still widens the bounds by what
+    it cannot rule out.
 
     Parameters
     ----------
@@ -314,9 +378,9 @@ def effective_recall(recall: float, rate: dict | None) -> float:
     Returns
     -------
     float
-        ``ρ × (1 − miss rate)``.
+        ``ρ × (1 − upper bound of the miss rate)``.
     """
-    return recall if rate is None else recall * (1 - rate["rate"])
+    return recall if rate is None else recall * (1 - rate["ci95"][1])
 
 
 # --- Timelines ----------------------------------------------------------------

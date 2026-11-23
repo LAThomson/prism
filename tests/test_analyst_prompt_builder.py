@@ -355,6 +355,19 @@ def test_off_with_a_stored_grader_still_names_the_transect_reference(monkeypatch
     assert "transect_reference.md" in prompt
 
 
+def test_cautious_miss_rate_rules_in_prompt_contract_and_reference():
+    root = Path(__file__).resolve().parent.parent / ".claude" / "docs"
+    contract = (root / "contracts" / "analyst_interface_contract.md").read_text()
+    ref = (root / "references" / "transect_reference.md").read_text()
+    for where, text in (("prompt", LONG_TRANSCRIPTS_SECTION), ("contract", contract)):
+        assert "30 or fewer" in text and "at least 30" in text, where
+        assert "upper 95% bound" in text, where
+        assert "Newcombe" in text, where
+        assert "10 or fewer" not in text and "wholly above" not in text, where
+    for name in ("misses_flag", "newcombe_ci"):
+        assert name in ref and name in LONG_TRANSCRIPTS_SECTION
+
+
 def test_stored_grader_narrowing_overrides_the_field():
     assert "applied as built" in SYSTEM_PROMPT_FORENSIC
     assert "applied as built" not in SYSTEM_PROMPT  # forensic-only text stays out of the base
