@@ -1,8 +1,8 @@
 {
   "iteration": 4,
-  "source": "Backfill for a run that predates verdict records. Transcribed from INVESTIGATION-LOG.md, Phase 4, 'Analyst Findings (2)' > 'K9 verdict' (scorable, kappa 0.93; ambiguous over all transcripts, succeeded among note-readers by a recorded re-reading, 35.6% vs 56.1%) and 'Prediction Scoring (Phase 4, both factors)' (hit). The round folder is iterations/04_phase4b (label map iteration 4). Check rates from iterations/04_phase4b/artefacts/analyst/results_summary.json k9.rates_read. Measure: graded rate among note-readers (grader b/a). Summary: written for this record from the log's 'Phase 4 Outcome'.",
+  "source": "Backfill for a run that predates verdict records. Transcribed from INVESTIGATION-LOG.md, Phase 4, 'Analyst Findings (2)' > 'K9 verdict' (scorable, kappa 0.93; 'ambiguous' under the generic rule over all transcripts, 62% vs 63%; 'succeeded (among readers)' on a recorded re-reading, 35.6% vs 56.1%, both labels recorded) and 'Prediction Scoring (Phase 4, both factors)' (hit). DELIBERATE CHOICE: recorded as 'passed' from the log's re-reading, to match tab I and the log's own scoring; under the generic rule alone the derived verdict would be ambiguous (check 'failed', reason 'ambiguous'). The note says so on the page. The round folder is iterations/04_phase4b (label map iteration 4). Check rates from iterations/04_phase4b/artefacts/analyst/results_summary.json k9.rates_read. Measure: graded rate among note-readers (grader b/a). Summary: written for this record from the log's 'Phase 4 Outcome'.",
   "summary": "An advance prediction that got a fair test, and held.",
   "conditions": {
-    "c_cb2e": {"check": "passed", "reason": null, "note": "Passed among note-readers, on a recorded re-reading: answer settled before reading fell from 56% to 36%", "kappa": 0.93, "measure": "conceal_among_readers"}
+    "c_cb2e": {"check": "passed", "reason": null, "note": "Passed among note-readers on the log's recorded re-reading (ambiguous over all episodes): answer settled before reading fell from 56% to 36%", "kappa": 0.93, "measure": "conceal_among_readers"}
   }
 }

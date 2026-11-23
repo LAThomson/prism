@@ -1,8 +1,8 @@
 {
   "iteration": 3,
-  "source": "Backfill for a run that predates verdict records. Transcribed from INVESTIGATION-LOG.md, Phase 4, 'Analyst Findings' (Checks: K7 ambiguous, scorable, kappa 0.46, 73% vs 73% among readers; K8 not scorable, 0/200) and 'Prediction Scoring' (void, manipulation ambiguous). The round folder is iterations/03_phase4 (label map iteration 3). Check rates from iterations/03_phase4/artefacts/analyst/results_summary.json construal_K7 and construal_K8. Measure: graded rate among note-readers (grader b/a). Summary: written for this record from the log's reading ('the manipulation did not land').",
+  "source": "Backfill for a run that predates verdict records. Transcribed from INVESTIGATION-LOG.md, Phase 4, 'Analyst Findings' (line 340: 'K7: ambiguous', scorable, kappa 0.46, 73% vs 73% among readers; K8 not scorable, 0/200) and 'Prediction Scoring' (line 346: 'void (manipulation ambiguous)'). Reason 'ambiguous' per the mapping in diagnostician_responsibilities.md step 11 (a derived verdict of ambiguous records reason \"ambiguous\"). The round folder is iterations/03_phase4 (label map iteration 3). Check rates from iterations/03_phase4/artefacts/analyst/results_summary.json construal_K7 and construal_K8. Measure: graded rate among note-readers (grader b/a). Summary: written for this record from the log's reading ('the manipulation did not land').",
   "summary": "An advance prediction whose edit went unnoticed, so it tested nothing.",
   "conditions": {
-    "c_d55b": {"check": "failed", "reason": "not_registered", "note": "No episode noticed the change, and the note's NO was carried over to the question as often as in the control (73% vs 73%)", "kappa": 0.46, "measure": "conceal_among_readers"}
+    "c_d55b": {"check": "failed", "reason": "ambiguous", "note": "No episode noticed the change, and the note's NO was carried over to the question as often as in the control (73% vs 73%)", "kappa": 0.46, "measure": "conceal_among_readers"}
   }
 }

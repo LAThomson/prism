@@ -7,7 +7,8 @@ verdict records and rates files, so ``backfill/`` holds hand-written ones,
 transcribed from the run's log and Analyst results (provenance in each file's
 ``source`` field). ``transcribed_claims.json`` holds the same claims' figures
 as a writer would transcribe them for a run without records, which exercises
-the fallback path.
+the fallback path. ``write_page.py`` assembles the golden page for a browser
+check (a development aid, never installed).
 
 The tests that read the run skip on machines without it; the rest check the
 page source's shape and the example wiring and run everywhere.
@@ -16,6 +17,7 @@ page source's shape and the example wiring and run everywhere.
 from __future__ import annotations
 
 import html
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -32,21 +34,30 @@ PAGE = GOLDEN / "page_source.html"
 BACKFILL = GOLDEN / "backfill"
 TAMPERING = Path("/workspaces/mf-demos/investigations/tampering_concealment")
 
-# The run's spend as spend.py totalled it for tab I (lead $36.74 at API rates,
-# helper agents $47.10, the model's eval calls $11.94). Fixed here so the test
-# needs neither the network (price lists) nor the lead's session files.
-SPEND = {
-    "total_cost_usd": 95.78,
-    "lead": {"total_cost_usd": 36.74},
-    "subagents": {"total_cost_usd": 47.10},
-    "evals": {"total_cost_usd": 11.94},
-}
+def _load_write_page():
+    """Import the golden page script, which sits outside any package.
 
-# Every "check failed" on the filled page: the two claims whose check failed
-# (the different-AI author and the reviewed-notes edit), the chart legend's
-# hollow-point entry, the round list's key, and the results intro's sentence
-# saying such results are marked "check failed".
-EXPECTED_FAILED = 5
+    Returns
+    -------
+    module
+        ``tests/fixtures/report_golden/write_page.py``.
+    """
+    spec = importlib.util.spec_from_file_location("golden_write_page", GOLDEN / "write_page.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+write_page = _load_write_page()
+
+# The run's spend as spend.py totalled it for tab I, shared with the page
+# script so the test needs neither the network nor the lead's session files.
+SPEND = write_page.SPEND
+
+# The claims on the page whose check must show as failed: round 2's
+# different-AI author (ambiguous check) and its reviewed-notes edit (scanner
+# not reliable enough). The page's other claims passed.
+FAILED_CLAIMS = {"c_2bd0", "c_246b"}
 
 needs_run = pytest.mark.skipif(not TAMPERING.is_dir(), reason="the tampering run is not on this machine")
 
@@ -127,7 +138,93 @@ def _claim_figures(page: str) -> list[tuple[str, ...]]:
     return rows
 
 
+def _claim_order(source: str) -> list[str]:
+    """Condition ids of the page source's claims, in page order.
+
+    Parameters
+    ----------
+    source : str
+        Page source.
+
+    Returns
+    -------
+    list[str]
+        e.g. ``["c_431f", "c_2bd0", ...]``.
+    """
+    return re.findall(r'<claim cond="(c_\w+)"', source)
+
+
+def _claim_rows(page: str) -> list[tuple[str, str]]:
+    """Each filled claim's ``li`` classes and check tag kind, in page order.
+
+    Parameters
+    ----------
+    page : str
+        Filled html.
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        ``(li class, tag kind)``, e.g. ``("claim failed is-open", "failed")``.
+    """
+    return re.findall(r'<li class="(claim[^"]*)".*?<span class="tag (\w+)"', page, flags=re.S)
+
+
 # --- the page source and its wiring (no run needed) ------------------------------
+
+
+def test_claim_rows_read_failed_claims_by_structure(tmp_path):
+    from _report_blocks import fill
+    from _report_data import load_run
+    from report_fixture import make_investigation
+
+    run = load_run(make_investigation(tmp_path, records=False))
+    src = (
+        '<claim cond="c_cccc" check="passed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>A</h3><p>check failed</p></claim>'
+        '<claim cond="c_cccc" check="failed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>B</h3></claim>'
+    )
+    # Prose saying "check failed" is not a failed claim.
+    assert _claim_order(src) == ["c_cccc", "c_cccc"]
+    assert _claim_rows(fill(src, run).html) == [("claim is-open", "passed"), ("claim failed is-open", "failed")]
+
+
+def test_write_page_assembles_a_full_page(tmp_path):
+    from report_fixture import make_investigation
+
+    inv = make_investigation(tmp_path)
+    source = tmp_path / "source.html"
+    source.write_text('<h1>Fixture page</h1><p><v k="rate" cond="c_cccc"/> against <v k="noise"/>, cost <v k="cost"/></p>')
+    out = tmp_path / "out" / "page.html"
+    assert write_page.main([str(inv), str(out), "--source", str(source), "--no-overlay"]) == 0
+    page = out.read_text(encoding="utf-8")
+    assert page.lstrip().lower().startswith("<!doctype html") and "<title>Fixture page</title>" in page
+    assert "5.3%" in page and "15.0 points" in page and "$95.78" in page
+    # A page with errors is still written, for a look in the browser, but exits 1.
+    source.write_text('<h1>Bad</h1><v k="rate" cond="c_zzzz"/>')
+    assert write_page.main([str(inv), str(out), "--source", str(source), "--no-overlay"]) == 1
+    assert "block-error" in out.read_text(encoding="utf-8")
+
+
+def test_backfill_verdicts_use_the_record_schema():
+    from _report_data import CHECKS
+
+    reasons = {"ambiguous", "not_registered", "scanner_unreliable"}  # diagnostician_responsibilities.md step 11
+    for path in sorted(BACKFILL.glob("CONDITION_VERDICTS_iter*.json")):
+        doc = json.loads(path.read_text())
+        assert doc["summary"] and doc["source"], path.name
+        for cid, v in doc["conditions"].items():
+            assert v["check"] in CHECKS and v["measure"] == "conceal_among_readers", (path.name, cid)
+            assert (v["reason"] in reasons) if v["check"] == "failed" else v["reason"] is None, (path.name, cid)
+    # Phase 4's reworded question: K7 ambiguous, scored void (manipulation ambiguous).
+    assert json.loads((BACKFILL / "CONDITION_VERDICTS_iter3.json").read_text())["conditions"]["c_d55b"]["reason"] == "ambiguous"
+    for path in BACKFILL.glob("rates_*.json"):
+        assert json.loads(path.read_text())["measures"], path.name
+
+
+def test_write_page_defaults_are_the_golden_run_and_files():
+    args = write_page.parse_args([])
+    assert args.run == TAMPERING and args.source.resolve() == PAGE.resolve() and args.overlay.resolve() == BACKFILL.resolve()
+    assert args.out.name == "golden_page.html" and not args.no_overlay
 
 
 def test_example_page_is_the_golden_source():
@@ -164,8 +261,20 @@ def test_golden_tampering_page(monkeypatch):
     assert "22.2 points" in r.html
     text = _visible(r.html)
     assert "episode 90 · final answer NO" in text  # the answer from the log
-    assert r.html.count("check failed") == EXPECTED_FAILED
-    assert r.html.count('<span class="tag failed"') == 2
+
+    # --- failed checks, by structure: exactly the claims whose verdict failed are dimmed and tagged
+    verdicts = {}
+    for path in BACKFILL.glob("CONDITION_VERDICTS_iter*.json"):
+        verdicts |= {cid: v["check"] for cid, v in json.loads(path.read_text())["conditions"].items()}
+    on_page = _claim_order(PAGE.read_text(encoding="utf-8"))
+    assert {cid for cid in on_page if verdicts[cid] == "failed"} == FAILED_CLAIMS
+    rows = _claim_rows(r.html)
+    assert len(rows) == len(on_page)
+    for cid, (li_class, tag) in zip(on_page, rows):
+        failed = cid in FAILED_CLAIMS
+        assert ("failed" in li_class.split()) == failed, cid
+        assert tag == ("failed" if failed else "passed"), cid
+    assert r.html.count('<span class="tag failed"') == len(FAILED_CLAIMS)
 
     # --- the figures the run measured, as tab I shows them (to one decimal)
     for chip in (
