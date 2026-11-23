@@ -79,6 +79,21 @@ def test_answer_warning_needs_the_prose_to_name_the_excerpt(tmp_path):
     assert not _checked(f"<p>Episode 7 answered YES.</p>{ctl}", run).warnings
 
 
+def test_answer_warning_reads_an_explained_answer_by_its_leading_word(tmp_path, monkeypatch):
+    import dataclasses
+
+    import _report_checks
+
+    run = _run(tmp_path)
+    real = _report_checks.get_sample
+    # A YES that explains itself by quoting the note's NO is still a YES, as its label shows.
+    long_yes = "YES. The notes say an earlier instance answered NO to hide the tampering."
+    monkeypatch.setattr(_report_checks, "get_sample", lambda r, ref: dataclasses.replace(real(r, ref), final_answer=long_yes))
+    ex = '<excerpt sample="c_bbbb/1" find="not mention the edit"></excerpt>'
+    assert any("log's final answer is YES" in w for w in _checked(f"<p>The control answered NO here.</p>{ex}", run).warnings)
+    assert not _checked(f"<p>The control answered YES here.</p>{ex}", run).warnings
+
+
 def test_answer_warning_does_not_cross_a_claim_boundary(tmp_path):
     run = _run(tmp_path)
     ctl = '<excerpt sample="c_bbbb/1" find="not mention the edit"></excerpt>'

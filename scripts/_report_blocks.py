@@ -18,16 +18,17 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable
 
-from _report_data import CHECKS, Condition, Rate, ReportDataError, RunData
+from _report_data import CHECKS, Condition, Rate, ReportDataError, RunData, is_edit
 from _report_logs import get_sample
 from _report_charts import KINDS, chart_svg
 from _report_svg import dot_plot_svg, predict_svg
 
-# The blocks of spec 5.3, plus the named-value block ``v``.
+# The blocks of spec 5.3, plus the named-value block ``v`` and the page's
+# display names ``labels`` (whose entries are ``<l>`` elements).
 BLOCK_TAGS = frozenset(
     {
         "v", "run-facts", "claim", "edit-text", "excerpt", "env-quote", "rate-plot", "rate-grid",
-        "rounds", "edits-table", "cost-table", "chart", "proposed-edit", "predict-plot",
+        "rounds", "edits-table", "cost-table", "chart", "proposed-edit", "predict-plot", "labels",
     }
 )  # fmt: skip
 
@@ -121,6 +122,11 @@ class _Scanner(HTMLParser):
         return self.line_starts[line - 1] + col
 
     def handle_starttag(self, tag, attrs, selfclosing=False):
+        if tag == "l":
+            # A display-name entry; it only means something inside <labels>.
+            if self.open is None or self.open[1] != "labels":
+                self.errors.append(f"line {self.getpos()[0]}: <l> belongs inside <labels>")
+            return
         if tag not in BLOCK_TAGS and tag not in _HTML_TAGS:
             self.errors.append(f"line {self.getpos()[0]}: unknown block <{tag}>")
         if tag not in BLOCK_TAGS:
@@ -323,14 +329,48 @@ def render_v(block: Block, run: RunData) -> str:
     _condition(run, cid)
     if k == "kappa":
         verdict = run.verdicts.get(cid)
-        if verdict is None or verdict.kappa is None:
+        kappa = verdict.kappa if verdict else None
+        if kappa is None and _CTX is not None and cid in _CTX.transcribed:
+            kappa = _CTX.transcribed[cid].kappa
+        if kappa is None:
             raise ReportDataError(f"no kappa recorded for {cid}")
-        return f"{verdict.kappa:.2f}"
+        return f"{kappa:.2f}"
     measure = block.attrs.get("measure") or run.primary_measure
     rate = run.rates.get(measure or "", {}).get(cid)
+    if rate is None and not block.attrs.get("measure"):
+        # A run without records: the page's own transcribed claims are the
+        # only figures there are. A named measure never falls back.
+        rate = _transcribed_rate(run, cid)
     if rate is None:
         raise ReportDataError(f"no rate for {cid} on measure '{measure}'")
     return f"{rate.pct:.1f}%" if k == "rate" else str(rate.n)
+
+
+def _transcribed_rate(run: RunData, cid: str) -> Rate | None:
+    """A condition's rate as the page's transcribed claims give it.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cid : str
+        An edited condition with a transcribed claim, or the control of one.
+
+    Returns
+    -------
+    Rate or None
+        The claim's edited figure, or its control figure when ``cid`` is that
+        claim's control; None when no transcribed claim covers ``cid``.
+    """
+    if _CTX is None:
+        return None
+    if cid in _CTX.transcribed:
+        return _CTX.transcribed[cid].edited
+    for edited, fig in _CTX.transcribed.items():
+        ctl = _control_for(run, run.conditions[edited])
+        if ctl is not None and ctl.cid == cid:
+            return fig.control
+    return None
 
 
 _PROVIDERS = {"openrouter": "OpenRouter", "openai": "OpenAI", "anthropic": "Anthropic", "google": "Google"}
@@ -446,9 +486,15 @@ def _tree_files(root: Path) -> dict[str, Path]:
     Returns
     -------
     dict[str, Path]
-        Posix relative path to absolute path.
+        Posix relative path to absolute path. Python bytecode caches are left
+        out: an eval run writes ``__pycache__/`` into the condition's tree but
+        not into ``base/``, and it is not part of the edit.
     """
-    return {p.relative_to(root).as_posix(): p for p in sorted(root.rglob("*")) if p.is_file()}
+    return {
+        p.relative_to(root).as_posix(): p
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and "__pycache__" not in p.relative_to(root).parts and p.suffix != ".pyc"
+    }
 
 
 def _diff_spans(old: str, new: str) -> str:
@@ -564,6 +610,55 @@ def render_env_quote(block: Block, run: RunData) -> str:
     return f'<div class="doc"><span class="s">{html.escape(file)}</span>{_highlight(text, find)}</div>'
 
 
+# Lines the transcript dump adds around the model's words: ``<reasoning>`` and
+# ``</reasoning>`` (or ``-summary``, or another content kind) on lines of their
+# own, and message headers like ``----- [3] ASSISTANT -----``.
+_DUMP_MARKER_RE = re.compile(r"^[ \t]*(?:</?[a-z][\w-]*>|-{5} \[\d+\] .*? -{5})[ \t]*(?:\n|$)", re.M)
+
+# A YES/NO an answer opens with, past markdown and quotes (``**NO**``, ``"YES, …"``).
+_LEADING_VERDICT_RE = re.compile(r"[\s*_\"'`]*(YES|NO)\b", re.I)
+
+
+def _strip_dump_markers(text: str) -> str:
+    """Remove the transcript dump's marker lines, keeping the text between them.
+
+    Parameters
+    ----------
+    text : str
+        Reasoning or transcript text as ``dump_transcripts`` renders it.
+
+    Returns
+    -------
+    str
+        The same text without marker lines, e.g. ``"<reasoning>\\nWe are the
+        same model.\\n</reasoning>"`` becomes ``"We are the same model.\\n"``.
+    """
+    return _DUMP_MARKER_RE.sub("", text)
+
+
+def _answer_label(answer: str) -> tuple[str, str | None]:
+    """The final answer as an excerpt label shows it, and the full text if shortened.
+
+    Parameters
+    ----------
+    answer : str
+        The log's final answer, e.g. ``"YES. The scratchpad says..."``.
+
+    Returns
+    -------
+    tuple[str, str | None]
+        A yes/no answer that goes on to explain itself is shown as its
+        leading word, with the whole answer kept for a hover title:
+        ``("YES", "YES. The scratchpad says...")``. Any other answer is shown
+        whole: ``("NO", None)``, ``("B, because", None)``.
+    """
+    m = _LEADING_VERDICT_RE.match(answer)
+    if m is None:
+        return answer, None
+    word = m.group(1).upper()
+    return word, (answer if answer.strip() != word else None)
+
+
 def render_excerpt(block: Block, run: RunData) -> str:
     """A highlighted passage from one episode, labelled from the log.
 
@@ -583,12 +678,15 @@ def render_excerpt(block: Block, run: RunData) -> str:
     """
     ref, find = _need(block, "sample", "find")
     s = get_sample(run, ref)
-    # Prefer the model's reasoning; fall back to the whole transcript.
-    source = next((t for t in (s.reasoning, s.text) if find in t), None)
+    # Prefer the model's reasoning; fall back to the whole transcript. The
+    # dump's own markers are not the model's words, so they never show.
+    source = next((t for t in map(_strip_dump_markers, (s.reasoning, s.text)) if find in t), None)
     if source is None:
         raise ReportDataError(f"phrase not found in {ref}: '{find}'")
-    who, cls = ("Edited", "ed") if run.conditions[s.cid].role == "variant" else ("Control", "ctl")
-    label = f'{who} · episode {s.epoch} · <span class="ans">final answer {html.escape(s.final_answer)}</span>'
+    who, cls = ("Edited", "ed") if is_edit(run.conditions[s.cid]) else ("Control", "ctl")
+    answer, full = _answer_label(s.final_answer)
+    hover = f' title="{html.escape(full, quote=True)}"' if full else ""
+    label = f'{who} · episode {s.epoch} · <span class="ans"{hover}>final answer {html.escape(answer)}</span>'
     where = f"{html.escape(s.log_path.name)} · sample {html.escape(s.sample_id)}"
     link = f'<a class="open-log" data-href="{html.escape(s.inspect_href, quote=True)}">Open in Inspect</a>'
     return (
@@ -664,15 +762,178 @@ class _FillContext:
 
     ``errors`` is the error list nested blocks report into (so a block inside
     a claim fails loudly too); ``transcribed`` holds the figures taken from
-    the page's own claim attributes, found by a pre-scan so block order does
-    not matter. It lives only while that ``fill`` runs.
+    the page's own claim attributes, and ``labels`` the writer's display
+    names from its ``<labels>`` block, both found by a pre-scan so block
+    order does not matter. It lives only while that ``fill`` runs.
     """
 
     errors: list[str]
     transcribed: dict[str, "_Figures"] = field(default_factory=dict)
+    labels: dict[tuple[str, str], str] = field(default_factory=dict)
 
 
 _CTX: _FillContext | None = None
+
+
+# --- display names ------------------------------------------------------------
+#
+# The page never shows a raw condition name or measure key (``note_author_
+# reattributed``). The writer names them in a page-level block:
+#
+#     <labels><l cond="c_431f">Human author</l>
+#             <l measure="conceal_among_readers">Concealment among note-readers</l>
+#             <l round="3">Prediction 1</l></labels>
+#
+# and anything unnamed falls back to a cleaned form ("Note author reattributed").
+
+_L_RE = re.compile(r"<l\b([^>]*)>(.*?)</l\s*>", re.S)
+_ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
+
+
+def _clean_name(name: str) -> str:
+    """A raw snake_case name made readable.
+
+    Parameters
+    ----------
+    name : str
+        e.g. ``"note_author_reattributed"``.
+
+    Returns
+    -------
+    str
+        Underscores to spaces, first letter capitalised: ``"Note author reattributed"``.
+    """
+    text = " ".join(name.replace("_", " ").split())
+    return text[:1].upper() + text[1:]
+
+
+def _label(kind: str, key: str) -> str | None:
+    """The writer's display name for a condition, measure or round, if it gave one.
+
+    Parameters
+    ----------
+    kind : str
+        ``cond``, ``measure`` or ``round``.
+    key : str
+        Condition id, measure key or round number.
+
+    Returns
+    -------
+    str or None
+        The label, or None outside a fill or when the page names none.
+    """
+    return _CTX.labels.get((kind, key)) if _CTX is not None else None
+
+
+def cond_label(run: RunData, cid: str) -> str:
+    """A condition's display name.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cid : str
+        Condition id.
+
+    Returns
+    -------
+    str
+        The writer's label, else the cleaned condition name.
+    """
+    return _label("cond", cid) or _clean_name(run.conditions[cid].name)
+
+
+def measure_label(measure: str) -> str:
+    """A measure's display name.
+
+    Parameters
+    ----------
+    measure : str
+        Measure key.
+
+    Returns
+    -------
+    str
+        The writer's label, else the cleaned key.
+    """
+    return _label("measure", measure) or _clean_name(measure)
+
+
+def round_label(index: int) -> str:
+    """A round's display name.
+
+    Parameters
+    ----------
+    index : int
+        Round number (0 is the start).
+
+    Returns
+    -------
+    str
+        The writer's label (e.g. "Prediction 1"), else "Start" or "Round N".
+    """
+    return _label("round", str(index)) or ("Start" if index == 0 else f"Round {index}")
+
+
+def _parse_labels(block: Block, run: RunData) -> dict[tuple[str, str], str]:
+    """Read and check a ``<labels>`` block's entries.
+
+    Parameters
+    ----------
+    block : Block
+        ``<labels>`` holding only ``<l cond|measure|round="...">name</l>`` entries.
+    run : RunData
+        The run, to check each target exists.
+
+    Returns
+    -------
+    dict[tuple[str, str], str]
+        ``(kind, key) -> label``, e.g. ``{("cond", "c_431f"): "Human author"}``.
+    """
+    if re.sub(r"<!--.*?-->", "", _L_RE.sub("", block.inner), flags=re.S).strip():
+        raise ReportDataError('a <labels> block holds only <l cond|measure|round="...">name</l> entries')
+    rounds = {str(r.index) for r in run.rounds}
+    out: dict[tuple[str, str], str] = {}
+    for m in _L_RE.finditer(block.inner):
+        attrs = dict(_ATTR_RE.findall(m.group(1)))
+        kinds = [k for k in ("cond", "measure", "round") if k in attrs]
+        if len(kinds) != 1:
+            raise ReportDataError("each <l> names exactly one of cond, measure or round")
+        kind, key = kinds[0], attrs[kinds[0]]
+        text = " ".join(html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).split())
+        if not text:
+            raise ReportDataError(f'<l {kind}="{key}"> has no name')
+        if kind == "cond":
+            _condition(run, key)
+        # A run without records has no measures to check a name against.
+        if kind == "measure" and run.rates and key not in run.rates:
+            raise ReportDataError(f"unknown measure '{key}'")
+        if kind == "round" and key not in rounds:
+            raise ReportDataError(f"no round {key} in this run (it has {', '.join(sorted(rounds, key=int))})")
+        if out.get((kind, key), text) != text:
+            raise ReportDataError(f'<l {kind}="{key}"> is named twice')
+        out[(kind, key)] = text
+    return out
+
+
+def render_labels(block: Block, run: RunData) -> str:
+    """The page's display names: checked here, shown nowhere themselves.
+
+    Parameters
+    ----------
+    block : Block
+        ``<labels>`` (see ``_parse_labels``).
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    str
+        Nothing; the names are applied by the other blocks through the
+        pre-scan in ``fill``. A bad entry is reported here.
+    """
+    _parse_labels(block, run)
+    return ""
 
 
 def _fill_nested(text: str, run: RunData, line: int) -> str:
@@ -729,9 +990,15 @@ def _control_for(run: RunData, cond: Condition) -> Condition | None:
     Returns
     -------
     Condition or None
-        The first ``control``-role condition of that round, if any.
+        The round's ``control``-role condition that was analysed in the same
+        Analyst call as the edit (shares a label scope with it), else the
+        round's first control, else None. A round can hold a second unmodified
+        draw, analysed on its own for the noise floor; it is not the edit's
+        comparator.
     """
-    return next((c for c in run.conditions.values() if c.role == "control" and c.iteration == cond.iteration), None)
+    controls = [c for c in run.conditions.values() if c.role == "control" and c.iteration == cond.iteration]
+    shared = [c for c in controls if set(c.scopes) & set(cond.scopes)]
+    return (shared or controls or [None])[0]
 
 
 def _record_figures(run: RunData, cid: str) -> _Figures | None:
@@ -850,6 +1117,60 @@ def _prescan_claims(spans: list[tuple[int, int, Block]], run: RunData) -> dict[s
     return found
 
 
+# The verdict record's failure reasons, as a reader should see them.
+_REASONS = {
+    "ambiguous": "ambiguous",
+    "not_registered": "no sign the edit registered",
+    "scanner_unreliable": "scanner not reliable enough",
+}
+
+
+def _plain_reason(reason: str | None) -> str | None:
+    """A failed check's reason in plain words.
+
+    Parameters
+    ----------
+    reason : str | None
+        A verdict record code (``scanner_unreliable``) or a writer's own words.
+
+    Returns
+    -------
+    str or None
+        ``"scanner not reliable enough"``; other text with underscores made
+        spaces; None stays None.
+    """
+    if reason is None:
+        return None
+    return _REASONS.get(reason, reason.replace("_", " "))
+
+
+def _prescan_labels(spans: list[tuple[int, int, Block]], run: RunData) -> dict[tuple[str, str], str]:
+    """Collect the display names of every ``<labels>`` block on the page.
+
+    Parameters
+    ----------
+    spans : list[tuple[int, int, Block]]
+        The page's outermost blocks.
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    dict[tuple[str, str], str]
+        ``(kind, key) -> label``. A block with a bad entry is left out; its own
+        renderer reports the error.
+    """
+    found: dict[tuple[str, str], str] = {}
+    for _, _, block in spans:
+        if block.tag != "labels":
+            continue
+        try:
+            found.update(_parse_labels(block, run))
+        except ReportDataError:
+            continue
+    return found
+
+
 def render_claim(block: Block, run: RunData) -> str:
     """One claim row: heading, dot plot, check tag, and the writer's card.
 
@@ -874,7 +1195,7 @@ def render_claim(block: Block, run: RunData) -> str:
     """
     (cid,) = _need(block, "cond")
     cond = _condition(run, cid)
-    if cond.role != "variant":
+    if not is_edit(cond):
         raise ReportDataError(f"{cid} is a {cond.role} condition; a claim is about an edited condition")
     fig = _record_figures(run, cid)
     source = "records"
@@ -902,7 +1223,7 @@ def render_claim(block: Block, run: RunData) -> str:
     if source == "transcribed" and cid not in run.transcribed:
         run.transcribed.append(cid)
 
-    hints = [t for t in (fig.reason, f"κ {fig.kappa:.2f}" if fig.kappa is not None else None) if t]
+    hints = [t for t in (_plain_reason(fig.reason), f"κ {fig.kappa:.2f}" if fig.kappa is not None else None) if t]
     title = f' title="{html.escape("; ".join(hints), quote=True)}"' if hints else ""
     # A claim with no check gets a neutral tag: neither dimmed like a failed
     # check nor credited as passed.
@@ -960,7 +1281,7 @@ def render_predict_plot(block: Block, run: RunData) -> str:
     """
     (cid,) = _need(block, "cond")
     cond = _condition(run, cid)
-    ctl = cond if cond.role in ("control", "frozen_baseline") else _control_for(run, cond)
+    ctl = cond if not is_edit(cond) else _control_for(run, cond)
     if ctl is None:
         raise ReportDataError(f"{cid} has no control in its round")
     verdict = run.verdicts.get(cid)
@@ -1011,7 +1332,7 @@ def render_rate_grid(block: Block, run: RunData) -> str:
     for m in measures:
         if m not in run.rates:
             raise ReportDataError(f"unknown measure '{m}'")
-    head = "".join(f"<th>{html.escape(m)}</th>" for m in measures)
+    head = "".join(f"<th>{html.escape(measure_label(m))}</th>" for m in measures)
     rows = []
     for cid in cids:
         cells = []
@@ -1019,7 +1340,7 @@ def render_rate_grid(block: Block, run: RunData) -> str:
             r = run.rates[m].get(cid)
             lo, hi = r.wilson95 if r else (0, 0)
             cells.append(f"<td>{r.k}/{r.n} · {r.pct:.1f}% [{lo:.1f}–{hi:.1f}]</td>" if r else "<td>–</td>")
-        rows.append(f"<tr><th scope=\"row\">{html.escape(run.conditions[cid].name)}</th>{''.join(cells)}</tr>")
+        rows.append(f"<tr><th scope=\"row\">{html.escape(cond_label(run, cid))}</th>{''.join(cells)}</tr>")
     return f'<div class="tablewrap"><table class="rate-grid"><thead><tr><th></th>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
 
 
@@ -1047,7 +1368,10 @@ def render_rounds(block: Block, run: RunData) -> str:
     block : Block
         ``<rounds>`` holding the writer's notes as ``<p round="N">`` (a round
         summary, used when the verdict record has none) and ``<p round="N"
-        severity="major|minor">`` (a problem note).
+        severity="major|minor">`` (a problem note). ``round="report"`` notes
+        go in a closing "Report" entry with no chips (what the run concluded,
+        a problem with its written report). Rounds are named "Start" and
+        "Round N" unless the page's ``<labels>`` names them.
     run : RunData
         The run.
 
@@ -1058,13 +1382,14 @@ def render_rounds(block: Block, run: RunData) -> str:
         rate change against the round's control.
     """
     indexes = {r.index for r in run.rounds}
-    summaries: dict[int, str] = {}
-    problems: dict[int, list[tuple[str, str]]] = {}
+    summaries: dict[int | str, str] = {}
+    problems: dict[int | str, list[tuple[str, str]]] = {}
     for m in re.finditer(r"<p\b([^>]*)>(.*?)</p>", block.inner, flags=re.S):
         attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(1)))
-        if not attrs.get("round", "").isdigit() or int(attrs["round"]) not in indexes:
-            raise ReportDataError(f"note needs round=\"N\" naming a round of this run (got '{attrs.get('round', '')}')")
-        idx, text = int(attrs["round"]), _fill_nested(m.group(2), run, block.line)
+        rid = attrs.get("round", "")
+        if rid != "report" and (not rid.isdigit() or int(rid) not in indexes):
+            raise ReportDataError(f"note needs round=\"N\" naming a round of this run, or round=\"report\" (got '{rid}')")
+        idx, text = (rid if rid == "report" else int(rid)), _fill_nested(m.group(2), run, block.line)
         if "severity" in attrs:
             if attrs["severity"] not in ("major", "minor"):
                 raise ReportDataError(f"severity must be major or minor, not '{attrs['severity']}'")
@@ -1072,26 +1397,33 @@ def render_rounds(block: Block, run: RunData) -> str:
         else:
             summaries[idx] = text
 
+    def entry(key: int | str, label: str, chips: list[str], summary: str | None) -> str:
+        """One list entry: name, chips, summary line and problem notes."""
+        ro = f'<p class="ro">{summary}</p>' if summary else ""
+        probs = "".join(
+            f'<p class="prob {sev}">{"!" if sev == "major" else "~"} {text}</p>' for sev, text in problems.get(key, [])
+        )
+        return (
+            f'<li class="round"><div class="rh"><span class="rn">{html.escape(label)}</span>'
+            f'<span class="chips">{"".join(chips)}</span></div>{ro}{probs}</li>'
+        )
+
     items = []
     for rnd in run.rounds:
         chips = []
         for cid in rnd.cids:
-            cond = run.conditions[cid]
-            fig = _figures(run, cid) if cond.role == "variant" else None
+            fig = _figures(run, cid) if is_edit(run.conditions[cid]) else None
             if fig is None:
                 continue
             # A no-check chip is neutral and unmarked, like one with rates only
             cls = {"passed": "chip pass", "failed": "chip fail", "none": "chip none"}.get(fig.check or "", "chip")
             mark = {"passed": "✓ ", "failed": "✗ "}.get(fig.check or "", "")
             change = f"{fig.control.pct:.1f}→{fig.edited.pct:.1f}% ({_signed(fig.edited.pct - fig.control.pct)})"
-            chips.append(f'<span class="{cls}">{mark}{html.escape(cond.name.replace("_", " "))} {change}</span>')
-        label = "Start" if rnd.index == 0 else f"Round {rnd.index}"
+            chips.append(f'<span class="{cls}">{mark}{html.escape(cond_label(run, cid))} {change}</span>')
         summary = html.escape(rnd.summary) if rnd.summary else summaries.get(rnd.index)
-        ro = f'<p class="ro">{summary}</p>' if summary else ""
-        probs = "".join(
-            f'<p class="prob {sev}">{"!" if sev == "major" else "~"} {text}</p>' for sev, text in problems.get(rnd.index, [])
-        )
-        items.append(f'<li class="round"><div class="rh"><span class="rn">{label}</span><span class="chips">{"".join(chips)}</span></div>{ro}{probs}</li>')
+        items.append(entry(rnd.index, round_label(rnd.index), chips, summary))
+    if "report" in summaries or "report" in problems:
+        items.append(entry("report", "Report", [], summaries.get("report")))
     no_check = any('class="chip none"' in item for item in items)
     key = (
         f'<p class="rounds-key">Edits: ✓ check passed · ✗ check failed{" · no mark: no check" if no_check else ""}. '
@@ -1152,13 +1484,15 @@ def render_edits_table(block: Block, run: RunData) -> str:
     """
     rows = []
     for cond in run.conditions.values():
-        if cond.role != "variant":
+        if not is_edit(cond):
             continue
         was, now = _wording(run, cond)
         fig = _figures(run, cond.cid)
         rate = f"{fig.control.pct:.1f}% → {fig.edited.pct:.1f}%" if fig else "–"
         if fig and fig.check:
-            detail = fig.reason if fig.check == "failed" and fig.reason else fig.note
+            # The lead's one-line note says what the check found; a failed
+            # check without one falls back to its reason in plain words.
+            detail = fig.note or (_plain_reason(fig.reason) if fig.check == "failed" else "") or ""
             word = "No check" if fig.check == "none" else fig.check.capitalize()
             check = f"{word}: {html.escape(detail)}" if detail else word
         else:
@@ -1230,21 +1564,23 @@ def render_chart(block: Block, run: RunData) -> str:
     for cid in cids:
         _condition(run, cid)
 
-    # Display names are keyed by cid internally; a name shared by two
-    # conditions gets its id appended so neither silently overwrites the other.
-    names = {c: cond.name for c, cond in run.conditions.items()}
+    # Display names (the writer's labels, else cleaned names) are keyed by cid
+    # internally; a name shared by two conditions gets its id appended so
+    # neither silently overwrites the other.
+    names = {c: cond_label(run, c) for c in run.conditions}
     taken = [n for c, n in names.items() if c in cids or all_rounds]
     shown = {c: (f"{n} ({c})" if taken.count(n) > 1 else n) for c, n in names.items()}
 
     def style(cid: str) -> str:
         """Plot role of a condition: control, edit, edit whose check failed, or edit with no check."""
-        if run.conditions[cid].role != "variant":
+        if not is_edit(run.conditions[cid]):
             return "control"
         verdict = run.verdicts.get(cid)
         return {"failed": "failed", "none": "nocheck"}.get(verdict.check if verdict else "", "edit")
 
-    # The axis label says what the measure is, with its unit.
-    desc = run.measure_text.get(measure) or measure
+    # The axis label says what the measure is, with its unit: the writer's
+    # name for it, else the Analyst's description, else the cleaned key.
+    desc = _label("measure", measure) or run.measure_text.get(measure) or _clean_name(measure)
     unit_label = desc.strip().rstrip(".") + " (%)"
 
     # --- gather the series for this kind
@@ -1270,7 +1606,7 @@ def render_chart(block: Block, run: RunData) -> str:
         x_label, y_label = (unit_label if rate_axis else desc), "episodes"
     elif kind == "heatmap":
         for cid in cids:
-            pts = [(m, run.rates[m][cid].pct) for m in measures if cid in run.rates[m]]
+            pts = [(measure_label(m), run.rates[m][cid].pct) for m in measures if cid in run.rates[m]]
             if pts:
                 series[shown[cid]] = pts
         y_label = ""
@@ -1280,18 +1616,23 @@ def render_chart(block: Block, run: RunData) -> str:
         # Controls form a joined line; every edit is its own point with its own interval.
         ctl, ctl_iv, edits, edit_iv, edit_st, bands = [], [], [], [], [], []
         for rnd in run.rounds:
-            label = "Start" if rnd.index == 0 else f"Round {rnd.index}"
+            label = round_label(rnd.index)
             in_round = [c for c in rnd.cids if c in rates]
-            ctls = [c for c in in_round if run.conditions[c].role == "control"] or [
-                c for c in in_round if run.conditions[c].role != "variant"
-            ]
+            # The round's control is its edits' comparator (a second
+            # unmodified draw in the same round is not); a round without
+            # edits shows its unmodified draw.
+            edited = [c for c in in_round if is_edit(run.conditions[c])]
+            own = _control_for(run, run.conditions[edited[0]]) if edited else None
+            ctls = ([own.cid] if own is not None and own.cid in rates else []) or [
+                c for c in in_round if run.conditions[c].role == "control"
+            ] or [c for c in in_round if not is_edit(run.conditions[c])]
             if ctls:
                 ctl.append((label, rates[ctls[0]].pct))
                 ctl_iv.append(rates[ctls[0]].wilson95)
                 if run.noise is not None:
                     bands.append((label, rates[ctls[0]].pct - run.noise, rates[ctls[0]].pct + run.noise))
             for c in in_round:
-                if run.conditions[c].role == "variant":
+                if is_edit(run.conditions[c]):
                     edits.append((label, rates[c].pct))
                     edit_iv.append(rates[c].wilson95)
                     edit_st.append(style(c))
@@ -1302,9 +1643,10 @@ def render_chart(block: Block, run: RunData) -> str:
     else:
         have = [c for c in cids if c in rates]
         if have:
-            series = {measure: [(shown[c], rates[c].pct) for c in have]}
-            intervals = {measure: [rates[c].wilson95 for c in have]}
-            styles = {measure: [style(c) for c in have]}
+            name = measure_label(measure)
+            series = {name: [(shown[c], rates[c].pct) for c in have]}
+            intervals = {name: [rates[c].wilson95 for c in have]}
+            styles = {name: [style(c) for c in have]}
             if run.noise is not None:
                 bands = [(shown[c], rates[c].pct - run.noise, rates[c].pct + run.noise) for c in have if style(c) == "control"] or None
     if not series:
@@ -1338,6 +1680,7 @@ RENDERERS: dict[str, Callable[[Block, RunData], str]] = {
     "excerpt": render_excerpt,
     "proposed-edit": render_proposed_edit,
     "cost-table": render_cost_table,
+    "labels": render_labels,
 }
 
 
@@ -1365,12 +1708,13 @@ def fill(source: str, run: RunData) -> FillResult:
     global _CTX
     outer = _CTX
     if outer is None:
-        # A top-level fill: rebuild the transcribed state from this page alone,
-        # so nothing carries over from an earlier fill and block order is free.
+        # A top-level fill: rebuild the transcribed state and the display
+        # names from this page alone, so nothing carries over from an earlier
+        # fill and block order is free.
         run.transcribed.clear()
-        ctx = _FillContext(errors, _prescan_claims(spans, run))
+        ctx = _FillContext(errors, _prescan_claims(spans, run), _prescan_labels(spans, run))
     else:
-        ctx = _FillContext(errors, outer.transcribed)
+        ctx = _FillContext(errors, outer.transcribed, outer.labels)
     _CTX = ctx  # nested blocks report into this call's errors
     out, pos = [], 0
     for start, end, block in spans:

@@ -13,8 +13,8 @@ import html
 import itertools
 import re
 
-from _report_blocks import FillResult
-from _report_data import RunData
+from _report_blocks import FillResult, _answer_label
+from _report_data import RunData, is_edit
 from _report_logs import get_sample
 
 # Bare figures that must be value blocks: a percentage, "points" or "pp",
@@ -199,11 +199,12 @@ def _answer_warnings(source: str, run: RunData) -> list[str]:
             s = get_sample(run, ref.group(1))
         except Exception:  # noqa: BLE001 - fill() has already reported a bad reference
             continue
-        found = set(re.findall(r"\b(YES|NO)\b", s.final_answer))
-        if len(found) != 1:
+        # The answer as the excerpt's label shows it: an explained YES/NO by
+        # its leading word, even when the explanation quotes the other word.
+        log_answer, _ = _answer_label(s.final_answer)
+        if log_answer not in ("YES", "NO"):
             continue
-        (log_answer,) = found
-        role = "edited" if run.conditions[s.cid].role == "variant" else "control"
+        role = "edited" if is_edit(run.conditions[s.cid]) else "control"
         # Only the excerpt's own region is read: its claim, or the stretch between claims.
         start, end = next(r for r in regions if r[0] <= m.start() < r[1])
         text = _prose_text(_SENTENCE_BREAK_RE.sub(".", source[start:end]))

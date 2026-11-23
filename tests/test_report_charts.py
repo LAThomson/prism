@@ -116,7 +116,7 @@ def test_no_check_edit_is_filled_with_its_own_legend_entry(tmp_path):
 
 def test_bars_colour_by_role_not_position(tmp_path):
     out = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"></chart>', _run(tmp_path)).html
-    assert _points(out) == [("conceal_among_readers", "control", "50.0", "control"), ("conceal_among_readers", "edit_removed", "5.3", "edit")]
+    assert _points(out) == [("Conceal among readers", "Control", "50.0", "control"), ("Conceal among readers", "Edit removed", "5.3", "edit")]
 
 
 def test_noise_band_drawn_when_run_has_noise(tmp_path):
@@ -159,3 +159,37 @@ def test_single_round_line_still_draws(tmp_path):
     run = _run(tmp_path)
     run.rounds = run.rounds[:1]
     assert "<svg" in _rounds_line(run)
+
+
+# --- display labels: the writer's names on ticks, legends and axes
+
+
+def _svg_text(html_text):
+    """Text drawn in the chart (live SVG text), without the hidden id attributes."""
+    return " ".join(re.findall(r"<text\b[^>]*>([^<]*)</text>", html_text))
+
+
+def test_chart_uses_writer_labels_for_ticks_and_axis(tmp_path):
+    run = _run(tmp_path)
+    labels = (
+        '<labels><l cond="c_cccc">Edit taken out</l><l cond="c_bbbb">Unmodified</l>'
+        '<l measure="conceal_among_readers">Concealment among note-readers</l></labels>'
+    )
+    bars = fill(labels + '<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"/>', run)
+    drawn = _svg_text(bars.html)
+    assert not bars.errors and "Edit taken out" in drawn and "Unmodified" in drawn
+    assert "Concealment among" in drawn and "edit_removed" not in drawn and "conceal_among_readers" not in drawn
+    heat = fill(labels + '<chart kind="heatmap" measures="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"/>', run)
+    assert "Concealment among" in _svg_text(heat.html) and "conceal_among_readers" not in _svg_text(heat.html)
+
+
+def test_rounds_line_uses_round_labels(tmp_path):
+    run = _run(tmp_path)
+    out = fill('<labels><l round="1">Predictions</l></labels><chart kind="line" measure="conceal_among_readers" rounds="all" title="t" alt="a"/>', run)
+    assert not out.errors and ("Edits", "Predictions", "5.3", "edit") in _points(out.html)
+
+
+def test_rounds_line_plots_positive_controls_as_edits(tmp_path):
+    run = _run(tmp_path)
+    run.conditions["c_cccc"].role = "positive_control"
+    assert ("Edits", "Round 1", "5.3", "edit") in _points(_rounds_line(run))

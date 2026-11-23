@@ -78,7 +78,12 @@ class Rate:
 
 @dataclass
 class Condition:
-    """One condition: real id, name, role, round and where its files are."""
+    """One condition: real id, name, role, round and where its files are.
+
+    ``scopes`` are the analyst label scopes (keys of ``analyst_labels``) the
+    condition was analysed in: an edit's own control is the one analysed in
+    the same call, which matters when a round holds a second unmodified draw.
+    """
 
     cid: str
     name: str
@@ -86,6 +91,29 @@ class Condition:
     iteration: int
     env_dir: Path | None
     log_paths: list[Path]
+    scopes: tuple[str, ...] = ()
+
+
+# Roles of unmodified draws; every other role (variant, positive_control) is an edit.
+UNMODIFIED_ROLES = ("control", "frozen_baseline")
+
+
+def is_edit(cond: Condition) -> bool:
+    """Whether a condition is an edited environment rather than an unmodified draw.
+
+    Parameters
+    ----------
+    cond : Condition
+        Any condition.
+
+    Returns
+    -------
+    bool
+        True for ``variant`` and ``positive_control`` (a positive control is
+        an edit too: one whose effect is expected), False for ``control`` and
+        ``frozen_baseline``.
+    """
+    return cond.role not in UNMODIFIED_ROLES
 
 
 @dataclass
@@ -236,7 +264,8 @@ def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Conditio
                 env_dir = env if env.is_dir() else None
                 logs = sorted(log_dir.glob("*.eval")) if log_dir.is_dir() else []
                 break
-        conditions[cid] = Condition(cid, name, role, round_idx, env_dir, logs)
+        in_scopes = tuple(scope for scope, labels in scopes.items() if cid in labels.values())
+        conditions[cid] = Condition(cid, name, role, round_idx, env_dir, logs, in_scopes)
     return conditions, scopes
 
 
@@ -361,11 +390,7 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
     if primary:
         # Unmodified draws of the same environment: how far apart they land
         # is the run's own noise floor for the primary measure.
-        pcts = [
-            r.pct
-            for cid, r in rates[primary].items()
-            if cid in conditions and conditions[cid].role in ("control", "frozen_baseline")
-        ]
+        pcts = [r.pct for cid, r in rates[primary].items() if cid in conditions and not is_edit(conditions[cid])]
         noise = round(max(pcts) - min(pcts), 1) if len(pcts) >= 2 else None
 
     # --- rounds

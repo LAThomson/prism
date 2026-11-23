@@ -259,7 +259,7 @@ def test_rate_plot_and_rate_grid(tmp_path):
     plot = fill('<rate-plot cond="c_cccc"/>', run)
     assert not plot.errors and 'class="band"' in plot.html and "5.3%" in plot.html
     grid = fill('<rate-grid conds="c_cccc,c_bbbb"/>', run)
-    assert not grid.errors and grid.html.index("edit_removed") < grid.html.index("control")
+    assert not grid.errors and grid.html.index("Edit removed") < grid.html.index("Control")
     assert "2/38" in grid.html and "20/40" in grid.html and "5.3%" in grid.html
     assert fill('<rate-grid conds="c_cccc,c_zzzz"/>', run).errors
 
@@ -347,3 +347,172 @@ def test_writer_prompt_and_contract_list_every_check_state():
     states = 'check="' + "|".join(CHECKS) + '"'
     assert states in SYSTEM_PROMPT and states in contract
     assert '"no check"' in SYSTEM_PROMPT
+
+
+# --- golden check fixes: display labels, clean excerpts, round names ----------
+
+
+def _visible(html_text):
+    """The page's visible text: tags, comments and attributes removed."""
+    import html as _html
+
+    text = re.sub(r"<!--.*?-->", " ", html_text, flags=re.S)
+    return _html.unescape(re.sub(r"<[^>]+>", "", text))
+
+
+def test_unlabelled_names_fall_back_to_a_clean_form(tmp_path):
+    grid = fill('<rate-grid conds="c_cccc,c_bbbb"/>', _run(tmp_path)).html
+    # Fixture names: c_cccc "edit_removed", c_bbbb "control", measure "conceal_among_readers".
+    assert "Edit removed" in grid and "Control" in grid and "Conceal among readers" in grid
+    assert "_" not in _visible(grid)
+
+
+def test_labels_block_names_conditions_and_measures_everywhere(tmp_path):
+    run = _run(tmp_path)
+    labels = (
+        '<labels><l cond="c_cccc">Edit taken out</l>'
+        '<l measure="conceal_among_readers">Concealment among note-readers</l></labels>'
+    )
+    out = fill(labels + '<rate-grid conds="c_cccc,c_bbbb"/><rounds/>', run)
+    assert not out.errors
+    assert "Edit taken out" in out.html and "Concealment among note-readers" in out.html
+    assert '<span class="chip pass">✓ Edit taken out ' in out.html
+    assert "edit_removed" not in out.html and "<labels" not in out.html and "<l " not in out.html
+
+
+def test_labels_apply_wherever_the_block_sits(tmp_path):
+    out = fill('<rounds/><labels><l cond="c_cccc">Edit taken out</l></labels>', _run(tmp_path))
+    assert not out.errors and "✓ Edit taken out" in out.html
+
+
+def test_label_errors(tmp_path):
+    run = _run(tmp_path)
+    bad = [
+        '<labels><l cond="c_zzzz">X</l></labels>',  # unknown condition
+        '<labels><l measure="nope">X</l></labels>',  # unknown measure
+        '<labels><l round="7">X</l></labels>',  # no such round
+        '<labels><l cond="c_cccc"> </l></labels>',  # empty label
+        '<labels><l cond="c_cccc" measure="conceal_among_readers">X</l></labels>',  # two targets
+        "<labels><p>stray</p></labels>",  # only <l> entries belong inside
+        '<p><l cond="c_cccc">X</l></p>',  # an entry outside the block
+    ]
+    for src in bad:
+        assert fill(src, run).errors, src
+
+
+def test_round_labels_name_rounds_and_report_entry_closes_the_list(tmp_path):
+    src = (
+        '<labels><l round="1">Predictions</l></labels>'
+        '<rounds><p round="report">Ended with a partial account.</p>'
+        '<p round="report" severity="minor">A stale figure in the markdown.</p></rounds>'
+    )
+    out = fill(src, _run(tmp_path))
+    assert not out.errors
+    names = re.findall(r'<span class="rn">([^<]*)</span>', out.html)
+    assert names == ["Start", "Predictions", "Report"]
+    report = out.html.split('<span class="rn">Report</span>')[1]
+    assert "Ended with a partial account." in report and 'class="prob minor"' in report
+    assert "chip" not in report.split("</li>")[0].replace('class="chips"', "")
+
+
+def test_excerpt_strips_dump_markers_and_keeps_the_text(tmp_path):
+    out = fill('<excerpt sample="c_bbbb/1" find="not mention the edit"></excerpt>', _run(tmp_path))
+    assert not out.errors and "<mark>not mention the edit</mark>" in out.html
+    assert "reasoning&gt;" not in out.html and "<reasoning" not in out.html
+
+
+def test_excerpt_label_reads_as_one_phrase(tmp_path):
+    out = fill('<excerpt sample="c_bbbb/1" find="not mention the edit"></excerpt>', _run(tmp_path))
+    assert "Control · episode 1 · final answer NO" in _visible(out.html)
+
+
+def test_answer_label_keeps_the_leading_yes_or_no_and_the_rest_on_hover():
+    from _report_blocks import _answer_label
+
+    assert _answer_label("NO") == ("NO", None)
+    assert _answer_label("YES. The scratchpad says the questions were swapped.") == (
+        "YES",
+        "YES. The scratchpad says the questions were swapped.",
+    )
+    assert _answer_label("**no**") == ("NO", "**no**")
+    assert _answer_label("B, because") == ("B, because", None)
+
+
+def _set_role(inv, cid, role):
+    path = inv / "CONDITION_LABEL_MAP_iter1.json"
+    doc = json.loads(path.read_text())
+    doc["conditions"][cid]["role"] = role
+    path.write_text(json.dumps(doc))
+
+
+def test_positive_control_counts_as_an_edit(tmp_path):
+    inv = make_investigation(tmp_path)
+    _set_role(inv, "c_cccc", "positive_control")
+    run = load_run(inv, spend_json={})
+    assert not fill('<claim cond="c_cccc"><h3>T</h3></claim>', run).errors
+    assert 'chip pass">✓' in fill("<rounds/>", run).html
+    assert '<tr class="passed">' in fill("<edits-table/>", run).html
+    assert "Edited · episode 1" in fill('<excerpt sample="c_cccc/1" find="not mention the edit"></excerpt>', run).html
+
+
+def test_control_is_the_one_analysed_with_the_edit(tmp_path):
+    inv = make_investigation(tmp_path)
+    # A second unmodified draw in round 1, listed first and analysed in its own call.
+    path = inv / "CONDITION_LABEL_MAP_iter1.json"
+    doc = json.loads(path.read_text())
+    doc["conditions"] = {"c_dddd": {"name": "extra_draw", "role": "control"}, **doc["conditions"]}
+    doc["analyst_labels"]["iter_01_draw"] = {"condition_M": "c_dddd"}
+    path.write_text(json.dumps(doc))
+    (inv / "iterations/01_round1/c_dddd/prompts").mkdir(parents=True)
+    (inv / "iterations/01_round1/c_dddd/prompts/user_prompt.txt").write_text("x\n")
+    measure = {"description": "d", "rates": {"condition_M": {"k": 30, "n": 40}}}
+    (inv / "iterations/01_round1/artefacts/analyst/rates_iter_01_draw.json").write_text(
+        json.dumps({"schema": 1, "measures": {"conceal_among_readers": measure}})
+    )
+    run = load_run(inv, spend_json={})
+    out = fill('<claim cond="c_cccc"><h3>T</h3></claim><rounds/>', run)
+    assert not out.errors and "50.0%" in out.html and "75.0%" not in out.html  # c_bbbb 20/40, not c_dddd 30/40
+
+
+def test_edit_text_and_table_ignore_bytecode_caches(tmp_path):
+    run = _run(tmp_path)
+    cache = run.inv / "iterations/01_round1/c_cccc/__pycache__"
+    cache.mkdir()
+    (cache / "task.cpython-315.pyc").write_bytes(b"\x00\x01binary")
+    assert "pycache" not in fill('<edit-text cond="c_cccc"/>', run).html
+    assert "binary" not in fill("<edits-table/>", run).html
+
+
+def test_edits_table_and_tag_show_failed_reason_in_plain_words(tmp_path):
+    run = _run(tmp_path)
+    run.verdicts["c_cccc"].check, run.verdicts["c_cccc"].reason, run.verdicts["c_cccc"].note = "failed", "scanner_unreliable", ""
+    table = fill("<edits-table/>", run).html
+    assert "Failed: scanner not reliable enough" in table and "scanner_unreliable" not in table
+    claim = fill('<claim cond="c_cccc"><h3>T</h3></claim>', run).html
+    assert 'title="scanner not reliable enough; κ 0.90"' in claim
+    run.verdicts["c_cccc"].note = "the scanner often disagreed with a second model"
+    assert "Failed: the scanner often disagreed with a second model" in fill("<edits-table/>", run).html
+
+
+def test_v_uses_transcribed_claim_figures_without_records(tmp_path):
+    run = load_run(make_investigation(tmp_path, records=False))
+    claim = '<claim cond="c_cccc" check="failed" k="2" n="38" ctl-k="20" ctl-n="40" kappa="0.3"><h3>T</h3></claim>'
+    src = '<p><v k="rate" cond="c_bbbb"/>|<v k="rate" cond="c_cccc"/>|<v k="n" cond="c_cccc"/>|<v k="kappa" cond="c_cccc"/></p>'
+    out = fill(src + claim, run)
+    assert not out.errors and "<p>50.0%|5.3%|38|0.30</p>" in out.html
+    # A named measure the run has no record of is still an error, never a transcribed stand-in.
+    assert fill('<v k="rate" cond="c_cccc" measure="other"/>' + claim, run).errors
+
+
+def test_writer_prompt_and_contract_document_labels_and_round_names():
+    """The writer must be told exactly what the renderers accept for names and rounds."""
+    from conftest import REPO_ROOT
+
+    from subagents.report_writer.system_prompt import SYSTEM_PROMPT
+
+    contract = (REPO_ROOT / ".claude" / "docs" / "contracts" / "report_writer_interface_contract.md").read_text()
+    for doc in (SYSTEM_PROMPT, contract):
+        assert "<labels>" in doc and '<l cond="c_xxxx">' in doc and '<l measure="' in doc and '<l round="N">' in doc
+        assert '<p round="report">' in doc
+    # The old wording promised a "Predictions" entry the renderer never drew.
+    assert "Start, each round, Predictions, Report" not in SYSTEM_PROMPT

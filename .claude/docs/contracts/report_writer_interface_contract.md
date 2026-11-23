@@ -50,20 +50,21 @@ The page body as HTML: the page's content only, with no `<html>`, `<head>` or `<
 | `<v k="noise\|cost"/>` | | the noise band in points; total cost |
 | `<v k="rate\|n\|kappa" cond="c_xxxx" [measure]/>` | `cond` | a condition's rate, episode count or agreement; never typed bare |
 | `<run-facts/>` | | model, route, eval, dates, cost |
-| `<claim cond="c_xxxx">` | `cond` | the first child is a heading; the builder adds the dot plot, noise band and check tag |
+| `<labels>` | inner `<l cond="c_xxxx">name</l>`, `<l measure="m">name</l>`, `<l round="N">name</l>` | the names shown for conditions, measures and rounds wherever a block prints one; digest names never appear on the page, and an unnamed one shows with underscores as spaces; shows nothing itself |
+| `<claim cond="c_xxxx">` | `cond` | an edited condition (variant or positive control); the first child is a heading; the builder adds the dot plot, noise band and check tag |
 | `<edit-text cond="c_xxxx"/>` | `cond`, optional `file` | the wording change against base |
 | `<excerpt sample="c_xxxx/<sample id>/<epoch>" find="..."/>` | `sample`, `find` | the sample id may be left out for a single-sample task; the label and final answer come from the log |
 | `<env-quote file="..." find="..."/>` | `file`, `find` | a quote from a base environment file |
 | `<rate-plot cond="c_xxxx"/>` | `cond` | a control-against-edit dot plot |
 | `<rate-grid conds="c_a,c_b" [measures]/>` | `conds` | rates, counts and intervals for several arms |
-| `<rounds>` | inner `<p round="N">` summary; `<p round="N" severity="minor\|major">` problem note | the round list |
+| `<rounds>` | inner `<p round="N">` summary; `<p round="N" severity="minor\|major">` problem note; `<p round="report">` (with or without `severity`) | the round list: one entry per round, "Start" then "Round N" unless `<labels>` names it, and a closing "Report" entry when there are `round="report"` notes |
 | `<edits-table>` | optional inner html | every edit; the html follows the table |
 | `<cost-table/>` | | spend by part |
 | `<chart kind="line\|hist\|heatmap\|bars" measure="m" conds="..." title="..." alt="..."/>` | `kind`, `title`, `alt`; `measure` (`measures` for heatmap); `conds` or, for `line`, `rounds="all"` | a matplotlib chart, drawn by the builder |
 | `<proposed-edit file="..." find="...">replacement</proposed-edit>` | `file`, `find` | a test not yet run, marked "proposed, not run" |
 | `<predict-plot cond="c_xxxx">` | inner `<span label="..." direction="up\|down\|none" [size="small\|large"]>` per account | directions and rough sizes only |
 
-**Fallback attributes on `<claim>`.** When the digest says `has_records: false` the builder has no verdict or rates record for the claim, and the Writer supplies them from the reports: `check="passed|failed|none"` (`none` for an edit run without a check), `k`, `n`, `ctl-k`, `ctl-n`, optional `kappa` and `reason`. The page marks such claims as transcribed, and the Report Reader checks them.
+**Fallback attributes on `<claim>`.** When the digest says `has_records: false` the builder has no verdict or rates record for the claim, and the Writer supplies them from the reports: `check="passed|failed|none"` (`none` for an edit run without a check), `k`, `n`, `ctl-k`, `ctl-n`, optional `kappa` and `reason`. The page marks such claims as transcribed, and the Report Reader checks them. A `<v k="rate|n|kappa">` without `measure` for a transcribed claim's condition or its control shows those figures.
 
 ---
 
