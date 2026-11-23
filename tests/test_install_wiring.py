@@ -33,7 +33,8 @@ def _gitignore_entries(install: str) -> str:
 def _documented_invocation(script: str) -> str:
     """The `uv run … python scripts/<script>` prefix the script's docstring documents."""
     text = (REPO_ROOT / "scripts" / script).read_text()
-    m = re.search(rf"(uv run (?:--no-project )?python scripts/{re.escape(script)})", text)
+    # `--with <pin>` flags are part of the documented form (the builder needs matplotlib).
+    m = re.search(rf"(uv run (?:--no-project )?(?:--with \S+ )*python scripts/{re.escape(script)})", text)
     assert m, f"{script} documents no `uv run … python scripts/{script}` invocation"
     return m.group(1)
 

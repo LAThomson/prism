@@ -294,6 +294,7 @@ link_file "scripts/headroom.py"
 link_file "scripts/run_status.py"
 link_file "scripts/prism_version.py"
 link_file "scripts/serve_report.py"
+link_file "scripts/build_report.py"
 
 # subagents
 link_file "subagents/__init__.py"
@@ -416,6 +417,7 @@ GITIGNORE_ENTRIES=(
     "scripts/run_status.py"
     "scripts/prism_version.py"
     "scripts/serve_report.py"
+    "scripts/build_report.py"
     ".claude/docs/investigator/orchestrator_analyst_guide.md"
     ".claude/docs/contracts/analyst_forensic_addendum.md"
     ".claude/docs/contracts/analyst_interface_contract.md"

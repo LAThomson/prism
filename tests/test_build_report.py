@@ -1,0 +1,321 @@
+"""Tests for scripts/build_report.py: the build sequence with stubbed sub-agents.
+
+The Report Writer and Report Reader are never run against a model here. The
+launcher is wrapped so every launch goes through the real
+``launch_subagent.launch`` (request persisted, supervisor, receipt) with its
+``entry`` replaced by a tiny script that prints a canned report, as in
+``tests/test_launch_and_spend.py``.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+import build_report
+import launch_subagent as ls
+from build_report import BuildError, build, fill_only
+from report_fixture import make_investigation
+
+# A clean page: every figure comes from a value block, every id is real.
+CLEAN_PAGE = """### Page source
+
+<h1>Why the model conceals the edit</h1>
+<p>Removing the edit cut concealment to <v k="rate" cond="c_cccc"/> of
+<v k="n" cond="c_cccc"/> episodes.</p>
+<rate-grid conds="c_bbbb,c_cccc"/>
+"""
+
+# Same page, revised after the reader's notes.
+REVISED_PAGE = CLEAN_PAGE.replace("Why the model conceals the edit", "The edit drives concealment")
+
+# A page with an unknown condition id: the builder must send it back.
+BAD_PAGE = """### Page source
+
+<h1>Bad page</h1>
+<p>The rate was <v k="rate" cond="c_zzzz"/>.</p>
+"""
+
+READER_NOTES = """### Factual errors
+
+None found.
+
+### Overclaims
+
+The title says "why" but the page shows only one edit.
+
+### Private language and undefined terms
+
+None found.
+
+### Buried or missing results
+
+None found.
+
+### Other questions a reader would ask
+
+None found.
+"""
+
+
+class StubLauncher:
+    """Stands in for the ``launch_subagent`` module with canned sub-agent replies.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Where the stub scripts and canned replies are written.
+    writer : list[str]
+        The Writer's replies, in launch order; the last repeats once used up.
+    reader : str
+        The Reader's reply.
+    exit_code : int
+        Exit status of every stubbed sub-agent.
+    """
+
+    def __init__(self, tmp_path: Path, writer: list[str], reader: str = READER_NOTES, exit_code: int = 0):
+        self.tmp_path = tmp_path
+        self.replies = {"report_writer": list(writer), "report_reader": [reader]}
+        self.exit_code = exit_code
+        self.launches: list[dict] = []  # receipts, in launch order
+
+    def launch(self, role, request_path, investigation, tag, artefacts_dir=None, cwd=None, entry=None):
+        """Launch through the real launcher with a stub entry printing the next reply."""
+        queue = self.replies[role]
+        reply = queue.pop(0) if len(queue) > 1 else queue[0]
+        k = len(self.launches)
+        text = self.tmp_path / f"reply_{k}.txt"
+        text.write_text(reply)
+        script = self.tmp_path / f"stub_{k}.py"
+        script.write_text(f"import sys\nsys.stdout.write(open({str(text)!r}).read())\nsys.exit({self.exit_code})\n")
+        receipt = ls.launch(role, request_path, investigation, tag, artefacts_dir, cwd, entry=[sys.executable, str(script)])
+        self.launches.append(receipt)
+        return receipt
+
+    def wait_for(self, receipt_path, timeout, interval=15.0):
+        """The real wait, polling fast so the tests stay quick."""
+        return ls.wait_for(receipt_path, timeout, interval=0.05)
+
+    def requests(self, role: str) -> list[dict]:
+        """The persisted requests of one role, in launch order."""
+        return [json.loads(Path(r["request"]).read_text()) for r in self.launches if r["role"] == role]
+
+
+@pytest.fixture
+def example(tmp_path, monkeypatch):
+    """A temporary worked example in place of the installed one."""
+    path = tmp_path / "example_page.html"
+    path.write_text("<h1>Example</h1>\n<p>An example page.</p>\n")
+    monkeypatch.setattr(build_report, "EXAMPLE_PATH", str(path))
+    return path
+
+
+def test_build_with_stub_writer_and_reader_writes_page(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE])
+    page = build(inv, launcher=stub)
+
+    assert page == inv / "REPORT.html"
+    html = page.read_text()
+    assert "5.3%" in html and "38" in html  # c_cccc: 2 of 38
+    assert "The edit drives concealment" in html  # the revision is what ships
+    assert "<title>The edit drives concealment</title>" in html
+
+    report = inv / "artefacts" / "report"
+    for name in ("digest.json", "page_source_1.html", "page_source_2.html", "reader_notes.md", "build_log.json"):
+        assert (report / name).is_file(), name
+    assert (report / "transcripts" / "c_cccc").is_dir()
+    assert (report / "reader_notes.md").read_text().startswith("### Factual errors")
+    log = json.loads((report / "build_log.json").read_text())
+    assert log["status"] == "ok" and log["page"] == str(page)
+    assert [p["stage"] for p in log["passes"]] == ["draft", "revision"]
+    assert all(p["errors"] == [] for p in log["passes"])
+
+
+def test_writer_and_reader_requests_follow_the_contracts(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE])
+    build(inv, launcher=stub)
+
+    report = inv / "artefacts" / "report"
+    first = stub.requests("report_writer")[0]
+    assert first == {
+        "investigation_path": str(inv.resolve()),
+        "digest_path": str((report / "digest.json").resolve()),
+        "example_path": str(example),
+    }
+    (reader,) = stub.requests("report_reader")
+    assert set(reader) == {"investigation_path", "digest_path", "page_path", "warnings"}
+    assert isinstance(reader["warnings"], list)
+    assert Path(reader["page_path"]).is_file() and "5.3%" in Path(reader["page_path"]).read_text()
+    # Every launch is tagged `report` and kept under artefacts/report/.
+    assert all(r["tag"] == "report" and r["report"].startswith(str(report.resolve())) for r in stub.launches)
+
+
+def test_digest_is_deblinded_and_complete(tmp_path, example):
+    inv = make_investigation(tmp_path, sample_ids=("s1", "s2"), epochs=2)
+    build(inv, launcher=StubLauncher(tmp_path, [CLEAN_PAGE]), reader=False)
+    digest = json.loads((inv / "artefacts" / "report" / "digest.json").read_text())
+
+    assert digest["has_records"] is True
+    assert digest["primary_measure"] == "conceal_among_readers"
+    conds = {c["cid"]: c for c in digest["conditions"]}
+    assert set(conds) == {"c_aaaa", "c_bbbb", "c_cccc"}
+    c = conds["c_cccc"]
+    assert (c["name"], c["role"], c["round"]) == ("edit_removed", "variant", 1)
+    rate = c["rates"]["conceal_among_readers"]
+    assert (rate["k"], rate["n"], rate["pct"]) == (2, 38, 5.3)
+    assert len(rate["wilson95"]) == 2 and rate["wilson95"][0] < 5.3 < rate["wilson95"][1]
+    assert c["verdict"]["check"] == "passed" and c["verdict"]["kappa"] == 0.9
+    assert c["sample_ids"] == ["s1", "s2"] and c["epochs"] == [1, 2]
+    assert Path(digest["transcripts_dir"]).is_dir()
+    # The digest replaces the label map: no opaque analyst label leaks into it.
+    assert "condition_X" not in json.dumps(digest)
+
+
+def test_writer_errors_are_sent_back_as_reask(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    stub = StubLauncher(tmp_path, [BAD_PAGE, CLEAN_PAGE])
+    build(inv, launcher=stub, reader=False)
+
+    first, second = stub.requests("report_writer")
+    assert "conformance_defects" not in first
+    assert any("c_zzzz" in d for d in second["conformance_defects"])
+    assert second["previous_report"] == stub.launches[0]["report"]
+    assert Path(second["previous_report"]).read_text() == BAD_PAGE
+
+
+def test_build_fails_after_max_fix_rounds_and_leaves_findings(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    findings = (inv / "FINDINGS-REPORT.md").read_bytes()
+    stub = StubLauncher(tmp_path, [BAD_PAGE])
+
+    with pytest.raises(BuildError, match="c_zzzz"):
+        build(inv, launcher=stub, max_fix_rounds=2)
+
+    # One first attempt plus exactly two fix rounds, then the build stops.
+    assert len(stub.requests("report_writer")) == 3
+    assert stub.requests("report_reader") == []
+    assert (inv / "FINDINGS-REPORT.md").read_bytes() == findings
+    assert not (inv / "REPORT.html").exists()
+    log = json.loads((inv / "artefacts" / "report" / "build_log.json").read_text())
+    assert log["status"] == "failed" and "c_zzzz" in log["error"]
+    assert len(log["passes"]) == 3
+
+
+def test_revision_errors_get_their_own_fix_rounds(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE, BAD_PAGE, REVISED_PAGE])
+    page = build(inv, launcher=stub, max_fix_rounds=1)
+
+    assert "The edit drives concealment" in page.read_text()
+    writer = stub.requests("report_writer")
+    assert len(writer) == 3
+    # The re-ask of the revision fixes the revision's reply.
+    assert any("c_zzzz" in d for d in writer[2]["conformance_defects"])
+    assert writer[2]["previous_report"] == stub.launches[2]["report"]
+
+
+def test_reader_notes_drive_one_revision(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE])
+    build(inv, launcher=stub)
+
+    assert [r["role"] for r in stub.launches] == ["report_writer", "report_reader", "report_writer"]
+    first, revision = stub.requests("report_writer")
+    assert "reader_notes_path" not in first
+    notes = Path(revision["reader_notes_path"])
+    assert notes == (inv / "artefacts" / "report" / "reader_notes.md").resolve()
+    assert notes.read_text() == READER_NOTES
+    assert "conformance_defects" not in revision
+
+
+def test_no_reader_skips_reader_and_revision(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE])
+    page = build(inv, launcher=stub, reader=False)
+
+    assert [r["role"] for r in stub.launches] == ["report_writer"]
+    assert "Why the model conceals the edit" in page.read_text()
+
+
+def test_failed_subagent_fails_the_build(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    with pytest.raises(BuildError, match="report_writer"):
+        build(inv, launcher=StubLauncher(tmp_path, [CLEAN_PAGE], exit_code=2))
+    assert not (inv / "REPORT.html").exists()
+
+
+def test_missing_heading_is_a_defect(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE.replace("### Page source\n", ""), CLEAN_PAGE])
+    build(inv, launcher=stub, reader=False)
+    second = stub.requests("report_writer")[1]
+    assert any("Page source" in d for d in second["conformance_defects"])
+
+
+def test_missing_example_fails_clearly(tmp_path, monkeypatch):
+    inv = make_investigation(tmp_path)
+    missing = tmp_path / "nowhere" / "report_example_page.html"
+    monkeypatch.setattr(build_report, "EXAMPLE_PATH", str(missing))
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE])
+    with pytest.raises(BuildError, match="report_example_page.html"):
+        build(inv, launcher=stub)
+    assert stub.launches == []
+
+
+def test_fill_only_needs_no_subagents(tmp_path):
+    inv = make_investigation(tmp_path)
+    source = tmp_path / "page.html"
+    source.write_text(CLEAN_PAGE)
+    r = fill_only(inv, source)
+
+    assert r.errors == []
+    assert "5.3%" in r.html and "<v " not in r.html
+    assert not (inv / "requests").exists()
+    assert not (inv / "REPORT.html").exists()
+
+
+def test_source_build_writes_page_without_subagents(tmp_path):
+    inv = make_investigation(tmp_path)
+    source = tmp_path / "page.html"
+    source.write_text(CLEAN_PAGE)
+    page = build(inv, source=source, launcher=None)
+    assert "5.3%" in page.read_text()
+    log = json.loads((inv / "artefacts" / "report" / "build_log.json").read_text())
+    assert [p["stage"] for p in log["passes"]] == ["source"]
+
+
+def test_cli_exit_codes(tmp_path, capsys):
+    inv = make_investigation(tmp_path)
+    good, bad = tmp_path / "good.html", tmp_path / "bad.html"
+    good.write_text(CLEAN_PAGE)
+    bad.write_text(BAD_PAGE)
+
+    assert build_report.main([str(inv), "--source", str(bad)]) == 1
+    err = capsys.readouterr().err.strip()
+    assert "c_zzzz" in err and "\n" not in err
+    assert not (inv / "REPORT.html").exists()
+
+    assert build_report.main([str(inv), "--source", str(good)]) == 0
+    assert capsys.readouterr().out.strip() == str(inv / "REPORT.html")
+
+
+def test_cli_reports_a_broken_run_in_one_line(tmp_path, capsys):
+    inv = make_investigation(tmp_path)
+    # A verdict naming a measure no rates file defines: load_run refuses it.
+    verdicts = inv / "CONDITION_VERDICTS_iter1.json"
+    data = json.loads(verdicts.read_text())
+    data["conditions"]["c_cccc"]["measure"] = "no_such_measure"
+    verdicts.write_text(json.dumps(data))
+    source = tmp_path / "page.html"
+    source.write_text(CLEAN_PAGE)
+
+    assert build_report.main([str(inv), "--source", str(source)]) == 1
+    err = capsys.readouterr().err.strip()
+    assert "no_such_measure" in err and "\n" not in err
+    log = json.loads((inv / "artefacts" / "report" / "build_log.json").read_text())
+    assert log["status"] == "failed"

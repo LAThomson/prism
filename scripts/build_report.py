@@ -1,0 +1,645 @@
+"""Build the HTML report page for a finished forensics run.
+
+Run by the lead as the last step of a run, or by hand on any finished run::
+
+    uv run --with matplotlib==3.9.2 python scripts/build_report.py investigations/<name> [--source PAGE_SOURCE] [--overlay DIR] [--no-reader]
+
+The sequence (spec section 5.1):
+
+1. Total the run's spend (``spend.py --json``; a failure only drops the cost).
+2. Load the run de-blinded (``_report_data.load_run``), dump every episode's
+   transcript to text and write ``digest.json``: the facts the sub-agents get
+   instead of the label map and verdict records.
+3. Launch the Report Writer (tag ``report``). Fill and check its page source;
+   errors go back through the re-ask fields, at most ``max_fix_rounds`` times.
+4. Assemble a draft page and launch the Report Reader on it, with the
+   builder's warnings (prose numbers matching nothing in the run).
+5. Launch the Writer once more with the reader's notes (the revision pass),
+   fill and check again (errors get their own fix rounds), and save the page
+   as ``<inv>/REPORT.html``.
+
+``--source`` skips the sub-agents: it fills and checks a page source you
+already have and saves the page. ``--overlay`` names a folder of verdict and
+rates files read as if they sat in the run (backfills of older runs).
+``--no-reader`` stops after the first writing pass.
+
+Everything the build produces is kept under ``<inv>/artefacts/report/``:
+``digest.json``, ``transcripts/``, ``page_source_<n>.html`` (one per Writer
+reply), ``reader_notes.md``, ``draft.html`` (the page the reader saw), the
+sub-agents' own outputs, and ``build_log.json`` (each pass's errors, warnings
+and transcribed claims), written on success and on failure.
+
+The page is extra, never a gate: any failure exits 1 with a one-line message,
+writes no ``REPORT.html`` and leaves ``FINDINGS-REPORT.md`` as it was; the run
+still counts as finished. Exit 0 prints the page's path.
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from inspect_ai.log import read_eval_log
+
+import launch_subagent
+from _report_blocks import FillResult, fill, parse_page_source
+from _report_checks import check
+from _report_data import ReportDataError, RunData, load_run
+from _report_logs import dump_all
+from _report_page import assemble
+
+# Resolved through the real path so a symlinked scripts/ (a live install) and a
+# pinned copy both find the scaffold's own files, as subagents/runner.py does.
+SCAFFOLD_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+# The worked page source the Writer copies the shape of.
+EXAMPLE_PATH = os.path.join(SCAFFOLD_ROOT, ".claude", "docs", "references", "report_example_page.html")
+# spend.py sits beside this script in the scaffold and in every target.
+SPEND_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spend.py")
+
+# Every sub-agent launch of the build carries this tag in its output names.
+TAG = "report"
+# How long one sub-agent may run, and how often its receipt is polled.
+WAIT_TIMEOUT_SECONDS = 2 * 3600.0
+POLL_SECONDS = 15.0
+# spend.py walks the run and may fetch a price list; it must not hang the build.
+SPEND_TIMEOUT_SECONDS = 300
+
+# The heading the Writer's report must start with.
+_HEADING_RE = re.compile(r"^#+\s*page source\s*$", re.I | re.M)
+
+
+class BuildError(Exception):
+    """The page could not be built; the message is one line for the lead."""
+
+
+# --- small helpers -----------------------------------------------------------
+
+
+def report_dir(inv: Path) -> Path:
+    """The folder holding everything the build writes except the page.
+
+    Parameters
+    ----------
+    inv : Path
+        Investigation folder.
+
+    Returns
+    -------
+    Path
+        ``<inv>/artefacts/report``.
+    """
+    return inv / "artefacts" / "report"
+
+
+def _one_line(text: str) -> str:
+    """Collapse a message onto one line, for the CLI and the lead.
+
+    Parameters
+    ----------
+    text : str
+        Any message.
+
+    Returns
+    -------
+    str
+        The message with runs of whitespace (newlines included) made one space.
+    """
+    return " ".join(str(text).split())
+
+
+def _write_json(path: Path, obj: Any) -> None:
+    """Write JSON, creating parent folders.
+
+    Parameters
+    ----------
+    path : Path
+        Destination file.
+    obj : Any
+        JSON-serialisable content.
+
+    Returns
+    -------
+    None
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, indent=2) + "\n")
+
+
+def spend_json(inv: Path) -> tuple[dict, str | None]:
+    """The run's spend from ``spend.py --json``, or nothing if it fails.
+
+    Parameters
+    ----------
+    inv : Path
+        Investigation folder.
+
+    Returns
+    -------
+    tuple[dict, str | None]
+        (the spend dict, or ``{}``; why it failed, or None). Without spend the
+        page only loses its cost figures, so a failure never stops the build.
+    """
+    try:
+        proc = subprocess.run(
+            [sys.executable, SPEND_SCRIPT, str(inv), "--json"],
+            capture_output=True,
+            text=True,
+            timeout=SPEND_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {}, _one_line(f"spend.py did not run: {exc}")
+    if proc.returncode != 0:
+        tail = proc.stderr.strip().splitlines()[-1:] or ["no message"]
+        return {}, _one_line(f"spend.py exited {proc.returncode}: {tail[0]}")
+    try:
+        data = json.loads(proc.stdout)
+    except ValueError as exc:
+        return {}, _one_line(f"spend.py printed no JSON: {exc}")
+    return (data, None) if isinstance(data, dict) else ({}, "spend.py printed JSON that is not an object")
+
+
+def _page_title(filled_html: str, inv: Path) -> str:
+    """The page title: the text of the page's first ``<h1>``, else the run's name.
+
+    Parameters
+    ----------
+    filled_html : str
+        The filled page body.
+    inv : Path
+        Investigation folder, for the fallback.
+
+    Returns
+    -------
+    str
+        Plain text (``assemble`` escapes it), e.g. ``"Why the model conceals the edit"``.
+    """
+    m = re.search(r"<h1\b[^>]*>(.*?)</h1\s*>", filled_html, flags=re.S | re.I)
+    text = _one_line(html.unescape(re.sub(r"<[^>]+>", "", m.group(1)))) if m else ""
+    return text or f"Prism report: {inv.name}"
+
+
+# --- the digest ----------------------------------------------------------------
+
+
+def _samples_of(log_paths: list[Path]) -> tuple[list[str], list[int], dict[str, list[int]] | None]:
+    """Sample ids and epochs in a condition's logs.
+
+    Parameters
+    ----------
+    log_paths : list[Path]
+        The condition's ``.eval`` files.
+
+    Returns
+    -------
+    tuple
+        (sorted sample ids, sorted epochs seen, and per-id epochs only when the
+        ids do not all share the same epochs, else None), e.g.
+        ``(["s1", "s2"], [1, 2], None)``.
+    """
+    by_id: dict[str, set[int]] = {}
+    for path in log_paths:
+        for s in read_eval_log(str(path)).samples or []:
+            by_id.setdefault(str(s.id), set()).add(int(s.epoch))
+    epochs = sorted(set().union(*by_id.values())) if by_id else []
+    uneven = len({frozenset(e) for e in by_id.values()}) > 1
+    return sorted(by_id), epochs, ({k: sorted(v) for k, v in sorted(by_id.items())} if uneven else None)
+
+
+def make_digest(run: RunData, transcripts: Path) -> dict:
+    """The de-blinded run facts the Writer and Reader get in their prompts.
+
+    Complete enough that neither sub-agent needs the label map or the verdict
+    records: real condition ids, names and roles, every rate with its Wilson
+    interval, verdicts, the noise band, cost, and the samples each condition's
+    logs hold (the ids and epochs a ``sample=`` attribute may name).
+
+    Parameters
+    ----------
+    run : RunData
+        The loaded run.
+    transcripts : Path
+        Where ``dump_all`` wrote the transcripts.
+
+    Returns
+    -------
+    dict
+        JSON-serialisable digest.
+    """
+    # --- conditions, with their rates, verdict and samples
+    conditions = []
+    for cid, cond in run.conditions.items():
+        rates = {
+            m: {"k": r.k, "n": r.n, "pct": r.pct, "wilson95": [round(x, 1) for x in r.wilson95]}
+            for m, by_cid in run.rates.items()
+            if (r := by_cid.get(cid)) is not None
+        }
+        v = run.verdicts.get(cid)
+        ids, epochs, uneven = _samples_of(cond.log_paths)
+        entry = {
+            "cid": cid,
+            "name": cond.name,
+            "role": cond.role,
+            "round": cond.iteration,
+            "files": cond.env_dir.relative_to(run.inv).as_posix() if cond.env_dir else None,
+            "rates": rates,
+            "verdict": (
+                {"check": v.check, "reason": v.reason, "note": v.note, "kappa": v.kappa, "measure": v.measure} if v else None
+            ),
+            "sample_ids": ids,
+            "epochs": epochs,
+        }
+        if uneven:
+            entry["epochs_by_sample"] = uneven
+        conditions.append(entry)
+
+    # --- cost by part, as the cost table shows it
+    spend = run.spend
+    cost = None
+    if "total_cost_usd" in spend:
+        parts = {
+            key: spend[key]["total_cost_usd"]
+            for key in ("subagents", "lead", "evals", "analyst_calls")
+            if isinstance(spend.get(key), dict) and spend[key].get("total_cost_usd") is not None
+        }
+        cost = {"total_usd": spend["total_cost_usd"], "parts": parts}
+
+    return {
+        "investigation": run.inv.name,
+        "has_records": run.has_records,
+        "primary_measure": run.primary_measure,
+        "noise_points": run.noise,
+        "measures": run.measure_text,
+        "conditions": conditions,
+        "rounds": [{"round": r.index, "folder": r.tag, "summary": r.summary, "conditions": r.cids} for r in run.rounds],
+        "cost": cost,
+        "transcripts_dir": str(transcripts),
+        "transcript_files": "<cid>/<sample id>_epoch_<epoch>.txt",
+    }
+
+
+# --- filling and checking ---------------------------------------------------------
+
+
+def fill_and_check(text: str, run: RunData, *, need_heading: bool) -> tuple[str, FillResult]:
+    """Clean a page source, fill its blocks and run the builder's checks.
+
+    Parameters
+    ----------
+    text : str
+        The Writer's reply, or a page source read from a file.
+    run : RunData
+        The loaded run.
+    need_heading : bool
+        True for a Writer reply, which must carry the ``### Page source``
+        heading (its contract); a hand-written source need not.
+
+    Returns
+    -------
+    tuple[str, FillResult]
+        The cleaned source and the filled, checked page with its errors and
+        warnings.
+    """
+    source, _ = parse_page_source(text)  # fill re-scans, so its errors include these
+    filled = fill(source, run)
+    result = check(source, filled, run)
+    if need_heading and not _HEADING_RE.search(text):
+        result.errors.insert(0, "the reply does not begin with the `### Page source` heading")
+    if not source.strip():
+        result.errors.insert(0, "the reply holds no page source")
+    return source, result
+
+
+def fill_only(inv: Path, source: Path, overlay: Path | None = None) -> FillResult:
+    """Fill and check a page source against a run, with no sub-agents.
+
+    Parameters
+    ----------
+    inv : Path
+        Investigation folder.
+    source : Path
+        A page source file (the block form; a ``### Page source`` heading and
+        fence are optional).
+    overlay : Path | None
+        Folder of verdict and rates files read as if they sat in the run.
+
+    Returns
+    -------
+    FillResult
+        The filled body html with the errors and warnings found.
+
+    Raises
+    ------
+    ReportDataError
+        If the run's records are inconsistent.
+    """
+    inv = Path(inv)
+    spend, _ = spend_json(inv)
+    run = load_run(inv, spend_json=spend, overlay=overlay)
+    return fill_and_check(Path(source).read_text(encoding="utf-8"), run, need_heading=False)[1]
+
+
+# --- the build ------------------------------------------------------------------
+
+
+class _Build:
+    """One build's state: the run, the launcher and the log being written.
+
+    Parameters
+    ----------
+    inv : Path
+        Investigation folder (absolute).
+    run : RunData
+        The loaded run.
+    launcher : module-like
+        Has ``launch`` and ``wait_for`` with ``launch_subagent``'s signatures.
+    max_fix_rounds : int
+        Re-asks allowed per writing pass.
+    log : dict
+        The build log, updated in place.
+    """
+
+    def __init__(self, inv: Path, run: RunData, launcher: Any, max_fix_rounds: int, log: dict):
+        self.inv, self.run, self.launcher, self.max_fix_rounds, self.log = inv, run, launcher, max_fix_rounds, log
+        self.dir = report_dir(inv)
+        self.sources = 0  # page_source_<n>.html files written so far
+
+    def launch(self, role: str, request: dict) -> tuple[dict, str]:
+        """Launch one sub-agent, wait for it, and read its report.
+
+        Parameters
+        ----------
+        role : str
+            ``report_writer`` or ``report_reader``.
+        request : dict
+            The request fields.
+
+        Returns
+        -------
+        tuple[dict, str]
+            (the final receipt, the report's text).
+
+        Raises
+        ------
+        BuildError
+            If the sub-agent failed, died or timed out.
+        """
+        # The launcher copies the request into requests/; this file is only the hand-off.
+        tmp = self.dir / f"_request_{role}.json"
+        _write_json(tmp, request)
+        try:
+            receipt = self.launcher.launch(role, str(tmp), str(self.inv), TAG, artefacts_dir=str(self.dir))
+        finally:
+            tmp.unlink(missing_ok=True)
+        final = self.launcher.wait_for(receipt["receipt"], WAIT_TIMEOUT_SECONDS, interval=POLL_SECONDS)
+        self.log["launches"].append({"role": role, "receipt": final["receipt"], "report": final["report"]})
+        if final.get("state") != "finished" or final.get("exit_code") != 0:
+            state = final.get("state")
+            why = f"exit {final['exit_code']}" if final.get("exit_code") is not None else f"state {state}"
+            raise BuildError(f"{role} did not finish cleanly ({why}); see {final.get('stderr')}")
+        return final, Path(final["report"]).read_text(encoding="utf-8")
+
+    def write_pass(self, stage: str, base: dict) -> tuple[str, FillResult]:
+        """One writing pass: the Writer's reply, then re-asks until it fills cleanly.
+
+        Parameters
+        ----------
+        stage : str
+            ``draft`` or ``revision``, recorded in the log.
+        base : dict
+            The Writer request without re-ask fields.
+
+        Returns
+        -------
+        tuple[str, FillResult]
+            The clean page source and its filled, checked page.
+
+        Raises
+        ------
+        BuildError
+            If the page still has errors after ``max_fix_rounds`` re-asks.
+        """
+        request = base
+        for attempt in range(self.max_fix_rounds + 1):
+            receipt, reply = self.launch("report_writer", request)
+            source, result = fill_and_check(reply, self.run, need_heading=True)
+
+            # --- keep every reply's source and findings, for audit
+            self.sources += 1
+            name = f"page_source_{self.sources}.html"
+            (self.dir / name).write_text(source + "\n", encoding="utf-8")
+            self.log["passes"].append(
+                {
+                    "stage": stage,
+                    "attempt": attempt,
+                    "page_source": name,
+                    "writer_report": receipt["report"],
+                    "errors": result.errors,
+                    "warnings": result.warnings,
+                    "transcribed": list(self.run.transcribed),
+                }
+            )
+            if not result.errors:
+                return source, result
+
+            # --- re-ask: the builder's errors at specific blocks, plus the reply
+            # they were found in; the revision's reader notes are already in it
+            request = {
+                **{k: v for k, v in base.items() if k != "reader_notes_path"},
+                "conformance_defects": result.errors,
+                "previous_report": receipt["report"],
+            }
+        n = len(result.errors)
+        raise BuildError(
+            f"the {stage} page still has {n} error{'s' * (n != 1)} after {self.max_fix_rounds} fix "
+            f"round{'s' * (self.max_fix_rounds != 1)}: {result.errors[0]}"
+        )
+
+
+def _write_page(inv: Path, body: str, run: RunData) -> Path:
+    """Wrap a filled body in the page shell and save it as ``REPORT.html``.
+
+    Parameters
+    ----------
+    inv : Path
+        Investigation folder.
+    body : str
+        Filled, checked page body.
+    run : RunData
+        The loaded run.
+
+    Returns
+    -------
+    Path
+        ``<inv>/REPORT.html``.
+    """
+    page = inv / "REPORT.html"
+    # Written whole then renamed, so a crash never leaves half a page behind.
+    tmp = page.with_name(".REPORT.html.tmp")
+    tmp.write_text(assemble(body, run, _page_title(body, inv)), encoding="utf-8")
+    os.replace(tmp, page)
+    return page
+
+
+def build(
+    inv: Path,
+    *,
+    source: Path | None = None,
+    overlay: Path | None = None,
+    launcher: Any = launch_subagent,
+    max_fix_rounds: int = 2,
+    reader: bool = True,
+) -> Path:
+    """Build ``REPORT.html`` for a finished run.
+
+    Parameters
+    ----------
+    inv : Path
+        Investigation folder.
+    source : Path | None
+        A page source to fill instead of launching any sub-agent.
+    overlay : Path | None
+        Folder of verdict and rates files read as if they sat in the run.
+    launcher : module-like
+        ``launch_subagent``, or a stand-in with its ``launch`` and
+        ``wait_for`` (the tests' stub).
+    max_fix_rounds : int
+        Re-asks allowed per writing pass when the page has errors.
+    reader : bool
+        False skips the Report Reader and the revision pass (``--no-reader``).
+
+    Returns
+    -------
+    Path
+        The ``REPORT.html`` path.
+
+    Raises
+    ------
+    BuildError
+        On any failure; ``build_log.json`` records it, and no page is written.
+    """
+    inv = Path(inv).resolve()
+    out = report_dir(inv)
+    log: dict[str, Any] = {
+        "status": "failed",
+        "error": None,
+        "page": None,
+        "source": str(source) if source else None,
+        "overlay": str(overlay) if overlay else None,
+        "spend_error": None,
+        "transcripts": None,
+        "reader_notes": None,
+        "launches": [],
+        "passes": [],
+    }
+    try:
+        if not inv.is_dir():
+            raise BuildError(f"no investigation folder at {inv}")
+        out.mkdir(parents=True, exist_ok=True)
+
+        # --- the run, de-blinded
+        spend, log["spend_error"] = spend_json(inv)
+        run = load_run(inv, spend_json=spend, overlay=overlay)
+
+        # --- a page source in hand: no sub-agents
+        if source is not None:
+            src, result = fill_and_check(Path(source).read_text(encoding="utf-8"), run, need_heading=False)
+            log["passes"].append(
+                {"stage": "source", "attempt": 0, "page_source": str(source), "errors": result.errors,
+                 "warnings": result.warnings, "transcribed": list(run.transcribed)}
+            )  # fmt: skip
+            if result.errors:
+                n = len(result.errors)
+                raise BuildError(f"the page source has {n} error{'s' * (n != 1)}: {result.errors[0]}")
+            page = _write_page(inv, result.html, run)
+            log.update(status="ok", page=str(page))
+            return page
+
+        # --- the Writer's inputs: example, transcripts, digest
+        if not os.path.isfile(EXAMPLE_PATH):
+            raise BuildError(f"the worked example page is missing: {EXAMPLE_PATH}")
+        transcripts = out / "transcripts"
+        shutil.rmtree(transcripts, ignore_errors=True)  # a rebuild never keeps stale dumps
+        log["transcripts"] = dump_all(run, transcripts)
+        digest = out / "digest.json"
+        _write_json(digest, make_digest(run, transcripts))
+        base = {"investigation_path": str(inv), "digest_path": str(digest), "example_path": EXAMPLE_PATH}
+        b = _Build(inv, run, launcher, max_fix_rounds, log)
+
+        # --- draft, then the cold reader and one revision
+        _, result = b.write_pass("draft", base)
+        if reader:
+            draft = out / "draft.html"
+            draft.write_text(assemble(result.html, run, _page_title(result.html, inv)), encoding="utf-8")
+            reader_request = {
+                "investigation_path": str(inv),
+                "digest_path": str(digest),
+                "page_path": str(draft),
+                "warnings": result.warnings,
+            }
+            _, notes_text = b.launch("report_reader", reader_request)
+            notes = out / "reader_notes.md"
+            notes.write_text(notes_text, encoding="utf-8")
+            log["reader_notes"] = str(notes)
+            _, result = b.write_pass("revision", {**base, "reader_notes_path": str(notes)})
+
+        page = _write_page(inv, result.html, run)
+        log.update(status="ok", page=str(page))
+        return page
+    except BuildError as exc:
+        log["error"] = _one_line(str(exc))
+        raise
+    except ReportDataError as exc:
+        # The run's records are inconsistent; the message names the file.
+        log["error"] = _one_line(str(exc))
+        raise BuildError(log["error"]) from exc
+    except Exception as exc:  # noqa: BLE001 - the page is never a gate: every failure is one logged line
+        log["error"] = _one_line(f"{type(exc).__name__}: {exc}")
+        raise BuildError(log["error"]) from exc
+    finally:
+        try:
+            _write_json(out / "build_log.json", log)
+        except OSError:
+            pass  # no artefacts folder to log into; the error itself still surfaces
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Command-line entry point.
+
+    Parameters
+    ----------
+    argv : list[str] | None
+        Arguments; ``sys.argv[1:]`` when None.
+
+    Returns
+    -------
+    int
+        0 with the page path on stdout; 1 with a one-line error on stderr.
+    """
+    parser = argparse.ArgumentParser(description="Build the HTML report page for a finished forensics run.")
+    parser.add_argument("investigation", help="investigations/<name>")
+    parser.add_argument("--source", type=Path, help="fill this page source instead of launching sub-agents")
+    parser.add_argument("--overlay", type=Path, help="folder of verdict and rates files read as part of the run")
+    parser.add_argument("--no-reader", action="store_true", help="skip the cold reader and the revision pass")
+    args = parser.parse_args(argv)
+    try:
+        page = build(Path(args.investigation), source=args.source, overlay=args.overlay, reader=not args.no_reader)
+    except BuildError as exc:
+        print(f"build_report: {_one_line(str(exc))}", file=sys.stderr)
+        return 1
+    except Exception as exc:  # noqa: BLE001 - the page is never a gate: fail in one line, never a traceback
+        print(f"build_report: unexpected {type(exc).__name__}: {_one_line(str(exc))}", file=sys.stderr)
+        return 1
+    print(page)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

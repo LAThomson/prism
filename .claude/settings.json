@@ -134,6 +134,7 @@
       "Bash(uv run python scripts/execute_evals.py *)",
       "Bash(uv run python scripts/launch_subagent.py *)",
       "Bash(uv run python scripts/serve_report.py *)",
+      "Bash(uv run --with matplotlib==3.9.2 python scripts/build_report.py *)",
       "Bash(uv run --no-project python scripts/launch_subagent.py *)",
       "Bash(uv run python scripts/spend.py *)",
       "Bash(uv run --no-project python scripts/spend.py *)",

@@ -155,6 +155,7 @@ unlink_file "scripts/headroom.py"
 unlink_file "scripts/run_status.py"
 unlink_file "scripts/prism_version.py"
 unlink_file "scripts/serve_report.py"
+unlink_file "scripts/build_report.py"
 
 # subagents
 unlink_file "subagents/__init__.py"
