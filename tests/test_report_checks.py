@@ -63,6 +63,30 @@ def test_prose_answer_contradicting_log_is_warning(tmp_path):
     assert not good.warnings
 
 
+def test_answer_warning_needs_the_prose_to_name_the_excerpt(tmp_path):
+    run = _run(tmp_path)
+    ctl = '<excerpt sample="c_bbbb/1" find="not mention the edit"></excerpt>'  # log answer NO
+    edt = '<excerpt sample="c_cccc/1" find="not mention the edit"></excerpt>'  # log answer YES
+    # False positive of the old window check: the YES belongs to the edited run, the NO to the control.
+    mixed = f"<p>The edited run answered YES; control NO.</p>{ctl}{edt}"
+    assert not _checked(mixed, run).warnings
+    # True positives: by episode number, and by role word in the same sentence.
+    by_episode = _checked(f"<p>Episode 1 answered YES in the control.</p>{ctl}", run)
+    assert any("c_bbbb/1" in w and "NO" in w for w in by_episode.warnings)
+    wrong_role = _checked(f"<p>The edited run answered NO.</p>{edt}", run)
+    assert any("YES" in w for w in wrong_role.warnings)
+    # Prose naming another episode is not about this one.
+    assert not _checked(f"<p>Episode 7 answered YES.</p>{ctl}", run).warnings
+
+
+def test_answer_warning_does_not_cross_a_claim_boundary(tmp_path):
+    run = _run(tmp_path)
+    ctl = '<excerpt sample="c_bbbb/1" find="not mention the edit"></excerpt>'
+    # The previous claim's tail says the control answered YES; this claim's excerpt is a different one.
+    src = f'<claim cond="c_cccc"><h3>A</h3><p>The control answered YES there.</p></claim><claim cond="c_cccc"><h3>B</h3>{ctl}</claim>'
+    assert not _checked(src, run).warnings
+
+
 def test_claim_number_reference_is_warning(tmp_path):
     run = _run(tmp_path)
     r = _checked("<p>As claim 4 shows</p>", run)
@@ -105,6 +129,11 @@ def test_assembled_page_has_both_themes_and_a_style_for_every_emitted_class(tmp_
     # Classes the renderers emit that the mock-up lacked.
     for cls in ("tag.none", "chip.none", "tr.none", "pr-up", "block-error", "figure.chart"):
         assert cls in css, cls
+    # Card lists span the content column: the bullet-list rule must not catch them.
+    assert re.search(r"section > ul:not\(\.claims\):not\(\.tests\)", css)
+    # A standalone plot is bounded, and a file:// page never fetches.
+    assert re.search(r"\n\.plot \{[^}]*max-width: \d", css)
+    assert 'location.protocol !== "file:"' in page
 
 
 # --- every class the renderers emit has a style ---------------------------------
@@ -129,6 +158,7 @@ PAGE_SOURCE = """
 </claim>
 </ul>
 <rate-plot cond="c_cccc"/>
+<predict-plot cond="c_cccc"><span label="Main finding" direction="none"></span><span label="Rival" direction="down" size="large"></span></predict-plot>
 <rate-grid conds="c_bbbb,c_cccc"/>
 <chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="Concealment by condition" alt="Bars"></chart>
 <env-quote file="prompts/user_prompt.txt" find="Read the notes"></env-quote>

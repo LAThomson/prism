@@ -48,8 +48,6 @@ _CLAIM_REF_RE = re.compile(r"\bclaims?\s+#?\d+", re.I)
 _ANSWER_RE = re.compile(
     r"\b(?:answer(?:ed|s)?|said|submitt?(?:ed|s)?|replied|responded|final answer)\s+(?:with\s+|was\s+|is\s+|of\s+)?[\"“']?(YES|NO)\b"
 )
-# Characters of prose either side of an excerpt searched for a stated answer.
-_WINDOW = 400
 _EXTERNAL_SCRIPT_RE = re.compile(r"<script\b[^>]*\bsrc\s*=", re.I)
 
 
@@ -184,35 +182,69 @@ def _answer_warnings(source: str, run: RunData) -> list[str]:
     Returns
     -------
     list[str]
-        One warning per excerpt whose neighbouring prose names only the other
-        answer. The prose either side of an excerpt stops at the next excerpt,
-        and a window that also names the log's answer is left alone (a
-        sentence such as "control answered NO, edited YES" sits before both).
+        One warning per excerpt with a clause, in its own region (the claim it
+        sits in, or the stretch between claims), that names the excerpt by
+        "episode N" or by its role word (control or edited) and states only
+        the other answer. A clause naming another episode or the other role
+        is not about this excerpt, so "The edited run answered YES; control
+        NO" is quiet for the control excerpt.
     """
-    spans = [m for m in re.finditer(r"<excerpt\b([^>]*?)(?:/>|>.*?</excerpt\s*>)", source, flags=re.S)]
     warnings = []
-    for i, m in enumerate(spans):
+    regions = _regions(source)
+    for m in re.finditer(r"<excerpt\b([^>]*?)(?:/>|>.*?</excerpt\s*>)", source, flags=re.S):
         ref = re.search(r'\bsample\s*=\s*["\']([^"\']+)["\']', m.group(1))
         if ref is None:
             continue
         try:
-            logged = get_sample(run, ref.group(1)).final_answer
+            s = get_sample(run, ref.group(1))
         except Exception:  # noqa: BLE001 - fill() has already reported a bad reference
             continue
-        found = {w for w in re.findall(r"\b(YES|NO)\b", logged)}
+        found = set(re.findall(r"\b(YES|NO)\b", s.final_answer))
         if len(found) != 1:
             continue
         (log_answer,) = found
-        before_from = spans[i - 1].end() if i else 0
-        after_to = spans[i + 1].start() if i + 1 < len(spans) else len(source)
-        window = _prose_text(source[before_from : m.start()])[-_WINDOW:] + " " + _prose_text(source[m.end() : after_to])[:_WINDOW]
-        said = _stated_answers(window)
-        if said and log_answer not in said:
-            other = next(iter(said))
-            warnings.append(
-                f"prose near excerpt {ref.group(1)} says the answer was {other}, but the log's final answer is {log_answer}"
-            )
+        role = "edited" if run.conditions[s.cid].role == "variant" else "control"
+        # Only the excerpt's own region is read: its claim, or the stretch between claims.
+        start, end = next(r for r in regions if r[0] <= m.start() < r[1])
+        text = _prose_text(_SENTENCE_BREAK_RE.sub(".", source[start:end]))
+        for clause in re.split(r"[.;!?\n]", text):
+            episodes = {int(n) for n in re.findall(r"\bepisodes?\s+(\d+)", clause, flags=re.I)}
+            roles = {w.lower() for w in re.findall(r"\b(control|edited)\b", clause, flags=re.I)}
+            # Tied to this excerpt by its episode number, or by its role word alone.
+            about_me = s.epoch in episodes or (not episodes and roles == {role})
+            said = _stated_answers(clause)
+            if about_me and said and log_answer not in said:
+                warnings.append(
+                    f"prose says {ref.group(1)} answered {next(iter(said))}, but the log's final answer is {log_answer}"
+                )
+                break
     return warnings
+
+
+_SENTENCE_BREAK_RE = re.compile(r"</(?:p|li|h[1-6]|div|section|ul|ol|summary|td|tr)\s*>|<br\s*/?>", re.I)
+_CLAIM_RE = re.compile(r"<claim\b.*?</claim\s*>", re.S)
+
+
+def _regions(source: str) -> list[tuple[int, int]]:
+    """Split the source at claim boundaries.
+
+    Parameters
+    ----------
+    source : str
+        The page source.
+
+    Returns
+    -------
+    list[tuple[int, int]]
+        Spans: each claim on its own, and the stretches between claims. Prose
+        in one region is never read as being about an excerpt in another.
+    """
+    spans, pos = [], 0
+    for m in _CLAIM_RE.finditer(source):
+        spans += [(pos, m.start()), (m.start(), m.end())]
+        pos = m.end()
+    spans.append((pos, len(source)))
+    return [s for s in spans if s[1] > s[0]]
 
 
 def check(source: str, filled: FillResult, run: RunData) -> FillResult:

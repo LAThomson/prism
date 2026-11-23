@@ -124,7 +124,7 @@ details.all-edits > p { font-size: 0.93rem; color: var(--ink-2); margin-top: 8px
 .report th, .report td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
 .report th { font-weight: 600; color: var(--ink-2); font-size: 0.8rem; }
 .report td:nth-child(2) { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.report table.rate-grid { min-width: 0; }
+.report table.rate-grid { min-width: 0; width: auto; }
 .report table.rate-grid td { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .report table.rate-grid th[scope="row"] { color: var(--ink); font-weight: 500; white-space: nowrap; }
 .report table.cost-table { min-width: 0; max-width: 28rem; }
@@ -136,7 +136,7 @@ details.all-edits > p { font-size: 0.93rem; color: var(--ink-2); margin-top: 8px
 /* No check: neutral, neither credited as passed nor dimmed as failed */
 .report tr.none td { background: color-mix(in srgb, var(--null-bg) 70%, transparent); }
 .report tr.passed td:first-child, .report tr.failed td:first-child, .report tr.none td:first-child { padding-left: 8px; }
-.report section > ul { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; max-width: 70ch; font-size: 0.97rem; }
+.report section > ul:not(.claims):not(.tests) { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; max-width: 70ch; font-size: 0.97rem; }
 
 /* ---------- Claims: closed rows fold open to their evidence ---------- */
 .claims, .tests { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
@@ -169,7 +169,10 @@ details.all-edits > p { font-size: 0.93rem; color: var(--ink-2); margin-top: 8px
 .side2, .side3 { display: grid; gap: 8px; align-content: start; min-width: 0; }
 
 /* Dot plots (rate-plot block and the small one in a claim row) */
-.plot { font-family: var(--f-ui); }
+/* A standalone plot is sized like the 13rem claim column's neighbours: about the
+   drawing's own width, not the whole content column. */
+.plot { font-family: var(--f-ui); max-width: 21rem; width: 100%; }
+.claim-row .plot { max-width: none; }
 .claim-body .plot { font-size: 0.85rem; color: var(--ink-2); }
 .plot svg { display: block; width: 100%; height: auto; overflow: visible; }
 .plot text { font-family: var(--f-ui); font-variant-numeric: tabular-nums; }
@@ -296,14 +299,17 @@ document.querySelectorAll(".claim-body, .test-body").forEach(body => {
 // "Open in Inspect": when the report server wrote its port next to the page,
 // turn each link into a real one. Opened from a file, or with no server, the
 // fetch fails and the links stay as text (log file and sample id are visible).
-fetch("artefacts/report/servers.json").then(r => r.ok ? r.json() : null).then(s => {
-  if (!s || !s.inspect_port) return;
-  document.querySelectorAll("a.open-log[data-href]").forEach(a => {
-    a.href = `http://${location.hostname}:${s.inspect_port}/${a.dataset.href}`;
-    a.target = "_blank";
-    a.rel = "noopener";
-  });
-}).catch(() => {});
+// A file:// page has no server to ask (and the browser would log the failure).
+if (location.protocol !== "file:") {
+  fetch("artefacts/report/servers.json").then(r => r.ok ? r.json() : null).then(s => {
+    if (!s || !s.inspect_port) return;
+    document.querySelectorAll("a.open-log[data-href]").forEach(a => {
+      a.href = `http://${location.hostname}:${s.inspect_port}/${a.dataset.href}`;
+      a.target = "_blank";
+      a.rel = "noopener";
+    });
+  }).catch(() => {});
+}
 </script>
 </body>
 </html>
