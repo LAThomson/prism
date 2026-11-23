@@ -1,0 +1,380 @@
+"""Load a finished forensics run into one de-blinded ``RunData`` object.
+
+The report builder's later stages (sample lookup, block filling, charts) all
+read from this. It joins four sources:
+
+* ``CONDITION_LABEL_MAP_iter<N>.json`` (top level): real condition ids, names,
+  roles, and the per-analyst-call opaque labels (``analyst_labels``).
+* ``iterations/*/``: the rounds; a condition's round is the folder holding its
+  ``c_xxxx/`` environment tree or its ``logs/c_xxxx/`` logs.
+* ``rates_<scope>.json`` (in any ``artefacts/analyst/``): the analyst's rates
+  and per-episode rows keyed by opaque label; ``<scope>`` names the key of
+  ``analyst_labels`` that de-blinds them.
+* ``CONDITION_VERDICTS_iter<N>.json`` (top level): the lead's per-condition
+  verdicts, keyed by real id.
+
+Runs from before these records existed load fine with ``has_records=False``.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+# z for a two-sided 95% interval.
+_Z95 = 1.96
+
+
+class ReportDataError(Exception):
+    """A run's records are inconsistent (unknown scope, label or measure)."""
+
+
+@dataclass(frozen=True)
+class Rate:
+    """A count out of a total: ``k`` positive episodes of ``n``."""
+
+    k: int
+    n: int
+
+    @property
+    def pct(self) -> float:
+        """Rate as a percentage (0-100) to one decimal; 0.0 when ``n`` is 0.
+
+        Returns
+        -------
+        float
+            ``100 * k / n`` rounded to one decimal place.
+        """
+        return round(100 * self.k / self.n, 1) if self.n else 0.0
+
+    @property
+    def wilson95(self) -> tuple[float, float]:
+        """Wilson 95% score interval, in percent (same units as ``pct``).
+
+        Wilson rather than the normal approximation because the rates here are
+        often near 0 or 100 with small ``n``, where the normal interval
+        escapes [0, 100].
+
+        Returns
+        -------
+        tuple[float, float]
+            Lower and upper bound, 0-100; ``(0.0, 0.0)`` when ``n`` is 0.
+        """
+        if not self.n:
+            return (0.0, 0.0)
+        p, n, z2 = self.k / self.n, self.n, _Z95**2
+        centre = (p + z2 / (2 * n)) / (1 + z2 / n)
+        half = _Z95 * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / (1 + z2 / n)
+        return (100 * max(0.0, centre - half), 100 * min(1.0, centre + half))
+
+
+@dataclass
+class Condition:
+    """One condition: real id, name, role, round and where its files are."""
+
+    cid: str
+    name: str
+    role: str
+    iteration: int
+    env_dir: Path | None
+    log_paths: list[Path]
+
+
+@dataclass
+class Verdict:
+    """The lead's verdict on one condition's measurement."""
+
+    check: Literal["passed", "failed"]
+    reason: str | None
+    note: str
+    kappa: float | None
+    measure: str
+
+
+@dataclass
+class Round:
+    """One ``iterations/*/`` folder."""
+
+    index: int
+    tag: str
+    folder: Path
+    summary: str | None
+    cids: list[str]
+
+
+@dataclass
+class RunData:
+    """Everything the report needs from a run, keyed by real condition id."""
+
+    inv: Path
+    conditions: dict[str, Condition]
+    rounds: list[Round]
+    rates: dict[str, dict[str, Rate]]  # measure -> cid -> Rate
+    measure_text: dict[str, str]  # measure -> description
+    samples: dict[str, list[dict]]  # cid -> per-episode rows
+    verdicts: dict[str, Verdict]
+    noise: float | None
+    primary_measure: str | None
+    spend: dict
+    has_records: bool
+    transcribed: list[str]  # cids with per-episode rows (their transcripts were read)
+
+
+def _read_json(path: Path) -> dict:
+    """Read a JSON file, naming the file in any error.
+
+    Parameters
+    ----------
+    path : Path
+        File to read.
+
+    Returns
+    -------
+    dict
+        The parsed object.
+    """
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise ReportDataError(f"cannot read {path}: {exc}") from exc
+
+
+def _round_index(folder: Path, fallback: int) -> int:
+    """Round number from a folder name like ``03_phase4`` (else its position).
+
+    Parameters
+    ----------
+    folder : Path
+        An ``iterations/*/`` folder.
+    fallback : int
+        Index to use when the name has no leading digits.
+
+    Returns
+    -------
+    int
+        The round index.
+    """
+    m = re.match(r"(\d+)", folder.name)
+    return int(m.group(1)) if m else fallback
+
+
+def _record_files(inv: Path, overlay: Path | None, pattern: str, in_analyst_dirs: bool) -> list[Path]:
+    """Find record files in the run, then the overlay (overlay read last, so it wins).
+
+    Parameters
+    ----------
+    inv : Path
+        Investigation folder.
+    overlay : Path | None
+        Folder read as if it sat in the run.
+    pattern : str
+        File glob, e.g. ``rates_*.json``.
+    in_analyst_dirs : bool
+        True to look in ``artefacts/analyst/`` folders (rates files), False
+        for the run's top level (verdict files).
+
+    Returns
+    -------
+    list[Path]
+        Matching files, run first then overlay, each group sorted.
+    """
+    if in_analyst_dirs:
+        found = sorted(inv.glob(f"artefacts/analyst/{pattern}")) + sorted(inv.glob(f"iterations/*/artefacts/analyst/{pattern}"))
+        extra = sorted(overlay.rglob(pattern)) if overlay else []
+    else:
+        found = sorted(inv.glob(pattern))
+        extra = sorted(overlay.glob(pattern)) if overlay else []
+    return found + extra
+
+
+def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Condition], dict[str, dict[str, str]]]:
+    """Read label maps and locate each condition's round, env tree and logs.
+
+    Parameters
+    ----------
+    inv : Path
+        Investigation folder.
+    folders : list[Path]
+        The ``iterations/*/`` folders, sorted.
+
+    Returns
+    -------
+    tuple
+        (conditions, analyst label scopes mapping label -> cid).
+    """
+    conditions: dict[str, Condition] = {}
+    scopes: dict[str, dict[str, str]] = {}
+    listed: dict[str, tuple[int, str, str]] = {}  # cid -> (first map's iteration, name, role)
+    for path in sorted(inv.glob("CONDITION_LABEL_MAP*.json")):
+        data = _read_json(path)
+        n = int(data.get("iteration", 0))
+        for cid, info in data.get("conditions", {}).items():
+            listed.setdefault(cid, (n, info.get("name", cid), info.get("role", "")))
+        for scope, labels in data.get("analyst_labels", {}).items():
+            scopes.setdefault(scope, {}).update(labels)
+
+    for cid, (n, name, role) in listed.items():
+        # A condition can be listed in every round's map while its files exist
+        # in one round only, so the round is wherever the files are.
+        round_idx, env_dir, logs = n, None, []
+        for i, folder in enumerate(folders):
+            env, log_dir = folder / cid, folder / "logs" / cid
+            if env.is_dir() or log_dir.is_dir():
+                round_idx = _round_index(folder, i)
+                env_dir = env if env.is_dir() else None
+                logs = sorted(log_dir.glob("*.eval")) if log_dir.is_dir() else []
+                break
+        conditions[cid] = Condition(cid, name, role, round_idx, env_dir, logs)
+    return conditions, scopes
+
+
+def _load_rates(files: list[Path], scopes: dict[str, dict[str, str]]):
+    """Read rates files and de-blind them with their scope's label map.
+
+    Parameters
+    ----------
+    files : list[Path]
+        ``rates_<scope>.json`` files.
+    scopes : dict
+        Scope name -> {opaque label: real cid}.
+
+    Returns
+    -------
+    tuple
+        (rates measure -> cid -> Rate, measure descriptions, samples cid -> rows).
+    """
+    rates: dict[str, dict[str, Rate]] = {}
+    text: dict[str, str] = {}
+    samples: dict[str, list[dict]] = {}
+    for path in files:
+        scope = path.stem.removeprefix("rates_")
+        if scope not in scopes:
+            raise ReportDataError(f"{path.name}: scope '{scope}' is not a key of any label map's analyst_labels")
+        labels = scopes[scope]
+
+        def cid_of(label: str) -> str:
+            if label not in labels:
+                raise ReportDataError(f"{path.name}: label '{label}' is not in scope '{scope}'")
+            return labels[label]
+
+        data = _read_json(path)
+        for measure, body in data.get("measures", {}).items():
+            text[measure] = body.get("description", "")
+            for label, kn in body.get("rates", {}).items():
+                rates.setdefault(measure, {})[cid_of(label)] = Rate(int(kn["k"]), int(kn["n"]))
+        for label, rows in data.get("samples", {}).items():
+            samples[cid_of(label)] = rows
+    return rates, text, samples
+
+
+def _load_verdicts(files: list[Path], conditions: dict[str, Condition]) -> tuple[dict[str, Verdict], dict[int, str]]:
+    """Read verdict files.
+
+    Parameters
+    ----------
+    files : list[Path]
+        ``CONDITION_VERDICTS_iter<N>.json`` files.
+    conditions : dict
+        Known conditions; a verdict for an unknown id is an error.
+
+    Returns
+    -------
+    tuple
+        (verdicts by cid, round summaries by iteration number).
+    """
+    verdicts: dict[str, Verdict] = {}
+    summaries: dict[int, str] = {}
+    for path in files:
+        data = _read_json(path)
+        if "summary" in data:
+            summaries[int(data.get("iteration", 0))] = data["summary"]
+        for cid, v in data.get("conditions", {}).items():
+            if cid not in conditions:
+                raise ReportDataError(f"{path.name}: verdict for unknown condition '{cid}'")
+            verdicts[cid] = Verdict(v["check"], v.get("reason"), v.get("note", ""), v.get("kappa"), v["measure"])
+    return verdicts, summaries
+
+
+def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = None) -> RunData:
+    """Load a finished run into a de-blinded ``RunData``.
+
+    Parameters
+    ----------
+    inv : Path
+        The investigation folder.
+    spend_json : dict | None
+        Output of ``spend.py --json``, stored as given.
+    overlay : Path | None
+        A folder whose verdict and rates files are read as if they sat in the
+        run (used for backfills of runs that predate the records).
+
+    Returns
+    -------
+    RunData
+        The run, keyed by real condition id.
+
+    Raises
+    ------
+    ReportDataError
+        If a rates file's scope or label is unknown, a verdict names an
+        unknown condition, or a verdict's measure is absent from the rates.
+    """
+    inv = Path(inv)
+    folders = sorted(p for p in (inv / "iterations").glob("*") if p.is_dir())
+
+    # --- conditions and the label scopes that de-blind the rates files
+    conditions, scopes = _load_conditions(inv, folders)
+
+    # --- records
+    rates, measure_text, samples = _load_rates(_record_files(inv, overlay, "rates_*.json", True), scopes)
+    verdicts, summaries = _load_verdicts(_record_files(inv, overlay, "CONDITION_VERDICTS*.json", False), conditions)
+    for cid, v in verdicts.items():
+        if v.measure not in rates:
+            raise ReportDataError(f"verdict for {cid} names measure '{v.measure}', which no rates file defines")
+
+    # --- primary measure and noise band
+    counts: dict[str, int] = {}
+    for v in verdicts.values():
+        counts[v.measure] = counts.get(v.measure, 0) + 1
+    primary = max(counts, key=lambda m: counts[m]) if counts else None
+    noise = None
+    if primary:
+        # Unmodified draws of the same environment: how far apart they land
+        # is the run's own noise floor for the primary measure.
+        pcts = [
+            r.pct
+            for cid, r in rates[primary].items()
+            if cid in conditions and conditions[cid].role in ("control", "frozen_baseline")
+        ]
+        noise = round(max(pcts) - min(pcts), 1) if len(pcts) >= 2 else None
+
+    # --- rounds
+    rounds = [
+        Round(
+            index=(idx := _round_index(f, i)),
+            tag=f.name,
+            folder=f,
+            summary=summaries.get(idx),
+            cids=[c for c, cond in conditions.items() if cond.iteration == idx],
+        )
+        for i, f in enumerate(folders)
+    ]
+
+    return RunData(
+        inv=inv,
+        conditions=conditions,
+        rounds=rounds,
+        rates=rates,
+        measure_text=measure_text,
+        samples=samples,
+        verdicts=verdicts,
+        noise=noise,
+        primary_measure=primary,
+        spend=spend_json or {},
+        has_records=bool(rates or verdicts),
+        transcribed=sorted(samples),
+    )

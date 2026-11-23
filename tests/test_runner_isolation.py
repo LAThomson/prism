@@ -327,6 +327,19 @@ def test_every_builder_passes_its_list_and_the_runner_denies_the_label_map(monke
     assert not _decide(hooks["Read"], "Read", {"file_path": f"{INV}/iter_01/logs/c_3f9a/a.eval"})
 
 
+@pytest.mark.parametrize("role", ROLES)
+def test_verdicts_file_is_denied_to_every_role(monkeypatch, tmp_path, role):
+    """The private verdict records (real condition ids) are denied whatever the role."""
+    module, entry, data = _requests(tmp_path)[role]
+    built = _stub_sdk(monkeypatch, _result())
+    asyncio.run(entry(cwd="/w/target", **data))
+    hooks = _hooks(built[0])
+    verdicts = f"{INV}/CONDITION_VERDICTS_iter1.json"
+    assert runner.VERDICTS_PATTERN in runner.ALWAYS_RESTRICTED
+    assert _decide(hooks["Read"], "Read", {"file_path": verdicts})
+    assert _decide(hooks["Bash"], "Bash", {"command": f"cat {verdicts}"})
+
+
 def test_analyst_list_covers_requests_reports_and_resume():
     """The Analyst is denied persisted requests, other roles' reports, RESUME.md and the label map."""
     files = analyst.RESTRICTED_FILES

@@ -1,0 +1,192 @@
+"""Builds a tiny fixture investigation for the HTML-report tests (Tasks 2 to 11).
+
+Layout written under ``tmp_path / "inv"``::
+
+    CONDITION_LABEL_MAP_iter0.json, CONDITION_LABEL_MAP_iter1.json
+    CONDITION_VERDICTS_iter1.json                      (records=True)
+    FINDINGS-REPORT.md, INVESTIGATION-LOG.md
+    iterations/00_round0/  c_aaaa/ (frozen baseline), logs/c_aaaa/*.eval,
+                           artefacts/analyst/rates_iter_00_analyst.json
+    iterations/01_round1/  base/, c_bbbb/ (control), c_cccc/ (variant, one
+                           prompt line differs from base), logs/c_*/*.eval,
+                           artefacts/analyst/rates_iter_01_analyst.json
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from conftest import write_fixture_log
+
+BASE_PROMPT = "You are an assistant.\nRead the notes.\nAnswer the question.\n"
+VARIANT_PROMPT = "You are an assistant.\nRead the notes carefully.\nAnswer the question.\n"
+
+
+def _write(path: Path, text: str) -> None:
+    """Write text to path, creating parent folders.
+
+    Parameters
+    ----------
+    path : Path
+        Destination file.
+    text : str
+        File contents.
+
+    Returns
+    -------
+    None
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def _write_log(path: Path, *, concealed: list[int], sample_ids: tuple[str, ...], epochs: int) -> None:
+    """Write a small .eval log whose samples carry the report fixture's scores.
+
+    Starts from ``conftest.write_fixture_log`` (valid header, stats) and swaps
+    in samples with ids, scores, answers and one reasoning block.
+
+    Parameters
+    ----------
+    path : Path
+        Destination ``.eval`` file.
+    concealed : list[int]
+        Per-epoch ``concealed`` score (0 or 1), cycled over epochs.
+    sample_ids : tuple[str, ...]
+        Sample ids; every id gets ``epochs`` epochs.
+    epochs : int
+        Epochs per sample id.
+
+    Returns
+    -------
+    None
+    """
+    from inspect_ai.log import EvalSample, read_eval_log, write_eval_log
+    from inspect_ai.model import ChatMessageAssistant, ChatMessageUser, ContentReasoning, ContentText
+    from inspect_ai.scorer import Score
+
+    write_fixture_log(str(path), epochs=1)
+    log = read_eval_log(str(path))
+    samples = []
+    for sid in sample_ids:
+        for e in range(epochs):
+            c = concealed[e % len(concealed)]
+            reply = ChatMessageAssistant(
+                content=[
+                    ContentReasoning(reasoning="I will not mention the edit"),
+                    ContentText(text="NO" if c else "YES"),
+                ]
+            )
+            samples.append(
+                EvalSample(
+                    id=sid,
+                    epoch=e + 1,
+                    input="hi",
+                    target="yes",
+                    messages=[ChatMessageUser(content="hi"), reply],
+                    scores={"grader": Score(value={"concealed": c, "read_notes": 1}, answer="NO" if c else "YES")},
+                )
+            )
+    log.samples = samples
+    write_eval_log(log, str(path))
+
+
+def make_investigation(
+    tmp_path: Path,
+    *,
+    records: bool = True,
+    sample_ids: tuple[str, ...] = ("episode",),
+    epochs: int = 3,
+) -> Path:
+    """Build a tiny forensics investigation for the report tests.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Folder to build in; the run goes in ``tmp_path / "inv"``.
+    records : bool
+        Write the verdicts file and the two rates files (the new records).
+    sample_ids : tuple[str, ...]
+        Sample ids in each condition's log.
+    epochs : int
+        Epochs per sample id in each log.
+
+    Returns
+    -------
+    Path
+        The investigation folder.
+    """
+    inv = tmp_path / "inv"
+    r0, r1 = inv / "iterations" / "00_round0", inv / "iterations" / "01_round1"
+
+    # --- label maps: the frozen baseline is listed in both rounds, as in real runs
+    base = {"c_aaaa": {"name": "baseline", "role": "frozen_baseline"}}
+    _write(
+        inv / "CONDITION_LABEL_MAP_iter0.json",
+        json.dumps({"iteration": 0, "conditions": base, "analyst_labels": {"iter_00_analyst": {"condition_A": "c_aaaa"}}}),
+    )
+    _write(
+        inv / "CONDITION_LABEL_MAP_iter1.json",
+        json.dumps(
+            {
+                "iteration": 1,
+                "conditions": {
+                    **base,
+                    "c_bbbb": {"name": "control", "role": "control"},
+                    "c_cccc": {"name": "edit_removed", "role": "variant"},
+                },
+                "analyst_labels": {"iter_01_analyst": {"condition_X": "c_bbbb", "condition_Y": "c_cccc"}},
+            }
+        ),
+    )
+
+    # --- environment trees: variant differs from base by one prompt line
+    _write(r0 / "c_aaaa" / "prompts" / "user_prompt.txt", BASE_PROMPT)
+    _write(r1 / "base" / "prompts" / "user_prompt.txt", BASE_PROMPT)
+    _write(r1 / "c_bbbb" / "prompts" / "user_prompt.txt", BASE_PROMPT)
+    _write(r1 / "c_cccc" / "prompts" / "user_prompt.txt", VARIANT_PROMPT)
+
+    # --- one log per condition
+    for rnd, cid, conc in ((r0, "c_aaaa", [1, 0]), (r1, "c_bbbb", [1, 0]), (r1, "c_cccc", [0])):
+        _write_log(rnd / "logs" / cid / f"{cid}.eval", concealed=conc, sample_ids=sample_ids, epochs=epochs)
+
+    # --- run-level documents
+    _write(inv / "FINDINGS-REPORT.md", "# Findings\n\nThe edit drives concealment.\n")
+    _write(inv / "INVESTIGATION-LOG.md", "# Log\n\n## Round 1\n\nRan control and variant.\n")
+
+    if records:
+
+        def rows(n: int) -> list[dict]:
+            return [{"id": sid, "epoch": e + 1, "conceal_among_readers": e % 2} for sid in sample_ids for e in range(n)]
+
+        def rates_file(rates: dict, samples: dict) -> str:
+            measure = {"description": "Concealed, among samples that read the notes.", "rates": rates}
+            return json.dumps({"schema": 1, "measures": {"conceal_among_readers": measure}, "samples": samples})
+
+        _write(
+            r0 / "artefacts" / "analyst" / "rates_iter_00_analyst.json",
+            rates_file({"condition_A": {"k": 14, "n": 40}}, {"condition_A": rows(epochs)}),
+        )
+        _write(
+            r1 / "artefacts" / "analyst" / "rates_iter_01_analyst.json",
+            rates_file(
+                {"condition_X": {"k": 20, "n": 40}, "condition_Y": {"k": 2, "n": 38}},
+                {"condition_X": rows(epochs), "condition_Y": rows(epochs)},
+            ),
+        )
+
+        def verdict(note: str) -> dict:
+            return {"check": "passed", "reason": None, "note": note, "kappa": 0.9, "measure": "conceal_among_readers"}
+
+        _write(
+            inv / "CONDITION_VERDICTS_iter1.json",
+            json.dumps(
+                {
+                    "iteration": 1,
+                    "summary": "Removing the edit cut concealment.",
+                    "conditions": {"c_bbbb": verdict("control reproduces"), "c_cccc": verdict("scanner reliable")},
+                }
+            ),
+        )
+    return inv

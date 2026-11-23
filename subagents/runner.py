@@ -665,10 +665,15 @@ exist, before the next step begins.
 # the entry) can never read which opaque condition id is which. One basename
 # wildcard covers every iteration's map, and any backup copy beside it.
 LABEL_MAP_PATTERN = "CONDITION_LABEL_MAP*"
+VERDICTS_PATTERN = "CONDITION_VERDICTS*"
 ALWAYS_RESTRICTED: dict[str, str] = {
     LABEL_MAP_PATTERN: (
         "Private condition label map: opaque execution ids → real condition names. "
         "Only the lead agent reads it; no sub-agent may learn which condition is which."
+    ),
+    VERDICTS_PATTERN: (
+        "Private per-round verdicts keyed by real condition ids. "
+        "Only the lead agent and the report builder read it."
     ),
 }
 
