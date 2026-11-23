@@ -5,7 +5,7 @@ forensics runs used and never touch the case directories' venvs. Run with::
 
     uv run --with "inspect_ai==0.3.263" --with "inspect-scout==0.5.2" \
         --with claude-agent-sdk==0.2.165 --with agent-client-protocol==0.12.1 \
-        --with python-dotenv --with pytest pytest tests/
+        --with python-dotenv --with matplotlib==3.9.2 --with pytest pytest tests/
 
 `agent-client-protocol` is pinned because Inspect imports it without an upper
 bound and its 1.0 release removed `acp.helpers`, so a fresh resolve fails at

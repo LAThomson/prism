@@ -20,6 +20,7 @@ from typing import Callable
 
 from _report_data import Condition, Rate, ReportDataError, RunData
 from _report_logs import get_sample
+from _report_charts import KINDS, chart_svg
 from _report_svg import dot_plot_svg, predict_svg
 
 # The blocks of spec 5.3, plus the named-value block ``v``.
@@ -1162,6 +1163,109 @@ def render_edits_table(block: Block, run: RunData) -> str:
     return table + _fill_nested(block.inner, run, block.line)
 
 
+def _list(block: Block, name: str) -> list[str]:
+    """Split a comma-separated attribute into trimmed items.
+
+    Parameters
+    ----------
+    block : Block
+        The block.
+    name : str
+        Attribute name.
+
+    Returns
+    -------
+    list[str]
+        Non-empty items (empty when the attribute is absent).
+    """
+    return [x.strip() for x in block.attrs.get(name, "").split(",") if x.strip()]
+
+
+def render_chart(block: Block, run: RunData) -> str:
+    """A matplotlib chart drawn from the run's rates or per-episode rows.
+
+    Parameters
+    ----------
+    block : Block
+        ``<chart kind="line|hist|heatmap|bars" measure="m" conds="c_a,c_b" |
+        rounds="all" [measures="m1,m2"] title="..." alt="..."/>``. ``line``
+        with ``rounds="all"`` plots each round's control and the mean of its
+        edits; ``heatmap`` takes ``measures`` instead of ``measure``.
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    str
+        ``<figure class="chart">`` with the SVG and a caption from ``title``.
+    """
+    kind, title, alt = _need(block, "kind", "title", "alt")
+    if kind not in KINDS:
+        raise ReportDataError(f"unknown chart kind '{kind}' (use {', '.join(KINDS)})")
+    measures = _list(block, "measures") if kind == "heatmap" else _need(block, "measure")[:1]
+    if not measures:
+        raise ReportDataError("missing attribute measures")
+    for m in measures:
+        if m not in run.rates:
+            raise ReportDataError(f"unknown measure '{m}'")
+    measure = measures[0]
+    rates = run.rates[measure]
+    all_rounds = block.attrs.get("rounds") == "all"
+    cids = _list(block, "conds")
+    if not cids and not all_rounds:
+        raise ReportDataError('missing attribute conds (or rounds="all")')
+    for cid in cids:
+        _condition(run, cid)
+
+    # --- gather the series for this kind
+    intervals: dict | None = None
+    x_label, y_label = "", "%"
+    series: dict[str, list[tuple[str, float]]] = {}
+    if kind == "hist":
+        # Per-episode values only exist when the run kept sample rows.
+        for cid in cids:
+            values = [row[measure] for row in run.samples.get(cid, []) if row.get(measure) is not None]
+            if values:
+                series[run.conditions[cid].name] = [("", float(v)) for v in values]
+        if not series:
+            raise ReportDataError(f"no per-episode samples for measure '{measure}'")
+        x_label, y_label = measure, "episodes"
+    elif kind == "heatmap":
+        for cid in cids:
+            pts = [(m, run.rates[m][cid].pct) for m in measures if cid in run.rates[m]]
+            if pts:
+                series[run.conditions[cid].name] = pts
+    elif all_rounds:
+        if kind != "line":
+            raise ReportDataError('rounds="all" is only for line charts')
+        ctl: list[tuple[str, float]] = []
+        ctl_iv: list = []
+        edited: list[tuple[str, float]] = []
+        for rnd in run.rounds:
+            label = "Start" if rnd.index == 0 else f"Round {rnd.index}"
+            ctl_cids = [c for c in rnd.cids if c in rates and run.conditions[c].role == "control"]
+            if ctl_cids:
+                ctl.append((label, rates[ctl_cids[0]].pct))
+                ctl_iv.append(rates[ctl_cids[0]].wilson95)
+            vs = [rates[c].pct for c in rnd.cids if c in rates and run.conditions[c].role == "variant"]
+            if vs:
+                edited.append((label, round(sum(vs) / len(vs), 1)))
+        series = {n: p for n, p in (("Control", ctl), ("Edited (mean)", edited)) if p}
+        intervals = {"Control": ctl_iv} if ctl else None
+    else:
+        have = [c for c in cids if c in rates]
+        if have:
+            series = {measure: [(run.conditions[c].name, rates[c].pct) for c in have]}
+            intervals = {measure: [rates[c].wilson95 for c in have]}
+    if not series:
+        raise ReportDataError(f"no rates for measure '{measure}' in the chosen conditions")
+
+    # --- draw and wrap
+    svg = chart_svg(kind, series, title=title, x_label=x_label, y_label=y_label, intervals=intervals)
+    svg = svg.replace("<svg", f'<svg aria-label="{html.escape(alt, quote=True)}"', 1)
+    return f'<figure class="chart">{svg}<figcaption>{html.escape(title)}</figcaption></figure>'
+
+
 # Later tasks add their tags here.
 RENDERERS: dict[str, Callable[[Block, RunData], str]] = {
     "claim": render_claim,
@@ -1169,6 +1273,7 @@ RENDERERS: dict[str, Callable[[Block, RunData], str]] = {
     "predict-plot": render_predict_plot,
     "rate-grid": render_rate_grid,
     "rounds": render_rounds,
+    "chart": render_chart,
     "edits-table": render_edits_table,
     "v": render_v,
     "run-facts": render_run_facts,
