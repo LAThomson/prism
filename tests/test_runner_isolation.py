@@ -36,6 +36,7 @@ from subagents.environment_explorer import agent as explorer
 from subagents.environment_mapper import agent as mapper
 from subagents.experiment_executor import agent as executor
 from subagents.redteam_critic import agent as critic
+from subagents.report_line_editor import agent as report_line_editor
 from subagents.report_reader import agent as report_reader
 from subagents.report_writer import agent as report_writer
 from subagents.transcript_analyst import agent as analyst
@@ -115,7 +116,8 @@ def _requests(tmp_path) -> dict:
     candidates = [{"id": "C1", "slug": "s", "statement": "st", "discriminating_signature": "sig", "status": "live"}]
     # The report roles embed the digest and example, so those files must exist.
     digest, example, page = tmp_path / "digest.json", tmp_path / "example.html", tmp_path / "REPORT.html"
-    for f in (digest, example, page):
+    opening = tmp_path / "opening.md"
+    for f in (digest, example, page, opening):
         f.write_text("{}")
     return {
         "explorer": (explorer, explorer.run_environment_explorer,
@@ -139,10 +141,13 @@ def _requests(tmp_path) -> dict:
         "report_reader": (report_reader, report_reader.run_report_reader,
                           {"investigation_path": str(tmp_path), "digest_path": str(digest),
                            "page_path": str(page), "warnings": []}),
+        "report_line_editor": (report_line_editor, report_line_editor.run_report_line_editor,
+                               {"investigation_path": str(tmp_path), "opening_path": str(opening), "warnings": []}),
     }
 
 
-ROLES = ["explorer", "mapper", "designer", "executor", "analyst", "critic", "report_writer", "report_reader"]
+ROLES = ["explorer", "mapper", "designer", "executor", "analyst", "critic", "report_writer", "report_reader",
+         "report_line_editor"]
 
 
 # --- A1: isolation fields ----------------------------------------------------------

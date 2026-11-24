@@ -28,9 +28,10 @@ Text before the first heading is reported as a warning, not a defect: the
 contracts forbid it, but both lead agents read a report structurally from its
 first heading, and a re-ask for a preamble alone would waste an invocation.
 
-Roles covered — all eight (the last two are the HTML-report roles
-``report_writer`` and ``report_reader``, which the report builder launches; it
-checks the Writer's reply with its own fill-and-check, not with this script):
+Roles covered — all nine (the last three are the HTML-report roles
+``report_writer``, ``report_reader`` and ``report_line_editor``, which the
+report builder launches; it checks the Writer's and Line Editor's replies with
+its own fill-and-check, not with this script):
 ``critic`` (modes ``candidate_critique``,
 ``diff_review``, ``prediction``; ``--mode`` required), ``mapper``,
 ``designer``, ``explorer``, ``executor``, and ``analyst`` (base contract by
@@ -194,7 +195,7 @@ ROLE_HEADINGS: dict[str, dict[str | None, tuple[str, ...]]] = {
             ANALYST_BASE_HEADINGS, ANALYST_FORENSIC_ANCHOR, ANALYST_FORENSIC_ADDITIONS
         ),
     },
-    # The two HTML-report roles, launched by the report builder rather than a
+    # The three HTML-report roles, launched by the report builder rather than a
     # lead; their headings are listed here for a check by hand.
     "report_writer": {None: ("Page source",)},
     "report_reader": {
@@ -208,6 +209,7 @@ ROLE_HEADINGS: dict[str, dict[str | None, tuple[str, ...]]] = {
             "Checks of transcribed figures",
         )
     },
+    "report_line_editor": {None: ("Edits",)},
 }
 
 # Fixed level-4 sub-headings inside a section, matched by prefix because they

@@ -20,7 +20,7 @@ terminal: stop polling). Sub-agents run on the pinned
 ``CLAUDE_AGENT_SDK_REQUIREMENT``.
 
 Roles: ``explorer``, ``executor``, ``analyst``, ``mapper``, ``designer``,
-``critic``, ``report_writer``, ``report_reader`` (the last two are launched by
+``critic``, ``report_writer``, ``report_reader``, ``report_line_editor`` (the last three are launched by
 the report builder, not by a lead). ``--tag`` is the iteration or phase label (``iter_00``,
 ``iter_01``, ``phase4``) — keep it neutral, since it is written into every
 output filename below; ``<n>`` is assigned automatically, unique for the role
@@ -76,6 +76,7 @@ ROLES: dict[str, str] = {
     "critic": "redteam_critic",
     "report_writer": "report_writer",
     "report_reader": "report_reader",
+    "report_line_editor": "report_line_editor",
 }
 
 # Environment variable through which `subagents/runner.py` learns where to

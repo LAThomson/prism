@@ -59,6 +59,7 @@ Louis picked 3, and asked that a fresh sub-agent write the page rather than the 
 4. **Fill and check.** The builder fills the blocks, then runs the checks (§5.4). Errors (an unknown id, a phrase not found) go back to the Reporter to fix before the next step.
 5. **Cold reader.** A **Report Reader** sub-agent gets the built page, the run's data files and a short brief. The brief is distilled from Louis's feedback over the mock-up rounds (§5.6), not a style rulebook. It reports factual errors, overclaims, undefined terms, buried results and anything a competent reader would question. It also gets the builder's list of unmatched numbers.
 6. **One revision.** The Reporter revises once against the reader's notes, and the builder fills and checks again. If the reader or the revision fails even after its fix rounds, the clean draft becomes the page and the build log says why.
+7. **Plain-English line edit of the opening.** A **Report Line Editor** sub-agent gets only the page's opening (title, summary, scope note, main finding and firmness line, Setting paragraphs), each part as read and as source, and rewrites, sentence by sentence, any sentence a newcomer could not follow on first reading: nested clauses, a term used before it is explained, framing about the run instead of the finding, stacked hedges, a repeat of an earlier part. It changes wording only, never a claim or a figure, and never lengthens. The builder applies its rewrites and re-runs every check, dropping any rewrite that fails one or adds a warning. Later sections keep the revision's wording and may lean on terms the opening sets up. Louis asked for this after the first length-fixed page still read as convoluted at the top; a separate step was chosen over one more item on the reader's list because the reader only describes problems, and the opening is where a newcomer's reading matters most. If the editor fails, the revised page ships unedited.
 7. The page is saved as `investigations/<name>/REPORT.html`. The page source and the reader's notes are kept under `artefacts/report/`, so a page can be rebuilt or audited.
 8. **Link.** The lead starts the report server (§5.7) and ends its closing message with the page's link, next to the paths of the investigation log and findings report, plus the one command that restarts the server later.
 
@@ -243,7 +244,7 @@ The main route works for every Prism user; the panel is an extra on top (decided
 - one self-contained page per run, for both run types;
 - free layout with data blocks;
 - a fresh Reporter sub-agent writes the page;
-- one cold-reader pass and one revision for every report;
+- one cold-reader pass and one revision for every report, then a plain-English line edit of the opening;
 - look B as the base, with the tab H structure, buttons and labels, revised by his tab H feedback;
 - failed checks dimmed;
 - limitations stated in the card text where they bite, with no separate severity labels;

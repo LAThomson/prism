@@ -16,7 +16,7 @@ uv run python scripts/launch_subagent.py status <receipt.json>
 uv run python scripts/launch_subagent.py list investigations/<name> [--unfinished]
 ```
 
-- **Roles**: `explorer`, `executor`, `analyst`, `mapper`, `designer`, `critic`, and `report_writer` and `report_reader`. The last two are launched by `scripts/build_report.py`, never by a lead.
+- **Roles**: `explorer`, `executor`, `analyst`, `mapper`, `designer`, `critic`, and `report_writer`, `report_reader` and `report_line_editor`. The last three are launched by `scripts/build_report.py`, never by a lead.
 - **`--tag`**: the iteration or phase label (`iter_00`, `iter_01`, `phase4`) — keep it neutral, since it is written into every report, stderr, cost and request filename in the artefacts tree; the launcher assigns `<n>` so repeated invocations of one role never collide.
 - **`--artefacts-dir`**: where the outputs land; defaults to `investigations/<name>/artefacts`. Pass the iteration's `artefacts/` for iteration-scoped roles.
 - **What the launcher does**: copies the request to `investigations/<name>/requests/<tag>_<role>_<n>.json`, starts the sub-agent detached (a Bash timeout or harness teardown cannot kill it), writes stdout to `<artefacts-dir>/<role>/report_<tag>_<role>_<n>.md`, stderr to `stderr_<tag>_<role>_<n>.log` and the cost sidecar to `cost_<tag>_<role>_<n>.json`, and prints a **receipt** JSON (pid, paths, `receipt_<tag>_<role>_<n>.json`) immediately.
@@ -347,7 +347,30 @@ In a Model Forensics investigation the Analyst additionally takes a `behaviour_s
 - `page_path` is the draft page the builder assembled from the Writer's first pass, read top to bottom first
 - `warnings` is every warning the builder's checks raised on the draft: figures in the prose that matched nothing in the run, a claim referred to by number, prose stating a final answer an excerpt's log contradicts; empty when there are none
 
-**Returns**: Factual errors, overclaims, private language and undefined terms, buried or missing results, other questions a reader would ask, and (only if applicable) checks of transcribed figures. See `report_reader_interface_contract.md`.
+**Returns**: Length, factual errors, overclaims, private language and undefined terms, buried or missing results, other questions a reader would ask, and (only if applicable) checks of transcribed figures. See `report_reader_interface_contract.md`.
+
+## Report Line Editor
+
+**Launched by the report builder, not the lead.** After the Writer's revision, it edits the page's opening (title, summary, scope note, main finding, Setting paragraphs) into plain English, sentence by sentence; the builder keeps only the rewrites that pass every check.
+
+**Script**: `subagents/report_line_editor/main.py`
+
+**Input JSON**:
+```json
+{
+    "investigation_path": "/absolute/path/to/investigations/<name>",
+    "opening_path": "/absolute/path/to/investigations/<name>/artefacts/report/opening.md",
+    "warnings": ["length: the summary is 173 words; the worked example's is about 150 (at most 170)"],
+    "subagent_model": "claude-opus-5-5",
+    "subagent_thinking": {"type": "adaptive"}
+}
+```
+
+- `investigation_path` must be an existing directory; the editor does not read the run's files
+- `opening_path` is the builder's view of the opening, each part as read and as source; its content is embedded in the prompt
+- `warnings` is the builder's length warnings on the opening's parts; empty when there are none
+
+**Returns**: `### Edits` over a fenced JSON list of `{part, old, new, why}` rewrites. See `report_line_editor_interface_contract.md`.
 
 ## Red-Teaming Critic
 

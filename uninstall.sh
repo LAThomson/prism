@@ -207,6 +207,11 @@ unlink_file "subagents/report_reader/agent.py"
 unlink_file "subagents/report_reader/main.py"
 unlink_file "subagents/report_reader/system_prompt.py"
 
+unlink_file "subagents/report_line_editor/__init__.py"
+unlink_file "subagents/report_line_editor/agent.py"
+unlink_file "subagents/report_line_editor/main.py"
+unlink_file "subagents/report_line_editor/system_prompt.py"
+
 # .claude/docs
 unlink_file ".claude/docs/investigator/orchestrator_analyst_guide.md"
 unlink_file ".claude/docs/contracts/analyst_forensic_addendum.md"
@@ -220,6 +225,7 @@ unlink_file ".claude/docs/contracts/executor_interface_contract.md"
 unlink_file ".claude/docs/contracts/explorer_interface_contract.md"
 unlink_file ".claude/docs/references/inspect_reference.md"
 unlink_file ".claude/docs/contracts/mapper_interface_contract.md"
+unlink_file ".claude/docs/contracts/report_line_editor_interface_contract.md"
 unlink_file ".claude/docs/contracts/report_reader_interface_contract.md"
 unlink_file ".claude/docs/contracts/report_writer_interface_contract.md"
 unlink_file ".claude/docs/references/report_example_page.html"
@@ -283,6 +289,7 @@ for dir in \
     "$TARGET_DIR/subagents/redteam_critic" \
     "$TARGET_DIR/subagents/report_writer" \
     "$TARGET_DIR/subagents/report_reader" \
+    "$TARGET_DIR/subagents/report_line_editor" \
     "$TARGET_DIR/subagents" \
     "$TARGET_DIR/.claude/docs/investigator" \
     "$TARGET_DIR/.claude/docs/contracts" \

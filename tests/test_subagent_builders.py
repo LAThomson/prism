@@ -28,6 +28,7 @@ from subagents.environment_explorer import agent as explorer
 from subagents.environment_mapper import agent as mapper
 from subagents.experiment_executor import agent as executor
 from subagents.redteam_critic import agent as critic
+from subagents.report_line_editor import agent as report_line_editor
 from subagents.report_reader import agent as report_reader
 from subagents.report_writer import agent as report_writer
 from subagents.transcript_analyst import agent as analyst
@@ -79,6 +80,8 @@ def _requests(tmp_path) -> dict:
     example.write_text("<h1>Worked example page</h1>\n<p>An example paragraph.</p>\n")
     page = tmp_path / "REPORT.html"
     page.write_text("<html><body>built page</body></html>")
+    opening = tmp_path / "opening.md"
+    opening.write_text("#### summary\n\nSummary. Reads as:\n\nThe opening sentence.")
     candidates = [
         {
             "id": "C1",
@@ -169,10 +172,21 @@ def _requests(tmp_path) -> dict:
             },
             [f"{CONTRACTS}/report_reader_interface_contract.md", f"{REFERENCES}/report_reader_feedback.md"],
         ),
+        "report_line_editor": (
+            report_line_editor,
+            report_line_editor.run_report_line_editor,
+            {
+                "investigation_path": str(tmp_path),
+                "opening_path": str(opening),
+                "warnings": ["length: the summary is 173 words; the worked example's is about 150 (at most 170)"],
+            },
+            [f"{CONTRACTS}/report_line_editor_interface_contract.md", f"{REFERENCES}/report_reader_feedback.md"],
+        ),
     }
 
 
-ROLES = ["explorer", "mapper", "designer", "executor", "analyst", "critic", "report_writer", "report_reader"]
+ROLES = ["explorer", "mapper", "designer", "executor", "analyst", "critic", "report_writer", "report_reader",
+         "report_line_editor"]  # fmt: skip
 
 
 # --- Invariants ----------------------------------------------------------------
@@ -331,7 +345,8 @@ _INVOCATION_SECTIONS = {
     "environment_mapper": ("## Environment Mapper", "## Variant Designer"),
     "variant_designer": ("## Variant Designer", "## Report Writer"),
     "report_writer": ("## Report Writer", "## Report Reader"),
-    "report_reader": ("## Report Reader", "## Red-Teaming Critic"),
+    "report_reader": ("## Report Reader", "## Report Line Editor"),
+    "report_line_editor": ("## Report Line Editor", "## Red-Teaming Critic"),
     "redteam_critic": ("## Red-Teaming Critic", None),
 }
 
@@ -382,6 +397,7 @@ _ROLE_DIRS = {
     "critic": "redteam_critic",
     "report_writer": "report_writer",
     "report_reader": "report_reader",
+    "report_line_editor": "report_line_editor",
 }
 _CRITIC_MODES = ("candidate_critique", "diff_review", "prediction")
 
@@ -490,7 +506,7 @@ def _sentinel(key: str, tmp_path) -> tuple[object, str]:
         "warnings": [s],
     }
     # The report roles embed these files' content, so the sentinel is the content.
-    if key in ("digest_path", "example_path"):
+    if key in ("digest_path", "example_path", "opening_path"):
         path = tmp_path / f"{s}.txt"
         path.write_text(s)
         return str(path), s
@@ -587,7 +603,7 @@ def test_reader_gets_builder_warnings(tmp_path, monkeypatch):
     assert "unmatched number" not in got["prompt"]
 
 
-@pytest.mark.parametrize("role", ["report_writer", "report_reader"])
+@pytest.mark.parametrize("role", ["report_writer", "report_reader", "report_line_editor"])
 def test_report_roles_are_read_only_and_denied_lead_manuals_and_requests(role, tmp_path, monkeypatch):
     """The label map and verdicts are denied by the runner to every role (test_runner_isolation)."""
     module, run_fn, data, _ = _requests(tmp_path)[role]

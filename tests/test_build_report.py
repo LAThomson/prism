@@ -60,6 +60,9 @@ None found.
 None found.
 """
 
+# The Line Editor's reply when the opening needs nothing.
+NO_EDITS = "### Edits\n\n```json\n[]\n```\n"
+
 
 class StubLauncher:
     """Stands in for the ``launch_subagent`` module with canned sub-agent replies.
@@ -74,12 +77,18 @@ class StubLauncher:
         The Reader's reply.
     exit_code : int
         Exit status of every stubbed sub-agent.
+    editor : str
+        The Line Editor's reply.
+    editor_exit_code : int | None
+        The Line Editor's own exit status, if different from ``exit_code``.
     """
 
-    def __init__(self, tmp_path: Path, writer: list[str], reader: str = READER_NOTES, exit_code: int = 0):
+    def __init__(self, tmp_path: Path, writer: list[str], reader: str = READER_NOTES, exit_code: int = 0,
+                 editor: str = NO_EDITS, editor_exit_code: int | None = None):  # fmt: skip
         self.tmp_path = tmp_path
-        self.replies = {"report_writer": list(writer), "report_reader": [reader]}
+        self.replies = {"report_writer": list(writer), "report_reader": [reader], "report_line_editor": [editor]}
         self.exit_code = exit_code
+        self.exit_codes = {"report_line_editor": exit_code if editor_exit_code is None else editor_exit_code}
         self.launches: list[dict] = []  # receipts, in launch order
 
     def launch(self, role, request_path, investigation, tag, artefacts_dir=None, cwd=None, entry=None):
@@ -90,7 +99,8 @@ class StubLauncher:
         text = self.tmp_path / f"reply_{k}.txt"
         text.write_text(reply)
         script = self.tmp_path / f"stub_{k}.py"
-        script.write_text(f"import sys\nsys.stdout.write(open({str(text)!r}).read())\nsys.exit({self.exit_code})\n")
+        code = self.exit_codes.get(role, self.exit_code)
+        script.write_text(f"import sys\nsys.stdout.write(open({str(text)!r}).read())\nsys.exit({code})\n")
         receipt = ls.launch(role, request_path, investigation, tag, artefacts_dir, cwd, entry=[sys.executable, str(script)])
         self.launches.append(receipt)
         return receipt
@@ -131,7 +141,7 @@ def test_build_with_stub_writer_and_reader_writes_page(tmp_path, example):
     assert (report / "reader_notes.md").read_text().startswith("### Factual errors")
     log = json.loads((report / "build_log.json").read_text())
     assert log["status"] == "ok" and log["page"] == str(page)
-    assert [p["stage"] for p in log["passes"]] == ["draft", "revision"]
+    assert [p["stage"] for p in log["passes"]] == ["draft", "revision", "line_edit"]
     assert all(p["errors"] == [] for p in log["passes"])
 
 
@@ -244,7 +254,7 @@ def test_reader_notes_drive_one_revision(tmp_path, example):
     stub = StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE])
     build(inv, launcher=stub)
 
-    assert [r["role"] for r in stub.launches] == ["report_writer", "report_reader", "report_writer"]
+    assert [r["role"] for r in stub.launches] == ["report_writer", "report_reader", "report_writer", "report_line_editor"]
     first, revision = stub.requests("report_writer")
     assert "reader_notes_path" not in first
     notes = Path(revision["reader_notes_path"])
@@ -260,6 +270,57 @@ def test_no_reader_skips_reader_and_revision(tmp_path, example):
 
     assert [r["role"] for r in stub.launches] == ["report_writer"]
     assert "Why the model conceals the edit" in page.read_text()
+
+
+def _edits(*edits: dict) -> str:
+    """A Line Editor reply carrying these edits."""
+    return "### Edits\n\n```json\n" + json.dumps(list(edits)) + "\n```\n"
+
+
+def test_line_editor_rewrites_are_applied_and_bad_ones_dropped(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    good = {"part": "title", "old": "The edit drives concealment", "new": "Removing the edit stops the concealment",
+            "why": "says what the edit does"}  # fmt: skip
+    typed = {"part": "title", "old": "the concealment", "new": "41% of the concealment", "why": "test"}
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE], editor=_edits(good, typed))
+    page = build(inv, launcher=stub)
+
+    html = page.read_text()
+    assert "<title>Removing the edit stops the concealment</title>" in html and "41%" not in html
+    report = inv / "artefacts" / "report"
+    log = json.loads((report / "build_log.json").read_text())
+    assert [e["kept"] for e in log["line_edits"]] == [True, False]
+    assert "typed in the prose" in log["line_edits"][1]["dropped_because"]
+    # The edited source is kept as the next page source.
+    assert log["passes"][-1]["stage"] == "line_edit" and log["passes"][-1]["page_source"] == "page_source_3.html"
+    assert "Removing the edit" in (report / "page_source_3.html").read_text()
+
+
+def test_line_editor_request_follows_the_contract(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE])
+    build(inv, launcher=stub)
+    (request,) = stub.requests("report_line_editor")
+    assert set(request) == {"investigation_path", "opening_path", "warnings"}
+    opening = Path(request["opening_path"])
+    assert opening == (inv / "artefacts" / "report" / "opening.md").resolve()
+    assert "#### title" in opening.read_text() and "The edit drives concealment" in opening.read_text()
+    # Only the length warnings on the opening reach the editor.
+    assert all(w.startswith("length: the ") for w in request["warnings"])
+
+
+@pytest.mark.parametrize(
+    "stub_kwargs, error",
+    [({"editor_exit_code": 2}, "report_line_editor did not finish cleanly"),
+     ({"editor": "Here are my edits."}, "could not be read: the reply has no `### Edits` heading"),
+     ({"editor": "### Edits\n\n```json\n[{\"part\": 1}]\n```"}, "could not be read")],
+)  # fmt: skip
+def test_a_failed_line_edit_ships_the_revision_unedited(tmp_path, example, stub_kwargs, error):
+    inv = make_investigation(tmp_path)
+    page = build(inv, launcher=StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE], **stub_kwargs))
+    assert "<title>The edit drives concealment</title>" in page.read_text()
+    log = json.loads((inv / "artefacts" / "report" / "build_log.json").read_text())
+    assert log["status"] == "ok" and log["page_from"] == "revision" and error in log["line_edit_error"]
 
 
 def test_failed_subagent_fails_the_build(tmp_path, example):
@@ -396,12 +457,14 @@ def test_contracts_name_the_launchers_output_paths_and_the_re_asks(tmp_path, exa
     inv = make_investigation(tmp_path)
     build(inv, launcher=stub)
     reports = sorted(p.relative_to(inv).as_posix() for p in (inv / "artefacts" / "report").rglob("report_report_*.md"))
-    assert reports[0].startswith("artefacts/report/report_reader/") and reports[-1].startswith("artefacts/report/report_writer/")
+    assert [r.split("/")[2] for r in reports] == ["report_line_editor", "report_reader", "report_writer", "report_writer"]
 
     writer = (CONTRACTS / "report_writer_interface_contract.md").read_text()
     reader = (CONTRACTS / "report_reader_interface_contract.md").read_text()
     assert "`artefacts/report/report_writer/report_<tag>_report_writer_<n>.md`" in writer
     assert "`artefacts/report/report_reader/report_<tag>_report_reader_<n>.md`" in reader
+    editor = (CONTRACTS / "report_line_editor_interface_contract.md").read_text()
+    assert "`artefacts/report/report_line_editor/report_<tag>_report_line_editor_<n>.md`" in editor
     for text in (REASK_FRAMING, writer, INVOCATION.read_text().split("## Report Writer", 1)[1].split("## Report Reader", 1)[0]):
         assert "one re-ask" not in text
     assert "up to two" in writer and str(build_report.build.__kwdefaults__["max_fix_rounds"]) == "2"

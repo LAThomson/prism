@@ -16,18 +16,27 @@ The sequence (spec section 5.1):
    builder's warnings (mostly prose numbers matching nothing in the run).
 5. Launch the Writer once more with the reader's notes (the revision pass),
    fill and check again (errors get their own fix rounds), and save the page
-   as ``<inv>/REPORT.html``. If the reader or the revision fails, the clean
-   draft is saved instead and the log's ``revision_error`` says why
-   (``page_from`` records which pass the page came from).
+   If the reader or the revision fails, the clean draft stands instead and
+   the log's ``revision_error`` says why (``page_from`` records which pass
+   the page came from).
+6. Launch the Report Line Editor on the opening of the page that stands
+   (title, summary, scope note, main finding, Setting paragraphs): it returns
+   plain-English rewrites, sentence by sentence. Apply each one that keeps
+   every check passing with no new warning (``_report_line_edit``), then save
+   the page as ``<inv>/REPORT.html``. The log's ``line_edits`` lists every
+   rewrite and whether it was kept; if the editor fails, the page ships
+   unedited and ``line_edit_error`` says why.
 
 ``--source`` skips the sub-agents: it fills and checks a page source you
 already have and saves the page. ``--overlay`` names a folder of verdict and
 rates files read as if they sat in the run (backfills of older runs).
-``--no-reader`` stops after the first writing pass.
+``--no-reader`` stops after the first writing pass (no reader, revision or
+line edit).
 
 Everything the build produces is kept under ``<inv>/artefacts/report/``:
 ``digest.json``, ``transcripts/``, ``page_source_<n>.html`` (one per Writer
-reply), ``reader_notes.md``, ``draft.html`` (the page the reader saw), the
+reply, then one after the line edit), ``reader_notes.md``, ``draft.html`` (the
+page the reader saw), ``opening.md`` (what the line editor saw), the
 sub-agents' own outputs, and ``build_log.json`` (each pass's errors, warnings
 and transcribed claims), written on success and on failure.
 
@@ -68,6 +77,7 @@ import launch_subagent  # noqa: E402
 from _report_blocks import FillResult, fill, parse_page_source  # noqa: E402
 from _report_checks import check  # noqa: E402
 from _report_data import ReportDataError, RunData, load_run  # noqa: E402
+from _report_line_edit import apply_edits, opening_view, parse_edits  # noqa: E402
 from _report_logs import dump_all  # noqa: E402
 from _report_page import assemble  # noqa: E402
 
@@ -89,6 +99,8 @@ SPEND_TIMEOUT_SECONDS = 300
 
 # The heading the Writer's report must start with.
 _HEADING_RE = re.compile(r"^#+\s*page source\s*$", re.I | re.M)
+# The length warnings on the opening's parts, the ones the Line Editor gets.
+_OPENING_LENGTH_RE = re.compile(r"length: the (?:title|summary|main finding)")
 
 
 class BuildError(Exception):
@@ -422,7 +434,7 @@ class _Build:
         Parameters
         ----------
         role : str
-            ``report_writer`` or ``report_reader``.
+            ``report_writer``, ``report_reader`` or ``report_line_editor``.
         request : dict
             The request fields.
 
@@ -507,6 +519,54 @@ class _Build:
             f"round{'s' * (self.max_fix_rounds != 1)}: {result.errors[0]}"
         )
 
+    def line_edit(self, source: str, result: FillResult) -> tuple[str, FillResult]:
+        """The Line Editor's plain-English pass over the opening, applied where it passes the checks.
+
+        Parameters
+        ----------
+        source : str
+            The clean page source that stands (the revision's, or the draft's).
+        result : FillResult
+            Its filled, checked page.
+
+        Returns
+        -------
+        tuple[str, FillResult]
+            The edited source and its filled, checked page. The log's
+            ``line_edits`` lists every edit with whether it was kept.
+
+        Raises
+        ------
+        BuildError
+            If the Line Editor fails or its reply cannot be read; the caller
+            keeps the page it had.
+        """
+        opening = self.dir / "opening.md"
+        opening.write_text(opening_view(source, result.html) + "\n", encoding="utf-8")
+        request = {
+            "investigation_path": str(self.inv),
+            "opening_path": str(opening),
+            "warnings": [w for w in result.warnings if _OPENING_LENGTH_RE.match(w)],
+        }
+        receipt, reply = self.launch("report_line_editor", request)
+        try:
+            edits = parse_edits(reply)
+        except ValueError as exc:  # json.JSONDecodeError is a ValueError
+            raise BuildError(f"the line editor's reply could not be read: {exc}") from exc
+
+        source, result, record = apply_edits(
+            source, edits, lambda text: fill_and_check(text, self.run, need_heading=False)[1]
+        )
+        self.sources += 1
+        name = f"page_source_{self.sources}.html"
+        (self.dir / name).write_text(source + "\n", encoding="utf-8")
+        self.log["line_edits"] = record
+        self.log["passes"].append(
+            {"stage": "line_edit", "attempt": 0, "page_source": name, "editor_report": receipt["report"],
+             "errors": result.errors, "warnings": result.warnings, "transcribed": list(self.run.transcribed)}
+        )  # fmt: skip
+        return source, result
+
 
 def _write_page(inv: Path, body: str, run: RunData) -> Path:
     """Wrap a filled body in the page shell and save it as ``REPORT.html``.
@@ -558,7 +618,8 @@ def build(
     max_fix_rounds : int
         Re-asks allowed per writing pass when the page has errors.
     reader : bool
-        False skips the Report Reader and the revision pass (``--no-reader``).
+        False skips the Report Reader, the revision pass and the line edit
+        (``--no-reader``).
 
     Returns
     -------
@@ -623,7 +684,7 @@ def build(
         b = _Build(inv, run, launcher, max_fix_rounds, log)
 
         # --- draft, then the cold reader and one revision
-        _, result = b.write_pass("draft", base)
+        source, result = b.write_pass("draft", base)
         log["page_from"] = "draft"
         if reader:
             draft = out / "draft.html"
@@ -642,10 +703,18 @@ def build(
                 notes = out / "reader_notes.md"
                 notes.write_text(notes_text, encoding="utf-8")
                 log["reader_notes"] = str(notes)
-                _, result = b.write_pass("revision", {**base, "reader_notes_path": str(notes)})
+                source, result = b.write_pass("revision", {**base, "reader_notes_path": str(notes)})
                 log["page_from"] = "revision"
             except BuildError as exc:
                 log["revision_error"] = _one_line(str(exc))
+
+            # The plain-English line edit of the opening, on whichever page
+            # stands. It only ever keeps rewrites that pass every check, so a
+            # failure here leaves that page as it was.
+            try:
+                source, result = b.line_edit(source, result)
+            except BuildError as exc:
+                log["line_edit_error"] = _one_line(str(exc))
 
         page = _write_page(inv, result.html, run)
         log.update(status="ok", page=str(page))
