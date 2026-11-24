@@ -5,7 +5,7 @@ Fills ``page_source.html`` (the worked example) against a run, with the
 the golden test uses, then wraps it in the page shell. It is a development
 aid for the golden check, not part of an install::
 
-    uv run --with "inspect_ai==0.3.263" --with matplotlib==3.9.2 python \\
+    uv run --with "inspect_ai==0.3.263" --with agent-client-protocol==0.12.1 --with matplotlib==3.9.2 python \\
         tests/fixtures/report_golden/write_page.py [RUN] [OUT] [--source F] [--overlay D | --no-overlay]
 
 RUN defaults to the tampering run and OUT to ``golden_page.html`` in the

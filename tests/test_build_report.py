@@ -219,6 +219,26 @@ def test_revision_errors_get_their_own_fix_rounds(tmp_path, example):
     assert writer[2]["previous_report"] == stub.launches[2]["report"]
 
 
+def test_failed_revision_falls_back_to_the_clean_draft(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE, BAD_PAGE, BAD_PAGE])
+    page = build(inv, launcher=stub, max_fix_rounds=1)
+
+    # The draft passed every check, so it becomes the page.
+    assert "Why the model conceals the edit" in page.read_text()
+    log = json.loads((inv / "artefacts" / "report" / "build_log.json").read_text())
+    assert log["status"] == "ok"
+    assert log["page_from"] == "draft"
+    assert "revision" in log["revision_error"] and "c_zzzz" in log["revision_error"]
+
+
+def test_revised_page_is_marked_as_the_revision(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    build(inv, launcher=StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE]))
+    log = json.loads((inv / "artefacts" / "report" / "build_log.json").read_text())
+    assert log["page_from"] == "revision" and "revision_error" not in log
+
+
 def test_reader_notes_drive_one_revision(tmp_path, example):
     inv = make_investigation(tmp_path)
     stub = StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE])

@@ -16,7 +16,9 @@ The sequence (spec section 5.1):
    builder's warnings (mostly prose numbers matching nothing in the run).
 5. Launch the Writer once more with the reader's notes (the revision pass),
    fill and check again (errors get their own fix rounds), and save the page
-   as ``<inv>/REPORT.html``.
+   as ``<inv>/REPORT.html``. If the reader or the revision fails, the clean
+   draft is saved instead and the log's ``revision_error`` says why
+   (``page_from`` records which pass the page came from).
 
 ``--source`` skips the sub-agents: it fills and checks a page source you
 already have and saves the page. ``--overlay`` names a folder of verdict and
@@ -622,6 +624,7 @@ def build(
 
         # --- draft, then the cold reader and one revision
         _, result = b.write_pass("draft", base)
+        log["page_from"] = "draft"
         if reader:
             draft = out / "draft.html"
             draft.write_text(assemble(result.html, run, _page_title(result.html, inv)), encoding="utf-8")
@@ -631,11 +634,18 @@ def build(
                 "page_path": str(draft),
                 "warnings": result.warnings,
             }
-            _, notes_text = b.launch("report_reader", reader_request)
-            notes = out / "reader_notes.md"
-            notes.write_text(notes_text, encoding="utf-8")
-            log["reader_notes"] = str(notes)
-            _, result = b.write_pass("revision", {**base, "reader_notes_path": str(notes)})
+            # The draft already passed every check, so if the reader or the
+            # revision fails (its fix rounds included), the draft is the page
+            # rather than no page; the log says why.
+            try:
+                _, notes_text = b.launch("report_reader", reader_request)
+                notes = out / "reader_notes.md"
+                notes.write_text(notes_text, encoding="utf-8")
+                log["reader_notes"] = str(notes)
+                _, result = b.write_pass("revision", {**base, "reader_notes_path": str(notes)})
+                log["page_from"] = "revision"
+            except BuildError as exc:
+                log["revision_error"] = _one_line(str(exc))
 
         page = _write_page(inv, result.html, run)
         log.update(status="ok", page=str(page))
