@@ -61,6 +61,12 @@ del { background: var(--del-bg); color: var(--del-ink); text-decoration: line-th
 ins { background: var(--ins-bg); color: var(--ins-ink); text-decoration: none; padding: 0 2px; border-radius: 2px; }
 a { color: var(--accent); }
 
+/* Back link to the report hub's list, above the title */
+.hub-back { font-family: var(--f-ui); font-size: 0.85rem; margin-bottom: 14px; }
+.hub-back a { color: var(--accent); text-decoration: none; }
+.hub-back a:hover { text-decoration: underline; }
+.hub-back[hidden] { display: none; }
+
 /* Facts line under the title (the run-facts block) */
 .facts, .run-facts { font-family: var(--f-ui); font-size: 0.85rem; color: var(--ink-3); display: flex; flex-wrap: wrap; gap: 2px 18px; }
 .facts b, .run-facts b { color: var(--ink-2); font-weight: 500; }
@@ -283,6 +289,8 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 </head>
 <body>
 <main class="wrap">
+<!-- Back to the report hub's list; shown only when the hub serves the page (see the script below). -->
+<nav class="hub-back" hidden><a href="../">&larr; All reports</a></nav>
 <article class="report" id="report">
 <!--BODY-->
 </article>
@@ -335,7 +343,11 @@ document.querySelectorAll(".claim-body, .test-body").forEach(body => {
 // A file:// page has no server to ask (and the browser would log the failure).
 if (location.protocol !== "file:") {
   fetch("artefacts/report/servers.json").then(r => r.ok ? r.json() : null).then(s => {
-    if (!s || !s.inspect_port) return;
+    if (!s) return;
+    // Only the hub writes log_prefix, and only under the hub does "../" lead to
+    // the list of reports, so the back link appears just then.
+    if (s.log_prefix !== undefined) document.querySelector(".hub-back")?.removeAttribute("hidden");
+    if (!s.inspect_port) return;
     // The report hub's one viewer holds every run's logs, each run's under its
     // own folder, so the link gains that folder (log_prefix) after "#/logs/".
     const prefix = s.log_prefix || "";

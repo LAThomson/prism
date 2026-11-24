@@ -187,6 +187,19 @@ def test_hub_serves_the_index_and_each_runs_page_and_nothing_else(tmp_path):
         server.server_close()
 
 
+def test_report_page_links_back_to_the_hub_only_when_the_hub_serves_it():
+    """The page's back link starts hidden; the script shows it once the hub's record (log_prefix) arrives.
+
+    Under the hub the page sits at /<slug>/, so "../" is the list of reports; opened as a
+    file, "../" would be a bare folder, so the link must stay hidden there.
+    """
+    page = os.path.join(os.path.dirname(serve_report.__file__), "..", "templates", "report", "page.html")
+    with open(page, encoding="utf-8") as f:
+        html = f.read()
+    assert '<nav class="hub-back" hidden><a href="../">' in html
+    assert 's.log_prefix !== undefined' in html and 'removeAttribute("hidden")' in html
+
+
 def test_hub_command_line_starts_the_allow_list_server(tmp_path):
     """The command ensure_hub() spawns really runs the hub server (no stub)."""
     import sys
