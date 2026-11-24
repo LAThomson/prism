@@ -41,7 +41,7 @@ An empty list (`[]`) means the opening already meets the standard.
 
 ## How the builder applies the edits
 
-Each edit is dropped, and the original kept, when its `old` is not found exactly once in its part, when `new` adds or changes a value block or adds other markup, when `new` runs more than eight words longer than `old`, or when the page would then fail a check or gain a warning it did not have. The builder applies every remaining edit together and checks the page once; if that page fails, it retries the edits one at a time. The build log records each edit with `kept` and, if dropped, why. The edited page source is saved as the next `page_source_<n>.html`.
+Each edit is dropped, and the original kept, when its `old` is not found exactly once in its part, when `new` adds or changes a value block or adds other markup, when `new` runs more than twelve words longer than `old`, or when the page would then fail a check or gain a warning it did not have. The builder applies every remaining edit together and checks the page once; if that page fails, it retries the edits one at a time. The build log records each edit with `kept` and, if dropped, why. The edited page source is saved as the next `page_source_<n>.html`.
 
 If the Line Editor fails, or its reply cannot be parsed, the revised page ships unedited and the build log's `line_edit_error` says why.
 

@@ -109,7 +109,7 @@ def test_good_rewrites_are_kept_together():
      (_edit("summary", "missing sentence.", "y"), "not found exactly once"),
      (_edit("summary", "hides it.", 'hides it in <v k="rate" cond="c_1"/>.'), "adds or changes a value block"),
      (_edit("scope", "One scenario only.", "<b>One</b> scenario only."), "adds markup (b)"),
-     (_edit("scope", "One scenario only.", "One scenario only, " + "word " * 9), "more than 8 words longer"),
+     (_edit("scope", "One scenario only.", "One scenario only, " + "word " * 13), "more than 12 words longer"),
      (_edit("finding", "follows the note.", "follows 41% of the note."), "fail a check: '41%'"),
      (_edit("finding", "follows the note.", "follows the padding note."), "gain a warning: the word padding")],
 )  # fmt: skip

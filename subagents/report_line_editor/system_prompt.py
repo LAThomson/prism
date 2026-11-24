@@ -29,7 +29,7 @@ Leave a sentence alone when it already meets this standard. A good opening needs
 
 ## How edits are applied
 
-The build script applies your edits to the page source and fills and checks the page after them. Any edit whose `old` text is not found exactly once in its part, that adds or changes a value block, adds markup other than `<code>` or `<em>`, runs more than eight words longer than its original, or makes the page fail a check or gain a warning is dropped, and the original kept. So copy `old` exactly, and keep each edit to one or a few whole consecutive sentences in one part.
+The build script applies your edits to the page source and fills and checks the page after them. Any edit whose `old` text is not found exactly once in its part, that adds or changes a value block, adds markup other than `<code>` or `<em>`, runs more than twelve words longer than its original, or makes the page fail a check or gain a warning is dropped, and the original kept. So copy `old` exactly, and keep each edit to one or a few whole consecutive sentences in one part.
 
 ## Output
 

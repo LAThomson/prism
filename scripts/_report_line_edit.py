@@ -58,7 +58,7 @@ _ADDABLE_TAGS = {"code", "em"}
 _TAG_RE = re.compile(r"</?([a-zA-Z][\w-]*)\b[^>]*>")
 # A rewrite may run this many words longer than what it replaces (room to say
 # what a term means); beyond that it is padding.
-_MAX_ADDED_WORDS = 8
+_MAX_ADDED_WORDS = 12
 
 
 @dataclass
