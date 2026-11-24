@@ -1,11 +1,13 @@
-"""Tests for scripts/serve_report.py (Popen stubbed; no real servers start)."""
+"""Tests for scripts/serve_report.py, the report hub (Popen stubbed unless noted)."""
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import socket
 import subprocess
+import threading
 
 import pytest
 
@@ -25,6 +27,14 @@ class FakePopen:
         type(self).next_pid += 1
 
 
+@pytest.fixture(autouse=True)
+def hub(tmp_path, monkeypatch):
+    """Every test gets its own hub folder, never the real one."""
+    path = tmp_path / "hub"
+    monkeypatch.setenv("PRISM_REPORT_HUB", str(path))
+    return path
+
+
 @pytest.fixture
 def stubbed(monkeypatch):
     """Stub Popen, pretend spawned pids and ports are live, skip the ready wait."""
@@ -42,164 +52,154 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def test_serve_writes_servers_json_and_urls(tmp_path, stubbed):
-    inv = tmp_path / "inv"
-    inv.mkdir()
+def _inv(tmp_path, target="demos", name="run_a", title="Run A"):
+    """An investigation folder with a built page and one log, as a run leaves it."""
+    inv = tmp_path / target / "investigations" / name
+    (inv / "iterations" / "01_round1" / "logs" / "c_bbbb").mkdir(parents=True, exist_ok=True)
+    (inv / "iterations" / "01_round1" / "logs" / "c_bbbb" / "x.eval").write_bytes(b"log")
+    (inv / "artefacts" / "report").mkdir(parents=True, exist_ok=True)
+    (inv / "artefacts" / "report" / "scratch.eval").write_bytes(b"not a run log")
+    (inv / "REPORT.html").write_text(
+        f"<html><head><title>{title}</title></head><body><div class=\"run-facts\"><span><b>Model</b> m/x</span>"
+        '<span><b>Dates</b> 27–28 Oct 2026</span><span><b>Cost</b> <details class="cost-breakdown">'
+        "<summary>$9.50</summary></details></span></div></body></html>"
+    )
+    (inv / "FINDINGS-REPORT.md").write_text("# Findings")
+    (inv / "CONDITION_LABEL_MAP_iter1.json").write_text("{}")
+    return inv
+
+
+# --- the list of runs and the shared logs ------------------------------------------
+
+
+def test_serve_lists_the_run_copies_its_logs_and_starts_one_hub(tmp_path, stubbed, hub):
+    inv = _inv(tmp_path)
     out = serve_report.serve(inv, start_port=_free_port())
-    assert out["page_url"].endswith("/") and not out["page_url"].endswith("REPORT.html")
-    assert out["page_url"].startswith(f"http://localhost:{out['page_port']}/")
+    assert out["slug"] == "demos-run_a"
+    assert out["page_url"] == f"http://localhost:{out['page_port']}/demos-run_a/"
+    assert out["hub_url"] == f"http://localhost:{out['page_port']}/"
     assert out["inspect_url"] == f"http://localhost:{out['inspect_port']}"
-    assert len(out["pids"]) == 2
-    written = json.loads((inv / "artefacts" / "report" / "servers.json").read_text())
-    assert written["inspect_port"] == out["inspect_port"]
-    assert written["page_port"] == out["page_port"]
-    cmds = stubbed.calls
-    assert "--page-server" in cmds[0]  # bound to loopback inside make_page_server
-    assert "inspect_ai" in cmds[1] and "127.0.0.1" in cmds[1]
+    assert json.loads((hub / "reports.json").read_text()) == {"demos-run_a": str(inv.resolve())}
+    # The run's logs keep their place in the run under the run's own folder; build scratch stays out.
+    assert (hub / "logs" / "demos-run_a" / "iterations" / "01_round1" / "logs" / "c_bbbb" / "x.eval").read_bytes() == b"log"
+    assert not (hub / "logs" / "demos-run_a" / "artefacts").exists()
+    page_cmd, inspect_cmd = stubbed.calls
+    assert "--hub-server" in page_cmd and str(out["inspect_port"]) in page_cmd
+    assert "inspect_ai" in inspect_cmd and "127.0.0.1" in inspect_cmd and str(hub / "logs") in inspect_cmd
 
 
-def test_serve_reuses_live_servers(tmp_path, stubbed, monkeypatch):
-    inv = tmp_path / "inv"
-    inv.mkdir()
-    first = serve_report.serve(inv, start_port=_free_port())
-    n = len(stubbed.calls)
-    # The fake servers never bind, so pretend their ports are open.
-    monkeypatch.setattr(serve_report, "_port_open", lambda port: True)
-    second = serve_report.serve(inv, start_port=_free_port())
-    assert len(stubbed.calls) == n
-    assert second["page_url"] == first["page_url"]
+def test_a_second_run_joins_the_running_hub(tmp_path, stubbed, monkeypatch):
+    first = serve_report.serve(_inv(tmp_path), start_port=_free_port())
+    monkeypatch.setattr(serve_report, "_port_open", lambda port: True)  # fake servers never bind
+    second = serve_report.serve(_inv(tmp_path, name="run_b"), start_port=_free_port())
+    assert len(stubbed.calls) == 2  # no new servers
+    assert second["page_port"] == first["page_port"] and second["slug"] == "demos-run_b"
+    # Serving the same run again keeps its slug.
+    assert serve_report.serve(_inv(tmp_path), start_port=_free_port())["slug"] == "demos-run_a"
 
 
-def test_serve_restarts_when_recorded_pid_dead(tmp_path, stubbed, monkeypatch):
-    inv = tmp_path / "inv"
-    inv.mkdir()
-    serve_report.serve(inv, start_port=_free_port())
-    n = len(stubbed.calls)
+def test_same_name_in_another_folder_gets_its_own_slug(tmp_path, stubbed):
+    a = serve_report.register(_inv(tmp_path, target="x-y", name="z").resolve())
+    b = serve_report.register(_inv(tmp_path, target="x", name="y-z").resolve())
+    assert (a, b) == ("x-y-z", "x-y-z-2")
+
+
+def test_logs_already_copied_are_skipped(tmp_path):
+    inv = _inv(tmp_path)
+    assert serve_report.mirror_logs(inv, "s") == 1
+    assert serve_report.mirror_logs(inv, "s") == 0
+
+
+def test_hub_restarts_when_a_recorded_process_died(tmp_path, stubbed, monkeypatch):
+    serve_report.serve(_inv(tmp_path), start_port=_free_port())
     monkeypatch.setattr(serve_report, "_pid_alive", lambda pid, start=None: False)
     monkeypatch.setattr(serve_report, "_port_open", lambda port: True)
-    serve_report.serve(inv, start_port=_free_port())
-    assert len(stubbed.calls) == n + 2
+    serve_report.serve(_inv(tmp_path), start_port=_free_port())
+    assert len(stubbed.calls) == 4
 
 
-def test_serve_restarts_when_recorded_port_closed(tmp_path, stubbed):
-    inv = tmp_path / "inv"
-    inv.mkdir()
-    serve_report.serve(inv, start_port=_free_port())
-    n = len(stubbed.calls)
-    # Fake servers never bound, so the recorded ports are genuinely closed.
-    serve_report.serve(inv, start_port=_free_port())
-    assert len(stubbed.calls) == n + 2
-
-
-def test_serve_skips_taken_port(tmp_path, stubbed):
-    inv = tmp_path / "inv"
-    inv.mkdir()
+def test_hub_skips_a_taken_port(tmp_path, stubbed):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         taken = s.getsockname()[1]
-        out = serve_report.serve(inv, start_port=taken)
-    assert out["page_port"] > taken
-    assert out["inspect_port"] > out["page_port"]
+        out = serve_report.serve(_inv(tmp_path), start_port=taken)
+    assert out["page_port"] > taken and out["inspect_port"] > out["page_port"]
 
 
-def test_stop_kills_recorded_pids(tmp_path, stubbed, monkeypatch):
-    inv = tmp_path / "inv"
-    inv.mkdir()
-    out = serve_report.serve(inv, start_port=_free_port())
+def test_stop_kills_the_hub_and_keeps_the_list(tmp_path, stubbed, monkeypatch, hub):
+    out = serve_report.serve(_inv(tmp_path), start_port=_free_port())
     killed = []
     monkeypatch.setattr(os, "killpg", lambda pid, sig: killed.append(pid))
     monkeypatch.setattr(os, "getpgid", lambda pid: pid)
-    serve_report.stop(inv)
+    assert serve_report.stop()
     assert sorted(killed) == sorted(out["pids"])
-    assert not (inv / "artefacts" / "report" / "servers.json").exists()
+    assert not (hub / "hub.json").exists() and (hub / "reports.json").exists()
 
 
-# --- the page server serves the page and nothing else ---------------------------
+# --- the hub's page server -----------------------------------------------------------
 
 
-def test_page_server_command_is_the_allow_list_server(tmp_path, stubbed):
-    inv = tmp_path / "inv"
-    inv.mkdir()
-    out = serve_report.serve(inv, start_port=_free_port())
-    page_cmd = stubbed.calls[0]
-    assert "http.server" not in page_cmd and "--directory" not in page_cmd
-    assert "--page-server" in page_cmd and str(out["page_port"]) in page_cmd and str(inv) in page_cmd
+def _get(port: int, path: str, method: str = "GET") -> tuple[int, dict[str, str], bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request(method, path)
+    resp = conn.getresponse()
+    body = resp.read()
+    conn.close()
+    return resp.status, {k.lower(): v for k, v in resp.getheaders()}, body
 
 
-def test_page_server_command_line_starts_the_allow_list_server(tmp_path):
-    """The command serve() spawns really runs the allow-list server (no stub)."""
-    import sys
-    import urllib.error
-    import urllib.request
+def test_hub_serves_the_index_and_each_runs_page_and_nothing_else(tmp_path):
+    """Run folders hold the label map, verdicts and transcripts by real id: none of it is served."""
+    old = _inv(tmp_path, name="old", title="Older run")
+    new = _inv(tmp_path, name="new", title="Newer & better")
+    os.utime(old / "REPORT.html", (1_000_000_000, 1_000_000_000))
+    gone = _inv(tmp_path, name="gone")
+    for inv in (old, new, gone):
+        serve_report.register(inv.resolve())
+    (gone / "REPORT.html").unlink()
 
-    inv = tmp_path / "inv"
-    inv.mkdir()
-    (inv / "REPORT.html").write_text("<h1>page</h1>")
-    (inv / "CONDITION_LABEL_MAP_iter1.json").write_text("{}")
-    port = _free_port()
-    script = os.path.join(os.path.dirname(serve_report.__file__), "serve_report.py")
-    proc = subprocess.Popen([sys.executable, script, str(inv), "--page-server", "--port", str(port)],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # fmt: skip
-    try:
-        assert serve_report._wait_for_port(port, timeout=30)
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/REPORT.html", timeout=5) as resp:
-            assert resp.status == 200
-        with pytest.raises(urllib.error.HTTPError) as exc:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/CONDITION_LABEL_MAP_iter1.json", timeout=5)
-        assert exc.value.code == 404
-    finally:
-        proc.terminate()
-        proc.wait(timeout=10)
-
-
-def test_page_server_serves_only_the_page_its_record_and_the_findings(tmp_path):
-    """The investigation folder holds the label map, verdicts and transcripts by real id.
-
-    Only the page, the findings report it links to and the server record the
-    page reads are served; everything else is a 404, with no directory listing.
-    """
-    import http.client
-    import threading
-
-    inv = tmp_path / "inv"
-    (inv / "artefacts" / "report").mkdir(parents=True)
-    (inv / "iterations" / "01_round1").mkdir(parents=True)
-    files = {
-        "REPORT.html": "<h1>page</h1>",
-        "FINDINGS-REPORT.md": "# Findings",
-        "artefacts/report/servers.json": '{"inspect_port": 1}',
-        "artefacts/report/digest.json": "{}",
-        "CONDITION_LABEL_MAP_iter1.json": "{}",
-        "iterations/01_round1/notes.txt": "x",
-    }
-    for rel, text in files.items():
-        (inv / rel).write_text(text)
-
-    server = serve_report.make_page_server(inv, 0)
+    server = serve_report.make_hub_server(0, 4321)
     assert server.server_address[0] == "127.0.0.1"  # loopback only
+    port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-
-        def get(path: str, method: str = "GET") -> tuple[int, str, bytes]:
-            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
-            conn.request(method, path)
-            resp = conn.getresponse()
-            body = resp.read()
-            conn.close()
-            return resp.status, resp.getheader("Content-Type") or "", body
-
-        assert get("/REPORT.html")[0] == 200 and get("/REPORT.html")[2] == b"<h1>page</h1>"
-        status, ctype, body = get("/FINDINGS-REPORT.md")
-        assert status == 200 and body == b"# Findings" and ctype.startswith("text/plain")
-        assert get("/artefacts/report/servers.json?t=1")[0] == 200  # a cache-busting query is fine
-        assert get("/REPORT.html", "HEAD")[0] == 200
-        # The bare root is the page, so a forwarded port opens it without a path.
-        assert get("/")[2] == b"<h1>page</h1>" and get("/?x=1")[0] == 200 and get("/", "HEAD")[0] == 200
-        for path in ("/artefacts/", "/artefacts/report/", "/artefacts/report/digest.json",
-                     "/CONDITION_LABEL_MAP_iter1.json", "/iterations/01_round1/notes.txt",
-                     "/./REPORT.html", "/artefacts/report/../../CONDITION_LABEL_MAP_iter1.json"):  # fmt: skip
-            assert get(path)[0] == 404, path
-            assert get(path, "HEAD")[0] == 404, path
+        # Index: newest first, with model, dates and cost read from each page; a run without a page is left out.
+        status, _, body = _get(port, "/")
+        index = body.decode()
+        assert status == 200 and index.index("Newer &amp; better") < index.index("Older run")
+        assert "m/x · run 27–28 Oct 2026 · $9.50" in index and "demos-gone" not in index
+        # Each run's page, findings and server record; the record places its logs in the shared viewer.
+        assert _get(port, "/demos-new")[0] == 301 and _get(port, "/demos-new")[1]["location"] == "/demos-new/"
+        assert b"Newer &amp; better" not in _get(port, "/demos-new/")[2] and b"<title>Newer & better" in _get(port, "/demos-new/")[2]
+        assert _get(port, "/demos-new/FINDINGS-REPORT.md")[2] == b"# Findings"
+        rec = json.loads(_get(port, "/demos-new/artefacts/report/servers.json?t=1")[2])
+        assert rec == {"inspect_port": 4321, "log_prefix": "demos-new/"}
+        assert _get(port, "/demos-new/", "HEAD")[0] == 200
+        for path in ("/demos-new/CONDITION_LABEL_MAP_iter1.json", "/demos-new/artefacts/", "/demos-new/iterations/",
+                     "/demos-new/../demos-old/", "/demos-gone/", "/nope/", "/demos-new/./FINDINGS-REPORT.md"):  # fmt: skip
+            assert _get(port, path)[0] == 404, path
+            assert _get(port, path, "HEAD")[0] == 404, path
+        # A run listed while the hub is up appears without a restart.
+        serve_report.register(_inv(tmp_path, name="later", title="Later").resolve())
+        assert b"Later" in _get(port, "/")[2]
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_hub_command_line_starts_the_allow_list_server(tmp_path):
+    """The command ensure_hub() spawns really runs the hub server (no stub)."""
+    import sys
+
+    serve_report.register(_inv(tmp_path).resolve())
+    port = _free_port()
+    script = os.path.join(os.path.dirname(serve_report.__file__), "serve_report.py")
+    proc = subprocess.Popen([sys.executable, script, "--hub-server", "--port", str(port), "--inspect-port", "1"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # fmt: skip
+    try:
+        assert serve_report._wait_for_port(port, timeout=30)
+        assert _get(port, "/demos-run_a/")[0] == 200
+        assert _get(port, "/demos-run_a/CONDITION_LABEL_MAP_iter1.json")[0] == 404
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)

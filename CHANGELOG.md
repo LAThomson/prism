@@ -24,7 +24,7 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 ### Reports
 
-- Each finished model forensics run gets an HTML report page, `REPORT.html`, built by `scripts/build_report.py` and checked against the run's own data. `scripts/serve_report.py` serves it beside an Inspect viewer for the run's logs, and the Diagnostician ends its closing message with the page's link, next to the paths of the investigation log and findings report. If the build fails, the findings report still stands and the run still counts as finished. Science-of-evals (Orchestrator) runs keep writing the verdict records and rates files, but their pages come in a later release: the builder refuses such a run in one line.
+- Each finished model forensics run gets an HTML report page, `REPORT.html`, built by `scripts/build_report.py` and checked against the run's own data. `scripts/serve_report.py` adds it to one report hub per machine, at `http://localhost:8765/`: an index of every run's page, newest first, each opening at its own link, beside one shared Inspect viewer for the runs' logs. The Diagnostician ends its closing message with the page's link, next to the paths of the investigation log and findings report. If the build fails, the findings report still stands and the run still counts as finished. Science-of-evals (Orchestrator) runs keep writing the verdict records and rates files, but their pages come in a later release: the builder refuses such a run in one line.
 
 ### Start-up checks
 

@@ -336,8 +336,11 @@ document.querySelectorAll(".claim-body, .test-body").forEach(body => {
 if (location.protocol !== "file:") {
   fetch("artefacts/report/servers.json").then(r => r.ok ? r.json() : null).then(s => {
     if (!s || !s.inspect_port) return;
+    // The report hub's one viewer holds every run's logs, each run's under its
+    // own folder, so the link gains that folder (log_prefix) after "#/logs/".
+    const prefix = s.log_prefix || "";
     document.querySelectorAll("a.open-log[data-href]").forEach(a => {
-      a.href = `http://${location.hostname}:${s.inspect_port}/${a.dataset.href}`;
+      a.href = `http://${location.hostname}:${s.inspect_port}/${a.dataset.href.replace("#/logs/", "#/logs/" + prefix)}`;
       a.target = "_blank";
       a.rel = "noopener";
     });
