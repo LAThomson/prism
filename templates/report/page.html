@@ -226,6 +226,8 @@ details.all-edits > p { font-size: 0.93rem; color: var(--ink-2); margin-top: 8px
 .round .rd { color: var(--ink-2); }
 .round .prob { font-family: var(--f-ui); font-size: 0.84rem; color: var(--ink-2); }
 .round .prob.major { color: var(--del-ink); }
+/* Minor problems: the same red, paler, in either theme */
+.round .prob.minor { color: color-mix(in srgb, var(--del-ink) 62%, var(--paper)); }
 .rounds-key { font-family: var(--f-ui); font-size: 0.76rem; color: var(--ink-3); }
 
 /* ---------- Charts: matplotlib SVG with live text ---------- */
