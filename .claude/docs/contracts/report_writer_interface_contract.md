@@ -22,7 +22,7 @@ An absolute path to a worked example of a page source in the block form (install
 
 ### Reader notes path (optional)
 
-An absolute path to the Report Reader's report on the first draft. Its presence makes the invocation the **revision pass**: the Writer reads the notes, checks each point against the run's files, and emits the whole page source again with the points it agrees with fixed.
+An absolute path to the Report Reader's report on the first draft. Its presence makes the invocation the **revision pass**: the Writer reads the notes, checks each point against the run's files, and emits the whole page source again with the points it agrees with fixed, without growing the page: each addition is paid for by a cut, and every part the builder flagged as long comes back within its size.
 
 ### Re-ask fields (optional; sent only together)
 
@@ -59,7 +59,7 @@ The page body as HTML: the page's content only, with no `<html>`, `<head>` or `<
 | `<rate-grid conds="c_a,c_b" [measures]/>` | `conds` | rates, counts and intervals for several arms |
 | `<round-chart [measure="m"] title="..." alt="..."/>` | `title`, `alt` | the whole run on one measure: a row per condition grouped by round, each round's control with its noise band, edits joined to it (tab I's chart) |
 | `<rounds>` | inner `<p round="N">` paragraph on what the round did (shown after the record's one-line summary, or alone); `<p round="N" severity="minor\|major">` problem note; `<p round="report">` (with or without `severity`) | the round list: one entry per round, "Start" then "Round N" unless `<labels>` names it, and a closing "Report" entry when there are `round="report"` notes |
-| `<edits-table>` | optional inner html | every edit; the html follows the table |
+| `<edits-table>` | optional `<show cond find>` entries, optional inner html | every edit, each row one change cut to a line or two (the largest, or the one a `<show>` names by a phrase from it); the html follows the table |
 | `<cost-table/>` | | spend by part |
 | `<chart kind="line\|hist\|heatmap\|bars" measure="m" conds="..." title="..." alt="..."/>` | `kind`, `title`, `alt`; `measure` (`measures` for heatmap); `conds` or, for `line`, `rounds="all"` | a matplotlib chart, drawn by the builder |
 | `<proposed-edit file="..." find="...">replacement</proposed-edit>` | `file`, `find` | a test not yet run, marked "proposed, not run" |
@@ -94,3 +94,4 @@ The page body as HTML: the page's content only, with no `<html>`, `<head>` or `<
 - **No claim stronger than its check.** A claim whose check failed is not worded as a finding.
 - **The summary stands alone.** It mentions nothing the reader has not yet been told.
 - **No numeric predictions.** A `<predict-plot>` carries directions and rough sizes, never invented figures.
+- **The worked example sets the length.** Title, summary, main finding, number and size of evidence cards (at most six, one per explanation tested), next-step cards and round paragraphs match its sizes; the builder warns the Reader about any part over them.

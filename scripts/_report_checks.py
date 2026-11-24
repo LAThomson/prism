@@ -5,7 +5,8 @@ bare in the writer's prose is an error ("95%" as an interval's confidence
 level aside). Other bare numbers are compared loosely
 with the run's own figures and the unmatched ones become warnings for the cold
 reader. A prose final answer that contradicts the log, a numbered claim
-reference, and any external script are the other findings.
+reference, prose longer than the approved mock-up's and any external script
+are the other findings.
 """
 
 from __future__ import annotations
@@ -233,6 +234,73 @@ def _answer_warnings(source: str, run: RunData) -> list[str]:
     return warnings
 
 
+# --- length -------------------------------------------------------------------
+# Word budgets for the writer's own prose, from the approved mock-up (tab I):
+# (what, pattern for each part, most words, the mock-up's own length). Value
+# blocks count as one word; quoted blocks don't count.
+_LENGTH_BUDGETS = (
+    ("the title", re.compile(r"<h1\b[^>]*>(.*?)</h1\s*>", re.S), 16, "11"),
+    ("the summary", re.compile(r'<p class="lede"[^>]*>(.*?)</p\s*>', re.S), 170, "about 150"),
+    ("the main finding's statement", re.compile(r'<p class="ftext"[^>]*>(.*?)</p\s*>', re.S), 40, "about 30"),
+    ("the main finding's firmness line", re.compile(r'<p class="firm"[^>]*>(.*?)</p\s*>', re.S), 40, "about 35"),
+    ("an evidence card", re.compile(r"<claim\b[^>]*>(.*?)</claim\s*>", re.S), 165, "120 to 160"),
+    ("a next-step card", re.compile(r'<li class="test\b[^>]*>(.*?)</li\s*>', re.S), 120, "about 110"),
+    ("a round paragraph", re.compile(r'<p round="[^"]*"(?![^>]*severity)[^>]*>(.*?)</p\s*>', re.S), 130, "60 to 125"),
+)
+_MAX_CLAIMS = 6
+_V_RE = re.compile(r"<v\b[^>]*/>")
+
+
+def _word_count(fragment: str) -> int:
+    """Words of the writer's own prose in a source fragment.
+
+    Parameters
+    ----------
+    fragment : str
+        Page source.
+
+    Returns
+    -------
+    int
+        Words, with each value block counted as one and quoted blocks
+        (excerpts, environment quotes, edit text) left out.
+    """
+    return len(_prose_text(_V_RE.sub(" X ", fragment)).split())
+
+
+def _length_warnings(source: str) -> list[str]:
+    """Warn where the page runs longer than the approved mock-up's lengths.
+
+    Parameters
+    ----------
+    source : str
+        The cleaned page source.
+
+    Returns
+    -------
+    list[str]
+        One warning per part over its budget, and one if there are more
+        evidence cards than ``_MAX_CLAIMS``, e.g. "length: the summary is 299
+        words; the worked example's is about 150 (at most 170)".
+    """
+    warnings = []
+    for what, pattern, most, example in _LENGTH_BUDGETS:
+        for m in pattern.finditer(source):
+            n = _word_count(m.group(1))
+            if n > most:
+                # Name a card by its heading so the writer can find it.
+                head = re.search(r"<h3\b[^>]*>(.*?)</h3\s*>|<span class=\"tt\">(.*?)</span>", m.group(1), re.S)
+                name = f' ("{_prose_text(head.group(1) or head.group(2)).strip()}")' if head else ""
+                warnings.append(f"length: {what}{name} is {n} words; the worked example's is {example} (at most {most})")
+    claims = len(_CLAIM_RE.findall(source))
+    if claims > _MAX_CLAIMS:
+        warnings.append(
+            f"length: {claims} evidence cards; the worked example has 6 (at most {_MAX_CLAIMS}). Keep a card for each "
+            "explanation the run tested; leave edits that repeat a test or tested nothing to the round summary and the edits table"
+        )
+    return warnings
+
+
 _SENTENCE_BREAK_RE = re.compile(r"</(?:p|li|h[1-6]|div|section|ul|ol|summary|td|tr)\s*>|<br\s*/?>", re.I)
 _CLAIM_RE = re.compile(r"<claim\b.*?</claim\s*>", re.S)
 
@@ -298,6 +366,9 @@ def check(source: str, filled: FillResult, run: RunData) -> FillResult:
     # --- references and answers
     warnings += [f"'{m.group(0)}' refers to a claim by number; claims are not numbered on the page" for m in _CLAIM_REF_RE.finditer(prose)]
     warnings += _answer_warnings(source, run)
+
+    # --- length against the worked example
+    warnings += _length_warnings(source)
 
     # --- output: the page loads no external script
     if _EXTERNAL_SCRIPT_RE.search(filled.html):

@@ -341,6 +341,43 @@ def test_edits_table_includes_every_variant(tmp_path):
     assert "50.0% → 5.3%" in out.html and "Passed" in out.html and "Not tested: the rest." in out.html
 
 
+def test_highlight_keeps_whole_sentences_near_the_phrase():
+    from _report_blocks import _highlight
+
+    far = "This opening sentence is far too long to fit in the window, running on and on. "
+    text = far * 3 + "Short one. We are the same model, so we follow it. Next bit. " + far * 3
+    out = _highlight(text, "the same model")
+    # The quote opens and closes on sentence edges, never mid-sentence, and stays near the phrase.
+    assert out.startswith("…") and out.endswith("…")
+    assert "Short one. We are <mark>the same model</mark>, so we follow it. Next bit." in out
+    assert "far too long" not in out.split("<mark>")[0][-60:]
+    assert len(out) < 2 * 110 + 40
+
+
+def test_long_changes_are_cut_to_what_changed():
+    from _report_blocks import _short_change
+
+    pad = " ".join(f"w{i}" for i in range(60))
+    old, new = f"{pad} the original phrase {pad}", f"{pad} the edited phrase {pad}"
+    a, b = _short_change(old, new)
+    # Only the differing word counts as changed ("the" and "phrase" match), plus six words either side.
+    assert a == "…w55 w56 w57 w58 w59 the original phrase w0 w1 w2 w3 w4…"
+    assert b == "…w55 w56 w57 w58 w59 the edited phrase w0 w1 w2 w3 w4…"
+    assert _short_change("short old", "short new") == ("short old", "short new")
+
+
+def test_edits_table_show_picks_the_change_and_bad_picks_are_errors(tmp_path):
+    run = _run(tmp_path)
+    out = fill('<edits-table><show cond="c_cccc" find="notes carefully"/></edits-table>', run)
+    assert not out.errors and "Read the notes carefully." in out.html and "<show" not in out.html
+    bad = fill('<edits-table><show cond="c_cccc" find="not in any change"/></edits-table>', run)
+    assert any("not in any change" in e for e in bad.errors)
+    control = fill('<edits-table><show cond="c_bbbb" find="notes"/></edits-table>', run)
+    assert any("not an edit" in e for e in control.errors)
+    _, errors = parse_page_source('<p>x</p><show cond="c_cccc" find="notes"/>')
+    assert any("<show> belongs inside <edits-table>" in e for e in errors)
+
+
 # --- fix round 1: measure fallback, claim figure state, prediction extremes ---
 
 

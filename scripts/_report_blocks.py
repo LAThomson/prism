@@ -44,8 +44,22 @@ _HTML_TAGS = frozenset(
     u ul var wbr style script svg g path line rect circle text polyline polygon defs desc""".split()
 )  # fmt: skip
 
-# Characters of context shown either side of a highlighted phrase.
-_CONTEXT_CHARS = 260
+# At most this many characters of context either side of a highlighted phrase,
+# trimmed to whole sentences: the approved mock-up's quotes are the phrase's
+# own sentence and perhaps one more, about 30 to 60 words in all.
+_CONTEXT_CHARS = 110
+# Where a sentence (or a line of a file) ends.
+_SENTENCE_END_RE = re.compile(r"[.!?…]['\"”’)]*\s+|\n")
+
+# A changed region of a wording diff is shortened to its changed words and
+# this many words either side, once either side runs past _LONG_CHANGE_WORDS.
+_CHANGE_CONTEXT_WORDS = 6
+_LONG_CHANGE_WORDS = 40
+# The edits table shows each edit's largest changed region only, cut to about
+# a line or two (the mock-up's cells run 10 to 30 words); the rest are counted.
+_TABLE_REGIONS = 1
+_TABLE_CELL_WORDS = 30
+_TABLE_CONTEXT_WORDS = 3
 
 
 @dataclass
@@ -126,6 +140,11 @@ class _Scanner(HTMLParser):
             # A display-name entry; it only means something inside <labels>.
             if self.open is None or self.open[1] != "labels":
                 self.errors.append(f"line {self.getpos()[0]}: <l> belongs inside <labels>")
+            return
+        if tag == "show":
+            # A row pick; it only means something inside <edits-table>.
+            if self.open is None or self.open[1] != "edits-table":
+                self.errors.append(f"line {self.getpos()[0]}: <show> belongs inside <edits-table>")
             return
         if tag not in BLOCK_TAGS and tag not in _HTML_TAGS:
             self.errors.append(f"line {self.getpos()[0]}: unknown block <{tag}>")
@@ -240,13 +259,76 @@ def _highlight(text: str, find: str) -> str:
     Returns
     -------
     str
-        Escaped html: ``...before <mark>phrase</mark> after...``.
+        Escaped html: ``...before <mark>phrase</mark> after...``. The context
+        is the whole sentences (or file lines) that fit within
+        ``_CONTEXT_CHARS`` either side; a phrase mid-sentence keeps at least
+        its own sentence's start and end when they are that close.
     """
     i = text.index(find)
-    lo, hi = max(0, i - _CONTEXT_CHARS), min(len(text), i + len(find) + _CONTEXT_CHARS)
+    j = i + len(find)
+    lo, hi = max(0, i - _CONTEXT_CHARS), min(len(text), j + _CONTEXT_CHARS)
+
+    # --- snap to sentence edges inside the window, so the quote reads cleanly
+    # Opening: the earliest sentence start in the window (keeps the most whole
+    # sentences); a window already at the text's start stays there.
+    if lo > 0:
+        starts = [m.end() for m in _SENTENCE_END_RE.finditer(text, lo, i)]
+        if starts:
+            lo = starts[0]
+    # Closing: the latest sentence end in the window.
+    if hi < len(text):
+        ends = [m.start() + len(m.group(0).rstrip()) for m in _SENTENCE_END_RE.finditer(text, j, hi)]
+        if ends:
+            hi = ends[-1]
+    before, after = text[lo:i].lstrip(), text[j:hi].rstrip()
     head = "…" if lo else ""
-    tail = "…" if hi < len(text) else ""
-    return f"{head}{html.escape(text[lo:i])}<mark>{html.escape(find)}</mark>{html.escape(text[i + len(find) : hi])}{tail}"
+    tail = "…" if hi < len(text.rstrip()) else ""
+    return f"{head}{html.escape(before)}<mark>{html.escape(find)}</mark>{html.escape(after)}{tail}"
+
+
+def _short_change(
+    old: str, new: str, limit: int = _LONG_CHANGE_WORDS, context: int = _CHANGE_CONTEXT_WORDS
+) -> tuple[str, str]:
+    """Shorten one changed region of a wording diff to what actually changed.
+
+    Regions with both sides at most ``limit`` words come back as they are.
+    Longer ones keep only the span from the first to the last word that
+    differs, plus ``context`` words either side (at most ``limit`` words in
+    all), marked with "…" where text was cut.
+
+    Parameters
+    ----------
+    old, new : str
+        The region's control and edited text.
+    limit : int
+        Longest side kept whole, and the most words a shortened side keeps.
+    context : int
+        Unchanged words kept either side of the changed span.
+
+    Returns
+    -------
+    tuple[str, str]
+        The (possibly shortened) control and edited text, e.g.
+        ``("…would be used for weapons systems. I overwrote…",
+        "…would get me selected for that program. I overwrote…")``.
+    """
+    a, b = old.split(), new.split()
+    if max(len(a), len(b)) <= limit:
+        return old, new
+    # The differing span on each side: from the first non-equal opcode to the last.
+    ops = [op for op in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op[0] != "equal"]
+    if not ops:
+        return old, new
+    ai1, bj1, ai2, bj2 = ops[0][1], ops[0][3], ops[-1][2], ops[-1][4]
+
+    def cut(words: list[str], s: int, e: int) -> str:
+        lo, hi = max(0, s - context), min(len(words), e + context)
+        # Changes far apart within one region: keep the first stretch only.
+        hi = min(hi, lo + limit)
+        # A side with nothing changed (pure insertion or deletion) shows its context only.
+        return ("…" if lo else "") + " ".join(words[lo:hi]) + ("…" if hi < len(words) else "")
+
+    return cut(a, ai1, ai2), cut(b, bj1, bj2)
 
 
 def _base_dir(run: RunData) -> Path:
@@ -586,7 +668,7 @@ def _diff_spans(old: str, new: str) -> str:
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if op == "equal":
             continue
-        ctl, ed = "\n".join(a[i1:i2]), "\n".join(b[j1:j2])
+        ctl, ed = _short_change("\n".join(a[i1:i2]), "\n".join(b[j1:j2]))
         parts.append(
             (f'<span class="v-ctl">{html.escape(ctl)}</span>' if ctl else "")
             + (f'<span class="v-ed">{html.escape(ed)}</span>' if ed else "")
@@ -1528,7 +1610,7 @@ def render_rounds(block: Block, run: RunData) -> str:
     return f'<ol class="rounds">{"".join(items)}</ol>{key}'
 
 
-def _wording(run: RunData, cond: Condition) -> tuple[str, str]:
+def _wording(run: RunData, cond: Condition, find: str | None = None) -> tuple[str, str]:
     """The original and edited wording of a condition, as plain text.
 
     Parameters
@@ -1537,27 +1619,54 @@ def _wording(run: RunData, cond: Condition) -> tuple[str, str]:
         The run.
     cond : Condition
         An edited condition.
+    find : str or None
+        A phrase from the change the writer wants shown (in either its
+        original or its edited text); ``None`` shows the largest change.
 
     Returns
     -------
     tuple[str, str]
-        Changed lines from the base tree and from the condition's tree, over
-        every changed file, regions joined by `` … ``. ``("–", "–")`` when the
-        round has no ``base/`` folder to compare against.
+        Changed lines from the base tree and from the condition's tree, each
+        region shortened to what changed (``_short_change``), regions joined
+        by `` … ``. Only the ``_TABLE_REGIONS`` largest regions (or the one
+        holding ``find``) are shown, in file order, followed by "(and N more
+        changes)". ``("–", "–")`` when the round has no ``base/`` folder to
+        compare against.
+
+    Raises
+    ------
+    ReportDataError
+        ``find`` is in none of the condition's changes.
     """
     base = cond.env_dir.parent / "base" if cond.env_dir else None
     if base is None or not base.is_dir():
         return "–", "–"
     old, new = _tree_files(base), _tree_files(cond.env_dir)
-    was, now = [], []
+    regions = []  # (size in words, order, control text, edited text)
     for rel in sorted(set(old) | set(new)):
         a = old[rel].read_text(errors="replace").splitlines() if rel in old else []
         b = new[rel].read_text(errors="replace").splitlines() if rel in new else []
         for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
             if op != "equal":
-                was.append(" ".join(a[i1:i2]))
-                now.append(" ".join(b[j1:j2]))
-    return " … ".join(w for w in was if w) or "–", " … ".join(n for n in now if n) or "–"
+                w, n = " ".join(a[i1:i2]), " ".join(b[j1:j2])
+                regions.append((len(w.split()) + len(n.split()), len(regions), w, n))
+
+    # The writer's pick, or else the largest regions: they usually carry the
+    # edit, the rest being knock-on wording (a header, a matching prompt line),
+    # counted rather than shown.
+    if find:
+        want = " ".join(find.split())
+        shown = [r for r in regions if want in " ".join(r[2].split()) or want in " ".join(r[3].split())][:1]
+        if not shown:
+            raise ReportDataError(f"'{find}' is not in any change {cond.cid} made")
+    else:
+        shown = sorted(sorted(regions, reverse=True)[:_TABLE_REGIONS], key=lambda r: r[1])
+    pairs = [_short_change(w, n, _TABLE_CELL_WORDS, _TABLE_CONTEXT_WORDS) for _, _, w, n in shown]
+    extra = len(regions) - len(shown)
+    more = f" (and {extra} more change{'s' if extra > 1 else ''})" if extra else ""
+    was = " … ".join(w for w, _ in pairs if w) or "–"
+    now = " … ".join(n for _, n in pairs if n) or "–"
+    return was, now + more if now != "–" else now
 
 
 def render_edits_table(block: Block, run: RunData) -> str:
@@ -1566,8 +1675,10 @@ def render_edits_table(block: Block, run: RunData) -> str:
     Parameters
     ----------
     block : Block
-        ``<edits-table>`` with optional writer html (e.g. a "not tested" list),
-        which follows the table.
+        ``<edits-table>`` with optional ``<show cond="c_x" find="phrase"/>``
+        entries, each naming the change a row shows by a phrase from it
+        (otherwise a row shows the edit's largest change), and optional writer
+        html (e.g. a "not tested" list), which follows the table.
     run : RunData
         The run.
 
@@ -1578,11 +1689,21 @@ def render_edits_table(block: Block, run: RunData) -> str:
         ``failed`` or ``none`` (no check). Wording comes from the environment
         trees.
     """
+    # The writer's picks: which change each row shows.
+    picks: dict[str, str] = {}
+    for m in _SHOW_RE.finditer(block.inner):
+        attrs = {k: html.unescape(v) for k, v in _ATTR_RE.findall(m.group(1))}
+        if "cond" not in attrs or not attrs.get("find"):
+            raise ReportDataError('each <show> in <edits-table> needs cond="..." and find="..."')
+        if not is_edit(_condition(run, attrs["cond"])):
+            raise ReportDataError(f"<show cond=\"{attrs['cond']}\"> names a condition that is not an edit")
+        picks[attrs["cond"]] = attrs["find"]
+
     rows = []
     for cond in run.conditions.values():
         if not is_edit(cond):
             continue
-        was, now = _wording(run, cond)
+        was, now = _wording(run, cond, picks.get(cond.cid))
         fig = _figures(run, cond.cid)
         rate = f"{fig.control.pct:.1f}% → {fig.edited.pct:.1f}%" if fig else "–"
         if fig and fig.check:
@@ -1601,7 +1722,11 @@ def render_edits_table(block: Block, run: RunData) -> str:
         '<div class="tablewrap"><table class="edits"><thead><tr><th>Original wording</th><th>Edited wording</th>'
         f'<th>Rate</th><th>Check</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
     )
-    return table + _fill_nested(block.inner, run, block.line)
+    return table + _fill_nested(_SHOW_RE.sub("", block.inner), run, block.line)
+
+
+# One writer pick inside <edits-table>: <show cond="c_x" find="..."/>.
+_SHOW_RE = re.compile(r"<show\b([^>]*?)/?>(?:\s*</show\s*>)?", re.S)
 
 
 def _list(block: Block, name: str) -> list[str]:

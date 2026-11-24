@@ -133,7 +133,7 @@ There is no limitations section at the end. Limitations sit in the text where th
 - **Button look.** The selected button is tinted in its version's colour.
 - **Key line.** The "Purple: control wording. Blue: edited wording." line hides while a button is on.
 
-**Length.** My call: about 1,500–1,900 visible words for a forensics run. Tab H is 1,850. The cold reader flags anything that could go. Louis hasn't set a number.
+**Length.** About 1,500–1,900 visible words for a forensics run, and every part at the approved worked example's size (tab I): a title of about 11 words, a summary of about 150, a main finding of about 30 plus a firmness line of about 35, at most six evidence cards of 120–160 words each (one per explanation tested, not one per edit), quotes of a sentence or two, next-step cards of about 100 words and round paragraphs of 60–125. Louis set this after the first real page ran about twice as long as tab I. The builder counts each part and warns the cold reader where one runs long; the reader leads its notes with a Length section and pairs every requested addition with a cut, and the revision must not grow the page.
 
 **Science-of-evals runs (decided with Louis).** These keep the same core principles, frame, briefs and checks from the start: main finding, standalone summary, claims with evidence, plain-English checks, next steps, value blocks, cold reader. The claims are the hypotheses tested. Where there are many arms or models, a `rate-grid` block or a heatmap chart takes the place of single dot plots. The investigation list follows the Orchestrator's iterations. Finer tweaks, such as particular ways to show science-of-evals results, come after Louis has seen a first real page (§7).
 
@@ -152,7 +152,7 @@ The blocks are custom elements in the page source. The Reporter writes the attri
 | `<rate-grid conds="…">` | row and column order | rates, counts and intervals for several arms |
 | `<round-chart>` | the measure (optional), a caption and alt text | every condition's rate on that measure by round, each round's control and noise band, check status; drawn as tab I's chart in inline SVG |
 | `<rounds>` | per-round paragraphs, problem notes and severity | the round list, edits per round, check status, rates and each round's one-line summary (verdict records, label maps, results) |
-| `<edits-table>` | nothing, or a "not tested" list | every condition's wording, rates and check status |
+| `<edits-table>` | optional `<show cond find>` picks, and a "not tested" list | every edit's rate and check, and one change per edit cut to a line or two: the largest, or the one a `<show>` names |
 | `<cost-table>` | nothing | `spend.py --json` parts |
 | `<chart kind="…">` (line, hist, heatmap or bars) | chart kind, which conditions, rounds, measures or models go on which axis, a title and alt text | the data, drawn with matplotlib as inline SVG |
 | `<proposed-edit file="…" find="…">` | the proposed replacement wording | the original wording from the base environment files; the "proposed, not run" mark |

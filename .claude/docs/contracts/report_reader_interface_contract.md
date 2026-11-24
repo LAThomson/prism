@@ -22,13 +22,17 @@ An absolute path to the draft page the builder assembled from the Writer's first
 
 ### Warnings (required)
 
-An array of strings: every warning the builder's checks raised on the draft. Possibly empty. Most are figures in the page's prose that match nothing in the run; the others are a claim referred to by number, and prose stating a final answer that an excerpt's log contradicts. Some figures are legitimately outside the data (a date, a pass mark); the Reader checks each warning against the run's files.
+An array of strings: every warning the builder's checks raised on the draft. Possibly empty. Most are figures in the page's prose that match nothing in the run; the others are a part of the page longer than the worked example's (prefixed "length:"), a claim referred to by number, and prose stating a final answer that an excerpt's log contradicts. Some figures are legitimately outside the data (a date, a pass mark); the Reader checks each warning against the run's files.
 
 ---
 
 ## Report Reader → Builder: Report Format
 
 Each report contains the following sections, in order.
+
+### Length
+
+Every part of the page over the worked example's size (title, summary, main finding, number and size of evidence cards, quotes, next-step cards, round paragraphs), from the builder's length warnings and the Reader's own reading, each with what to cut or fold. Every other note keeps the page within those sizes: a request to add something says what to cut to make room.
 
 ### Factual errors
 

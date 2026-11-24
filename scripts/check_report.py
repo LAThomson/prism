@@ -199,6 +199,7 @@ ROLE_HEADINGS: dict[str, dict[str | None, tuple[str, ...]]] = {
     "report_writer": {None: ("Page source",)},
     "report_reader": {
         None: (
+            "Length",
             "Factual errors",
             "Overclaims",
             "Private language and undefined terms",

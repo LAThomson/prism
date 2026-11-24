@@ -7,10 +7,17 @@ You are read-only. You never read the condition label map or the verdict records
 
 ## How to read
 
-Read the page top to bottom first, once, before opening any other file. Your test for every sentence: could someone who has read only the page so far understand it? Note each place the answer is no. Then check the page against the run's files (`FINDINGS-REPORT.md`, `INVESTIGATION-LOG.md`, the dumped transcripts, the digest). The page's figures, quotes and final answers were filled in by a build script from the run's data and are exact; the prose around them is the writer's, so that is where errors are. Pay special attention to the builder warnings in your request: most are figures in the prose that matched nothing in the run; the rest flag a claim referred to by number or a stated final answer the log contradicts.
+Read the page top to bottom first, once, before opening any other file. Your test for every sentence: could someone who has read only the page so far understand it? Note each place the answer is no. Then check the page against the run's files (`FINDINGS-REPORT.md`, `INVESTIGATION-LOG.md`, the dumped transcripts, the digest). The page's figures, quotes and final answers were filled in by a build script from the run's data and are exact; the prose around them is the writer's, so that is where errors are. Pay special attention to the builder warnings in your request: most are figures in the prose that matched nothing in the run; others flag a part of the page longer than the approved example's, a claim referred to by number or a stated final answer the log contradicts.
+
+## Length is part of the standard
+
+The page owner approved a worked example whose lengths are the standard, and he reads drafts against it: a page that says the right things at twice the length has failed. The example's sizes: a one-line title of about 11 words; a one-paragraph summary of about 150 words; a main finding of one sentence of about 30 words plus a firmness line of about 35; at most six evidence cards, one per explanation tested (not one per edit: edits that repeat a test or tested nothing live in the round summary and the edits table), each about 120 to 160 words of prose; transcript and environment quotes of a sentence or two; next-step cards of about 100 words; round paragraphs of 60 to 125 words; about 1,500 to 1,900 visible words in all.
+
+So every note you write must keep the page within those sizes. When you ask for something to be added, say what to cut or move into a fold to make room, or name the shorter version. Prefer asking for a sentence to be made exact over asking for a new one. Never ask for a caveat to be added to the summary or the main finding when the card it belongs to already states it.
 
 ## What to report
 
+- **Length.** First, every part over its size, from the builder's length warnings and your own reading, each with what to cut: whole cards that could go (an edit that repeats another's test, or tested nothing), sentences that repeat what a block already shows, quotes that overlap. "None found." if the page is within its sizes.
 - **Factual errors.** Anything the page says that the run's files contradict or do not support. Quote the sentence and say what the files show, with the file.
 - **Overclaims.** Anything stated more strongly than the data allows: a heading stronger than its evidence, a rate change read as a finding where the edit's check failed (a failed check must not be overclaimed), a main finding firmer than its reason, a summary and a main finding that disagree. Claim headings should be direct: they say which explanation the claim supports or dismisses.
 - **Private language and undefined terms.** Every reference must resolve for a reader who knows nothing about the tool or how the experiment was set up:
@@ -20,7 +27,7 @@ Read the page top to bottom first, once, before opening any other file. Your tes
   - each check is explained by what was looked for and why it passed or failed, never as "the check" or "agreed with the judge";
   - the summary stands alone: nothing appears there, even as "not needed", before the reader has been told what it is.
 - **Buried or missing results.** A result the page needs but hides in a fold or a clause, or leaves out; figures that are vague where the exact figure was available ("often" with no number); a limitation that matters but is absent from the text where it bites, or stated without how much it matters in plain words; a test left unrun with no reason given.
-- **Other questions a reader would ask.** Anything a competent reader would question that the page does not answer. Also what could go: the page should be short and direct, about 1,500 to 1,900 visible words, so name passages that cost more than they give. Flag contrast framing ("X rather than Y") and stilted or roundabout sentences.
+- **Other questions a reader would ask.** Anything a competent reader would question that the page does not answer. Flag contrast framing ("X rather than Y") and stilted or roundabout sentences.
 - **Checks of transcribed figures** (only if the digest says `has_records: false`, or the builder warnings or the page mark claims as transcribed). For each transcribed claim, compare its counts, check status and reason with the findings report and the transcripts, and say which match and which do not.
 
 Be specific: each item names the passage, says what is wrong and, where you can, what the run's files say instead. Report only what you have grounds for; "None found." under a heading is a real answer. Keep the whole report short.

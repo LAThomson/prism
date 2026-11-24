@@ -18,6 +18,19 @@ def _checked(src, run):
     return check(src, fill(src, run), run)
 
 
+def test_parts_longer_than_the_worked_example_are_warned(tmp_path):
+    run = _run(tmp_path)
+    lede = " ".join(["word"] * 200)
+    claims = "".join(f'<claim cond="c_cccc"><h3>Card {i}</h3><p>Short.</p></claim>' for i in range(7))
+    long_card = '<claim cond="c_cccc"><h3>Wordy card</h3><p>' + "word " * 170 + '<v k="rate" cond="c_cccc"/></p></claim>'
+    r = _checked(f'<p class="lede">{lede}</p>' + claims + long_card, run)
+    assert "length: the summary is 200 words; the worked example's is about 150 (at most 170)" in r.warnings
+    assert any(w.startswith("length: 8 evidence cards") for w in r.warnings)
+    # Heading (2) + 170 words + a value block counted as one; the card is named by its heading.
+    assert any('("Wordy card") is 173 words' in w for w in r.warnings), r.warnings
+    assert not r.errors
+
+
 def test_bare_rate_is_error(tmp_path):
     run = _run(tmp_path)
     r = _checked("<p>fell to 5.3%</p>", run)
