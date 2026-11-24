@@ -57,12 +57,13 @@ The page body as HTML: the page's content only, with no `<html>`, `<head>` or `<
 | `<env-quote file="..." find="..."/>` | `file`, `find` | a quote from a base environment file |
 | `<rate-plot cond="c_xxxx"/>` | `cond` | a control-against-edit dot plot |
 | `<rate-grid conds="c_a,c_b" [measures]/>` | `conds` | rates, counts and intervals for several arms |
-| `<rounds>` | inner `<p round="N">` summary; `<p round="N" severity="minor\|major">` problem note; `<p round="report">` (with or without `severity`) | the round list: one entry per round, "Start" then "Round N" unless `<labels>` names it, and a closing "Report" entry when there are `round="report"` notes |
+| `<round-chart [measure="m"] title="..." alt="..."/>` | `title`, `alt` | the whole run on one measure: a row per condition grouped by round, each round's control with its noise band, edits joined to it (tab I's chart) |
+| `<rounds>` | inner `<p round="N">` paragraph on what the round did (shown after the record's one-line summary, or alone); `<p round="N" severity="minor\|major">` problem note; `<p round="report">` (with or without `severity`) | the round list: one entry per round, "Start" then "Round N" unless `<labels>` names it, and a closing "Report" entry when there are `round="report"` notes |
 | `<edits-table>` | optional inner html | every edit; the html follows the table |
 | `<cost-table/>` | | spend by part |
 | `<chart kind="line\|hist\|heatmap\|bars" measure="m" conds="..." title="..." alt="..."/>` | `kind`, `title`, `alt`; `measure` (`measures` for heatmap); `conds` or, for `line`, `rounds="all"` | a matplotlib chart, drawn by the builder |
 | `<proposed-edit file="..." find="...">replacement</proposed-edit>` | `file`, `find` | a test not yet run, marked "proposed, not run" |
-| `<predict-plot cond="c_xxxx">` | inner `<span label="..." direction="up\|down\|none" [size="small\|large"]>` per account | directions and rough sizes only |
+| `<predict-plot cond="c_xxxx">` | inner `<span label="..." direction="up\|down\|none" [size="small\|large"]>` per account | directions and rough sizes only; no `size` is a plain drop or rise over the whole range beyond the band, `large` its far half, `small` its near half |
 
 **Which measure a value block reads.** A `measure` attribute always wins. Without one, a condition's figure is on its own verdict measure (the measure its edit was scored on); a condition with no verdict, such as a control, is on the enclosing claim's measure when the block sits inside a claim, else on the primary measure. Each measure has its own noise band, the spread of that measure across the run's unmodified draws: a bare `<v k="noise"/>` is the claim's measure's inside a claim, else the primary measure's, and a claim's dot plot draws its own measure's band (none if fewer than two unmodified draws have it).
 

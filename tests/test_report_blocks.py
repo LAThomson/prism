@@ -247,6 +247,46 @@ def test_predict_plot_draws_regions_from_noise(tmp_path):
     assert not out.errors and 'class="pred"' in out.html and "control 50.0%" in out.html and "small rise" in out.html
 
 
+def test_round_chart_draws_every_condition_by_round(tmp_path):
+    src = (
+        '<labels><l cond="c_cccc">Edit</l><l cond="c_bbbb">Control</l><l round="0">Start</l></labels>'
+        '<round-chart title="Every batch" alt="All rates by round"/>'
+    )
+    out = fill(src, _run(tmp_path))
+    assert not out.errors
+    html_ = out.html
+    assert '<svg class="rc"' in html_ and "<title>All rates by round</title>" in html_
+    assert "<figcaption>Every batch</figcaption>" in html_
+    # Round names on the left; one row name per condition with a rate.
+    assert re.findall(r'<g class="grp">(.*?)</g>', html_)[0].count("<text") == 2 and ">Start<" in html_
+    assert ">Control<" in html_ and ">Edit<" in html_
+    # Only the round with an edit gets a band: control 50%, noise 15 -> 35-65%,
+    # which on the axis (0% at x=145, 100% at x=455) is x 253.5, width 93.
+    assert len(re.findall(r'<rect class="band" x="[\d.]+" y="[\d.]+" width="93"', html_)) == 1
+    assert 'class="pass"' in html_ and "Edit, check passed" in html_ and "±15-point band" in html_
+    assert "Edit, check failed" not in html_  # the legend lists only kinds the chart uses
+    assert ">5.3<" in html_ and ">50<" in html_  # each marker's rate
+    assert len(re.findall(r'<g class="conn"><line ', html_)) == 1
+
+
+def test_round_chart_unknown_measure_is_error(tmp_path):
+    out = fill('<round-chart measure="nope" title="t" alt="a"/>', _run(tmp_path))
+    assert any("nope" in e for e in out.errors)
+
+
+def test_predict_sizes_span_different_regions():
+    # Control 75%, band 15 points: the region below the band runs 0-60%, which
+    # on the axis (0% at x=110, 100% at x=294) is x 110 to 220.4.
+    svg = predict_svg(Rate(30, 40), 15.0, [("Plain", "down", ""), ("Large", "down", "large"), ("Small", "down", "small")])
+    rects = re.findall(r'<rect class="pr-drop" x="([\d.]+)" y="[\d.]+" width="([\d.]+)"', svg)
+    assert rects == [("110", "110.4"), ("110", "55.2"), ("165.2", "55.2")]
+    assert ">a drop<" in svg and ">large drop<" in svg and ">small drop<" in svg
+    assert "Plain expects a drop" in svg
+    # A large rise sits in the far half of the region above the band (90-100%): 95-100%.
+    up = predict_svg(Rate(30, 40), 15.0, [("Up", "up", "large")])
+    assert re.search(r'<rect class="pr-drop pr-up" x="284.8" y="[\d.]+" width="9.2"', up)
+
+
 def test_predict_plot_rejects_numeric_predictions(tmp_path):
     run = _run(tmp_path)
     out = fill('<predict-plot cond="c_cccc"><span label="A" direction="12%"></span></predict-plot>', run)
@@ -281,6 +321,16 @@ def test_rounds_failed_chip_and_writer_summary_without_records(tmp_path):
     )
     out = fill(src, run)
     assert not out.errors and 'chip fail">✗' in out.html and "Writer summary." in out.html
+    assert '<p class="ro">Writer summary.</p>' in out.html  # with no record line, the writer's leads
+
+
+def test_rounds_show_record_line_then_writer_detail(tmp_path):
+    run = _run(tmp_path)
+    out = fill('<rounds><p round="1">It set out to test the edit.</p><p round="1">Then it stopped.</p></rounds>', run)
+    assert not out.errors
+    lead = '<p class="ro">Removing the edit cut concealment.</p>'
+    detail = '<p class="ro rd">It set out to test the edit.</p><p class="ro rd">Then it stopped.</p>'
+    assert lead + detail in out.html
 
 
 def test_edits_table_includes_every_variant(tmp_path):

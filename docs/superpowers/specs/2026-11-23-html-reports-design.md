@@ -116,14 +116,14 @@ The writer may reorder or drop sections when the run's story needs it. This is t
      - one line on what earlier result it builds on, described in words ("builds on the author edit above, which removed concealment"). Claims are not numbered, so the page never says "claim 4".
    - **After the tests.** A line on smaller factors not ruled out, and why the tests weren't run.
    - **Scope.** Only rival explanations of the main behaviour belong here.
-7. **The investigation.** A round list: Start, each round (the writer may name rounds, such as "Prediction 1" for an advance-prediction batch), Report.
+7. **Round-by-round summary.** Folded, like the edit table: a round list (Start, each round, Report; the writer may name rounds, such as "Prediction 1" for an advance-prediction batch). Each entry shows the round's one-line record summary, then a short paragraph from the writer on what the round set out to test, what it changed, what it found and what it led the run to do next. The results chart already shows the rates, so this section carries the process (decided with Louis after tab I).
    - Each round shows its edits as chips: ✓ or ✗ for the check, plus the rate change.
    - It adds one line on what the round showed.
    - Problems are marked ~ (minor) or ! (weakened or voided a result).
    - A short key sits under the list.
 8. **Every edit tested.** A folded table of all edits, including ones that decided nothing, plus a "not tested" list.
 
-**Charts.** Where a result reads well as a conventional chart, the writer adds one with the `<chart>` block (§5.3): a line chart of the rate across rounds, a histogram of a per-episode measure, a heatmap of rates across conditions and measures or models, bars with intervals. The writer chooses these to suit the run, and adds none when nothing fits. Charts sit where the result they show is discussed, usually in an evidence card or under the main finding.
+**Charts.** The whole run at a glance is one `<round-chart>` (§5.3) after the Results intro: tab I's hand-drawn chart, a row per condition grouped by round, controls as purple squares with the noise band, edits as blue dots joined to their control (Louis preferred it to a matplotlib line chart). Where another result reads well as a conventional chart, the writer adds one with the `<chart>` block: a histogram of a per-episode measure, a heatmap of rates across conditions and measures or models, bars with intervals. The writer chooses these to suit the run, and adds none when nothing fits. Charts sit where the result they show is discussed, usually in an evidence card or under the main finding.
 
 There is no limitations section at the end. Limitations sit in the text where they bite, and the page links to the markdown report's full list.
 
@@ -150,12 +150,13 @@ The blocks are custom elements in the page source. The Reporter writes the attri
 | `<env-quote file="…" find="…">` | the phrase and highlights | the base environment files |
 | `<rate-plot cond="…">` | nothing | control and edited rates; noise band from the run's baseline spread |
 | `<rate-grid conds="…">` | row and column order | rates, counts and intervals for several arms |
-| `<rounds>` | problem notes and severity | the round list, edits per round, check status, rates and each round's one-line summary (verdict records, label maps, results) |
+| `<round-chart>` | the measure (optional), a caption and alt text | every condition's rate on that measure by round, each round's control and noise band, check status; drawn as tab I's chart in inline SVG |
+| `<rounds>` | per-round paragraphs, problem notes and severity | the round list, edits per round, check status, rates and each round's one-line summary (verdict records, label maps, results) |
 | `<edits-table>` | nothing, or a "not tested" list | every condition's wording, rates and check status |
 | `<cost-table>` | nothing | `spend.py --json` parts |
 | `<chart kind="…">` (line, hist, heatmap or bars) | chart kind, which conditions, rounds, measures or models go on which axis, a title and alt text | the data, drawn with matplotlib as inline SVG |
 | `<proposed-edit file="…" find="…">` | the proposed replacement wording | the original wording from the base environment files; the "proposed, not run" mark |
-| `<predict-plot cond="…">` | for each explanation: a label and an expected direction and rough size (up, down, no change; small or large) | the control's current rate and noise band; draws the expected landing zones |
+| `<predict-plot cond="…">` | for each explanation: a label and an expected direction and rough size (up, down, no change; plain, small or large: a large change reaches the far half of the range beyond the noise band) | the control's current rate and noise band; draws the expected landing zones |
 
 Anything outside this set the writer may write as plain HTML. The number check still reads it.
 

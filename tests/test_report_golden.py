@@ -243,7 +243,7 @@ def test_page_source_is_a_body_in_block_form():
     for shell in ("<html", "<head", "<style", "<script", "<body"):
         assert shell not in src.lower()
     # Every kind of figure, wording, quote and plot is a block.
-    for tag in ("labels", "run-facts", "env-quote", "claim", "edit-text", "excerpt", "chart", "proposed-edit",
+    for tag in ("labels", "run-facts", "env-quote", "claim", "edit-text", "excerpt", "round-chart", "proposed-edit",
                 "predict-plot", "rounds", "edits-table", "v"):  # fmt: skip
         assert re.search(rf"<{tag}[\s/>]", src), tag
     # No rate, noise band, kappa, count or cost typed bare: the builder would refuse it.

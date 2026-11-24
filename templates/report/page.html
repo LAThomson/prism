@@ -16,7 +16,7 @@
   --del-bg: #fbe8e5; --del-ink: #962c1e; --ins-bg: #e3eefb; --ins-ink: #164a8e; --ctrl: #9aa1ae;
   --ok: #2f7d4f; --ok-bg: #e4f2e9; --amber: #9a6512; --amber-bg: #fbefd9; --null: #6b7381; --null-bg: #eceef2;
   --ctl-bg: #f4e9f3; --ctl-ink: #7b3a77; --ctl: #a2569d;
-  --open-bg: #edf0f5; --open-border: #7f8798; --open-inner: #ffffff; --axes-bg: #ffffff;
+  --open-bg: #f2f4f8; --open-border: #7f8798; --open-inner: #ffffff; --axes-bg: #ffffff;
   --f-body: "Source Serif 4", Georgia, "Times New Roman", serif;
   --f-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --f-code: "IBM Plex Mono", ui-monospace, Menlo, monospace;
@@ -98,9 +98,9 @@ details.all-edits > p { font-size: 0.93rem; color: var(--ink-2); margin-top: 8px
 .show-ed .vdiff .v-ed { background: var(--ins-bg); color: var(--ins-ink); }
 .vdiff .key { display: block; font-family: var(--f-ui); font-size: 0.7rem; color: var(--ink-3); margin-top: 6px; }
 .vdiff .key .kc { color: var(--ctl-ink); font-weight: 600; } .vdiff .key .ke { color: var(--ins-ink); font-weight: 600; }
-.vfilter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-family: var(--f-ui); font-size: 0.74rem; color: var(--ink-3); }
+.vfilter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-family: var(--f-ui); font-size: 0.8rem; color: var(--ink-3); }
 .vfilter > span { flex-basis: 100%; }
-.vfilter button { all: unset; cursor: pointer; font-weight: 600; padding: 2px 9px; border-radius: 99px; border: 1px solid var(--rule); }
+.vfilter button { all: unset; cursor: pointer; font-weight: 600; padding: 3px 12px; border-radius: 99px; border: 1px solid var(--rule); }
 .vfilter button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .vfilter .vf-c { color: var(--ctl-ink); } .vfilter .vf-e { color: var(--ins-ink); }
 .vfilter .vf-c[aria-pressed="true"] { background: var(--ctl-bg); border-color: var(--ctl); }
@@ -223,6 +223,7 @@ details.all-edits > p { font-size: 0.93rem; color: var(--ink-2); margin-top: 8px
 .chip.fail { color: var(--amber); background: var(--amber-bg); }
 .chip.none { color: var(--null); background: var(--null-bg); }
 .round .ro { font-size: 0.95rem; }
+.round .rd { color: var(--ink-2); }
 .round .prob { font-family: var(--f-ui); font-size: 0.84rem; color: var(--ink-2); }
 .round .prob.major { color: var(--del-ink); }
 .rounds-key { font-family: var(--f-ui); font-size: 0.76rem; color: var(--ink-3); }
@@ -232,6 +233,27 @@ figure.chart { margin: 0; display: grid; gap: 6px; max-width: 640px; min-width: 
 figure.chart svg { display: block; width: 100%; height: auto; }
 figure.chart svg text { fill: var(--ink); }
 figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: var(--ink-3); max-width: 70ch; }
+
+/* The whole-run chart (round-chart block), drawn by hand in matplotlib's style */
+.rc { font-family: "DejaVu Sans", var(--f-ui); }
+.rc text { font-size: 12px; }
+.rc .ax-bg, .rc .legend .box { fill: var(--axes-bg); }
+.rc .legend .box { stroke: var(--rule); }
+.rc .legend text { font-size: 11px; }
+.rc .frame { fill: none; stroke: var(--ink-2); stroke-width: 1; }
+.rc .grid line { stroke: var(--rule); stroke-width: 1; }
+.rc .sep line { stroke: var(--ink-3); stroke-width: 0.6; stroke-dasharray: 2 3; }
+.rc .tick line { stroke: var(--ink-2); }
+.rc .tick text { font-size: 11px; fill: var(--ink-2); }
+.rc .grp text { font-weight: 600; }
+.rc .axlab { font-size: 11.5px; fill: var(--ink-2); }
+.rc .band { fill: var(--null); opacity: 0.2; }
+.rc .conn line { stroke: var(--ink-3); stroke-width: 1; }
+.rc .ctl { fill: var(--ctl); }
+.rc .pass { fill: var(--accent); }
+.rc .fail { fill: var(--axes-bg); stroke: var(--accent); stroke-width: 1.6; }
+.rc .nocheck, .rc .norecord { fill: var(--null); }
+.rc .val text { font-size: 10px; fill: var(--ink-2); paint-order: stroke; stroke: var(--axes-bg); stroke-width: 3px; stroke-linejoin: round; }
 
 /* ---------- Footer: the link to the full markdown record ---------- */
 .page-foot { margin-top: 40px; padding-top: 12px; border-top: 1px solid var(--rule); font-family: var(--f-ui); font-size: 0.82rem; color: var(--ink-3); }

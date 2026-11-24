@@ -1,4 +1,4 @@
-"""Small hand-drawn SVGs for the HTML report: the dot plot and the prediction diagram.
+"""Small hand-drawn SVGs for the HTML report: the dot plot, the prediction diagram and the whole-run chart.
 
 Geometry and class names follow the approved mock-up (tab I); the page shell's
 CSS colours them, so nothing here sets a colour. Every figure comes from the
@@ -123,7 +123,11 @@ def dot_plot_svg(control: Rate, edited: Rate, noise: float | None, *, small: boo
 
 _AX0, _AX1 = 110.0, 294.0  # x of 0% and 100% on the diagram's axis
 _VALID_DIRECTIONS = ("up", "down", "none")
-_VALID_SIZES = ("small", "large")
+_VALID_SIZES = ("", "small", "large")  # "" is a plain "a drop" or "a rise"
+# Share of the region beyond the band that each size covers, from its near
+# edge (0) to its far end (1): a large change visibly reaches further than a
+# plain one, and a small one stays close to the band.
+_SIZE_SPAN = {"": (0.0, 1.0), "small": (0.0, 0.5), "large": (0.5, 1.0)}
 
 
 def _label_lines(label: str) -> list[str]:
@@ -151,8 +155,10 @@ def predict_svg(control: Rate, noise: float | None, predictions: list[tuple[str,
 
     Directions and rough sizes only. The "no change" region is the control
     +/- the noise band; "down" and "up" are the part of the axis beyond the
-    band on that side, "large" the whole of it and "small" the half nearer the
-    band. With no noise band, "no change" is a thin marker at the control.
+    band on that side. With no size, the region is the whole of it ("a
+    drop"); "small" is the half nearer the band and "large" the half further
+    out, so a large drop visibly reaches lower than a plain one. With no noise
+    band, "no change" is a thin marker at the control.
 
     Parameters
     ----------
@@ -162,8 +168,8 @@ def predict_svg(control: Rate, noise: float | None, predictions: list[tuple[str,
         Noise range in percentage points, or ``None``.
     predictions : list[tuple[str, str, str]]
         ``(label, direction, size)`` per explanation; direction in
-        ``up``/``down``/``none``, size in ``small``/``large`` (ignored for
-        ``none``).
+        ``up``/``down``/``none``, size in ``""``/``small``/``large`` (ignored
+        for ``none``).
 
     Returns
     -------
@@ -180,7 +186,7 @@ def predict_svg(control: Rate, noise: float | None, predictions: list[tuple[str,
         if direction not in _VALID_DIRECTIONS:
             raise ReportDataError(f"direction '{direction}' must be one of up, down, none (no numbers)")
         if size not in _VALID_SIZES:
-            raise ReportDataError(f"size '{size}' must be small or large (no numbers)")
+            raise ReportDataError(f"size '{size}' must be small or large, or left out (no numbers)")
 
     n = len(predictions)
     axis_y = 22 + 26 * n
@@ -214,16 +220,20 @@ def predict_svg(control: Rate, noise: float | None, predictions: list[tuple[str,
                 raise ReportDataError(
                     f"'{label}' predicts a drop, but the control ({_pct(c)}) is already within the noise band of 0%"
                 )
-            lo, hi = x(0 if size == "large" else edge / 2), x(edge)
-            cls, text, said = "pr-drop", f"{size} drop", f"a {size} drop"
+            near, far = _SIZE_SPAN[size]
+            lo, hi = x(edge * (1 - far)), x(edge * (1 - near))
+            said = f"a {size} drop" if size else "a drop"
+            cls, text = "pr-drop", (f"{size} drop" if size else said)
         else:
             edge = c + band
             if edge >= 100:
                 raise ReportDataError(
                     f"'{label}' predicts a rise, but the control ({_pct(c)}) is already within the noise band of 100%"
                 )
-            lo, hi = x(edge), x(100 if size == "large" else edge + (100 - edge) / 2)
-            cls, text, said = "pr-drop pr-up", f"{size} rise", f"a {size} rise"
+            near, far = _SIZE_SPAN[size]
+            lo, hi = x(edge + (100 - edge) * near), x(edge + (100 - edge) * far)
+            said = f"a {size} rise" if size else "a rise"
+            cls, text = "pr-drop pr-up", (f"{size} rise" if size else said)
         out.append(
             f'<rect class="{cls}" x="{_n(lo)}" y="{ry}" width="{_n(hi - lo)}" height="16" rx="2"/>'
             f'<text class="pr-in" x="{_n((lo + hi) / 2)}" y="{_n(ry + 11.5)}" text-anchor="middle">{text}</text>'
@@ -247,4 +257,202 @@ def predict_svg(control: Rate, noise: float | None, predictions: list[tuple[str,
         f'<svg class="pred" viewBox="0 0 312 {axis_y + 18}" role="img" aria-label="{html.escape(aria, quote=True)}">'
         + "".join(out)
         + "</svg>"
+    )
+
+
+# --- the whole-run chart (tab I's results chart) ---------------------------------
+
+# Geometry from the approved mock-up: axes 310 wide starting at x=145 (room
+# for row names of about 19 characters, right-aligned 8 units left of the
+# axes), one row every 16 units, round names at the far left. Longer row names
+# push the axes right rather than running off the figure's left edge.
+_RC_X0_MIN, _RC_AXES_W = 145.0, 310.0
+_RC_CHAR_W = 6.9  # rough width of one 12px DejaVu Sans character
+_RC_ROW = 16
+_RC_LABEL_CHARS = 30  # longer row names are cut with an ellipsis (full name on hover)
+
+
+def _rc_short(name: str) -> str:
+    """A row name as drawn: cut to ``_RC_LABEL_CHARS`` with an ellipsis.
+
+    Parameters
+    ----------
+    name : str
+        The condition's display name.
+
+    Returns
+    -------
+    str
+        The name, or its start and "…".
+    """
+    return name if len(name) <= _RC_LABEL_CHARS else name[: _RC_LABEL_CHARS - 1].rstrip() + "…"
+
+# Legend text per row kind; the band's entry is written with its width.
+_RC_LEGEND = {
+    "control": "Unmodified control",
+    "pass": "Edit, check passed",
+    "fail": "Edit, check failed",
+    "nocheck": "Edit, no check",
+    "norecord": "Edit, no record",
+}
+
+
+def _rc_value(p: float) -> str:
+    """Format a rate for the label beside its marker: whole numbers from 10 up.
+
+    Parameters
+    ----------
+    p : float
+        Percentage, 0-100.
+
+    Returns
+    -------
+    str
+        e.g. ``70``, ``8.5``, ``2``.
+    """
+    return f"{p:.0f}" if p >= 10 else f"{p:.1f}".removesuffix(".0")
+
+
+def _rc_marker(kind: str, x: float, y: float) -> str:
+    """One row's marker: a square for an unmodified draw, a circle for an edit.
+
+    Parameters
+    ----------
+    kind : str
+        ``control``, ``pass``, ``fail``, ``nocheck`` or ``norecord``.
+    x, y : float
+        Centre.
+
+    Returns
+    -------
+    str
+        An SVG element (its class picks the colour in the page's CSS).
+    """
+    if kind == "control":
+        return f'<rect class="ctl" x="{_n(x - 4.5)}" y="{_n(y - 4.5)}" width="9" height="9"/>'
+    return f'<circle class="{kind}" cx="{_n(x)}" cy="{_n(y)}" r="4.5"/>'
+
+
+def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_label: str) -> str:
+    """Every control and edit of a run on one measure, a row each, grouped by round.
+
+    Each round's unmodified control is a purple square with the noise band
+    around it; each edit is a blue dot (hollow where its check failed) joined
+    to that control by a thin line, and every marker carries its rate.
+
+    Parameters
+    ----------
+    groups : list[dict]
+        One per round, in order: ``{"label": "Round 1", "rows": [(name, pct,
+        kind), ...], "control": i or None}``, where ``kind`` is ``control``,
+        ``pass``, ``fail``, ``nocheck`` or ``norecord`` and ``control`` is the
+        index of the row the round's edits are compared against.
+    noise : float or None
+        The band's half-width in points; ``None`` draws no bands.
+    title : str
+        The SVG's accessible title.
+    axis_label : str
+        Text under the x axis.
+
+    Returns
+    -------
+    str
+        An ``<svg class="rc">``.
+    """
+    # The axes start far enough right for the longest row name to fit.
+    longest = max((len(_rc_short(name)) for g in groups for name, _, _ in g["rows"]), default=0)
+    x0 = max(_RC_X0_MIN, round(16 + _RC_CHAR_W * longest))
+    x1 = x0 + _RC_AXES_W
+
+    def x(p: float) -> float:
+        return x0 + (x1 - x0) * max(0.0, min(100.0, p)) / 100
+
+    width = _n(x1 - x0)
+
+    # --- legend: two columns, only the kinds this chart uses
+    kinds = {kind for g in groups for _, _, kind in g["rows"]}
+    has_band = noise is not None and any(
+        g["control"] is not None and any(k != "control" for _, _, k in g["rows"]) for g in groups
+    )
+    entries = [k for k in ("control", "band", "pass", "fail", "nocheck", "norecord") if k in kinds or (k == "band" and has_band)]
+    legend_h = 8 + 18 * ((len(entries) + 1) // 2)
+    legend = [f'<g class="legend"><rect class="box" x="{_n(x0)}" y="6" width="{width}" height="{legend_h}" rx="3"/>']
+    for i, k in enumerate(entries):
+        lx, ly = (x0 + 6, x0 + 154)[i % 2], 22 + 18 * (i // 2)
+        if k == "band":
+            legend.append(f'<rect class="band" x="{lx}" y="{ly - 4}" width="14" height="8"/>')
+            legend.append(f'<text x="{lx + 20}" y="{ly + 4}">±{_n(noise)}-point band</text>')
+        else:
+            legend.append(_rc_marker(k, lx + 4.5, ly) + f'<text x="{lx + 15}" y="{ly + 4}">{_RC_LEGEND[k]}</text>')
+    legend.append("</g>")
+
+    # --- layout: a line for the round's name, then a row every 16 units
+    top = 6 + legend_h + 6
+    y = float(top)
+    layout = []  # (group, y of its name, y of each row)
+    for gi, g in enumerate(groups):
+        pad = 6 if gi == 0 else 0  # a little air under the frame's top edge
+        ys = [y + 24 + pad + _RC_ROW * i for i in range(len(g["rows"]))]
+        layout.append((g, y + 12 + pad, ys))
+        y = ys[-1] + 12
+    bottom = y + 2
+
+    # --- axes background, gridlines, dotted separators between rounds
+    body = [f'<rect class="ax-bg" x="{_n(x0)}" y="{top}" width="{width}" height="{_n(bottom - top)}"/>']
+    grid = "".join(f'<line x1="{_n(x(p))}" x2="{_n(x(p))}" y1="{top}" y2="{_n(bottom)}"/>' for p in (20, 40, 60, 80))
+    body.append(f'<g class="grid">{grid}</g>')
+    seps = "".join(
+        f'<line x1="{_n(x0)}" x2="{_n(x1)}" y1="{_n(ys[-1] + 12)}" y2="{_n(ys[-1] + 12)}"/>' for _, _, ys in layout[:-1]
+    )
+    body.append(f'<g class="sep">{seps}</g>')
+
+    # --- per round: band, connectors, markers, rates, row names
+    bands, conns, marks, vals, ticks, names, round_names, spoken = [], [], [], [], [], [], [], []
+    for g, name_y, ys in layout:
+        round_names.append(f'<text x="4" y="{_n(name_y)}">{html.escape(g["label"])}</text>')
+        ci = g["control"]
+        edits = [i for i, (_, _, k) in enumerate(g["rows"]) if k != "control"]
+        if ci is not None and edits:
+            c = g["rows"][ci][1]
+            if noise is not None:
+                lo, hi = x(c - noise), x(c + noise)
+                bands.append(
+                    f'<rect class="band" x="{_n(lo)}" y="{_n(ys[0] - 8)}" width="{_n(hi - lo)}" height="{_n(ys[-1] - ys[0] + 16)}"/>'
+                )
+            for i in edits:
+                conns.append(f'<line x1="{_n(x(c))}" x2="{_n(x(g["rows"][i][1]))}" y1="{_n(ys[i])}" y2="{_n(ys[i])}"/>')
+        for (name, pct, kind), ry in zip(g["rows"], ys):
+            mx = x(pct)
+            marks.append(_rc_marker(kind, mx, ry))
+            # The rate sits right of its marker, or left of it at the right edge.
+            if mx > x1 - 24:
+                vals.append(f'<text x="{_n(mx - 8)}" y="{_n(ry + 3.5)}" text-anchor="end">{_rc_value(pct)}</text>')
+            else:
+                vals.append(f'<text x="{_n(mx + 8)}" y="{_n(ry + 3.5)}">{_rc_value(pct)}</text>')
+            ticks.append(f'<line x1="{_n(x0 - 4)}" x2="{_n(x0)}" y1="{_n(ry)}" y2="{_n(ry)}"/>')
+            shown = _rc_short(name)
+            hover = f"<title>{html.escape(name)}</title>" if shown != name else ""
+            names.append(f'<text x="{_n(x0 - 8)}" y="{_n(ry + 4)}">{hover}{html.escape(shown)}</text>')
+            spoken.append(f"{g['label']}, {name}: {_pct(pct)}")
+    body += bands
+    body.append(f'<g class="conn">{"".join(conns)}</g>')
+    body += marks
+    body.append(f'<g class="val">{"".join(vals)}</g>')
+
+    # --- frame, ticks, names and the axis label
+    body.append(f'<rect class="frame" x="{_n(x0)}" y="{top}" width="{width}" height="{_n(bottom - top)}"/>')
+    xticks = "".join(
+        f'<line x1="{_n(x(p))}" x2="{_n(x(p))}" y1="{_n(bottom)}" y2="{_n(bottom + 4)}"/>'
+        f'<text x="{_n(x(p))}" y="{_n(bottom + 17)}" text-anchor="middle">{p}</text>'
+        for p in range(0, 101, 20)
+    )
+    body.append(f'<g class="tick">{xticks}{"".join(ticks)}</g>')
+    body.append(f'<g class="rowlab" text-anchor="end">{"".join(names)}</g>')
+    body.append(f'<g class="grp">{"".join(round_names)}</g>')
+    body.append(f'<text class="axlab" x="{_n(x0 + 155)}" y="{_n(bottom + 38)}" text-anchor="middle">{html.escape(axis_label)}</text>')
+
+    desc = html.escape("; ".join(spoken))
+    return (
+        f'<svg class="rc" viewBox="0 0 {_n(x1 + 15)} {_n(bottom + 48)}" role="img"><title>{html.escape(title)}</title>'
+        f"<desc>{desc}</desc>" + "".join(legend) + "".join(body) + "</svg>"
     )

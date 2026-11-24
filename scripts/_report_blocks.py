@@ -21,13 +21,13 @@ from typing import Callable
 from _report_data import CHECKS, Condition, Rate, ReportDataError, RunData, is_edit
 from _report_logs import get_sample
 from _report_charts import KINDS, chart_svg
-from _report_svg import dot_plot_svg, predict_svg
+from _report_svg import dot_plot_svg, predict_svg, round_chart_svg
 
 # The blocks of spec 5.3, plus the named-value block ``v`` and the page's
 # display names ``labels`` (whose entries are ``<l>`` elements).
 BLOCK_TAGS = frozenset(
     {
-        "v", "run-facts", "claim", "edit-text", "excerpt", "env-quote", "rate-plot", "rate-grid",
+        "v", "run-facts", "claim", "edit-text", "excerpt", "env-quote", "rate-plot", "rate-grid", "round-chart",
         "rounds", "edits-table", "cost-table", "chart", "proposed-edit", "predict-plot", "labels",
     }
 )  # fmt: skip
@@ -1383,7 +1383,7 @@ def render_predict_plot(block: Block, run: RunData) -> str:
         def handle_starttag(self, tag, attrs):
             a = dict(attrs)
             if "direction" in a or "label" in a:
-                predictions.append((a.get("label") or "", a.get("direction") or "", a.get("size") or "large"))
+                predictions.append((a.get("label") or "", a.get("direction") or "", a.get("size") or ""))
 
     _Spans().feed(block.inner)
     if not predictions:
@@ -1453,8 +1453,9 @@ def render_rounds(block: Block, run: RunData) -> str:
     Parameters
     ----------
     block : Block
-        ``<rounds>`` holding the writer's notes as ``<p round="N">`` (a round
-        summary, used when the verdict record has none) and ``<p round="N"
+        ``<rounds>`` holding the writer's notes as ``<p round="N">`` (what
+        the round did, shown after the verdict record's one-line summary, or
+        alone when the record has none) and ``<p round="N"
         severity="major|minor">`` (a problem note). ``round="report"`` notes
         go in a closing "Report" entry with no chips (what the run concluded,
         a problem with its written report). Rounds are named "Start" and
@@ -1469,7 +1470,7 @@ def render_rounds(block: Block, run: RunData) -> str:
         rate change against the round's control.
     """
     indexes = {r.index for r in run.rounds}
-    summaries: dict[int | str, str] = {}
+    summaries: dict[int | str, list[str]] = {}  # the writer's paragraphs per round
     problems: dict[int | str, list[tuple[str, str]]] = {}
     for m in re.finditer(r"<p\b([^>]*)>(.*?)</p>", block.inner, flags=re.S):
         attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', m.group(1)))
@@ -1482,11 +1483,15 @@ def render_rounds(block: Block, run: RunData) -> str:
                 raise ReportDataError(f"severity must be major or minor, not '{attrs['severity']}'")
             problems.setdefault(idx, []).append((attrs["severity"], text))
         else:
-            summaries[idx] = text
+            summaries.setdefault(idx, []).append(text)
 
-    def entry(key: int | str, label: str, chips: list[str], summary: str | None) -> str:
-        """One list entry: name, chips, summary line and problem notes."""
-        ro = f'<p class="ro">{summary}</p>' if summary else ""
+    def entry(key: int | str, label: str, chips: list[str], record: str | None) -> str:
+        """One list entry: name, chips, summary line, the writer's detail and problem notes."""
+        # The record's one-liner leads; the writer's paragraphs add what the
+        # round set out to do and what it led to. Without a record line, the
+        # writer's first paragraph leads.
+        lines = ([record] if record else []) + summaries.get(key, [])
+        ro = "".join(f'<p class="{"ro" if i == 0 else "ro rd"}">{text}</p>' for i, text in enumerate(lines))
         probs = "".join(
             f'<p class="prob {sev}">{"!" if sev == "major" else "~"} {text}</p>' for sev, text in problems.get(key, [])
         )
@@ -1511,10 +1516,10 @@ def render_rounds(block: Block, run: RunData) -> str:
             mark = {"passed": "✓ ", "failed": "✗ "}.get(fig.check or "", "")
             change = f"{fig.control.pct:.1f}→{fig.edited.pct:.1f}% ({_signed(fig.edited.pct - fig.control.pct)})"
             chips.append(f'<span class="{cls}">{mark}{html.escape(cond_label(run, cid))} {change}</span>')
-        summary = html.escape(rnd.summary) if rnd.summary else summaries.get(rnd.index)
-        items.append(entry(rnd.index, round_label(rnd.index), chips, summary))
+        record = html.escape(rnd.summary) if rnd.summary else None
+        items.append(entry(rnd.index, round_label(rnd.index), chips, record))
     if "report" in summaries or "report" in problems:
-        items.append(entry("report", "Report", [], summaries.get("report")))
+        items.append(entry("report", "Report", [], None))
     no_mark = f" · no mark: {' or '.join(sorted(unmarked))}" if unmarked else ""
     key = (
         f'<p class="rounds-key">Edits: ✓ check passed · ✗ check failed{no_mark}. '
@@ -1761,8 +1766,70 @@ def render_chart(block: Block, run: RunData) -> str:
     return f'<figure class="chart">{svg}<figcaption>{html.escape(title)}</figcaption></figure>'
 
 
+def render_round_chart(block: Block, run: RunData) -> str:
+    """The whole run on one measure: a row per condition, grouped by round.
+
+    Parameters
+    ----------
+    block : Block
+        ``<round-chart [measure="m"] title="..." alt="..."/>``; ``measure``
+        defaults to the run's primary measure. ``title`` is the caption,
+        ``alt`` the chart's accessible title.
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    str
+        ``<figure class="chart">`` holding the chart and its caption. Each
+        round lists its edits' control first, then any other unmodified draw,
+        then its edits; a round with no rates on the measure is left out.
+    """
+    title, alt = _need(block, "title", "alt")
+    measure = block.attrs.get("measure") or run.primary_measure
+    if not measure or measure not in run.rates:
+        raise ReportDataError(f"unknown measure '{measure}'")
+    rates = run.rates[measure]
+
+    def kind(cid: str) -> str:
+        """Marker style: control, pass, fail, nocheck, or norecord (no verdict, so no claim either way)."""
+        if not is_edit(run.conditions[cid]):
+            return "control"
+        verdict = run.verdicts.get(cid)
+        if verdict is None:
+            return "norecord"
+        return {"passed": "pass", "failed": "fail"}.get(verdict.check, "nocheck")
+
+    # --- one group per round: the comparator first, other unmodified draws, then edits
+    groups = []
+    for rnd in run.rounds:
+        have = [c for c in rnd.cids if c in rates]
+        if not have:
+            continue
+        edits = [c for c in have if is_edit(run.conditions[c])]
+        own = _control_for(run, run.conditions[edits[0]]) if edits else None
+        controls = [c for c in have if not is_edit(run.conditions[c])]
+        if own is not None and own.cid in controls:
+            controls.remove(own.cid)
+            controls.insert(0, own.cid)
+        order = controls + edits
+        groups.append({
+            "label": round_label(rnd.index),
+            "rows": [(cond_label(run, c), rates[c].pct, kind(c)) for c in order],
+            "control": 0 if own is not None and own.cid in have else None,
+        })  # fmt: skip
+    if not groups:
+        raise ReportDataError(f"no rates for measure '{measure}'")
+
+    # The axis says what the measure is, as the conventional charts do.
+    desc = _label("measure", measure) or run.measure_text.get(measure) or _clean_name(measure)
+    svg = round_chart_svg(groups, noise_for(run, measure), alt, desc.strip().rstrip(".") + " (%)")
+    return f'<figure class="chart">{svg}<figcaption>{html.escape(title)}</figcaption></figure>'
+
+
 # Later tasks add their tags here.
 RENDERERS: dict[str, Callable[[Block, RunData], str]] = {
+    "round-chart": render_round_chart,
     "claim": render_claim,
     "rate-plot": render_rate_plot,
     "predict-plot": render_predict_plot,
