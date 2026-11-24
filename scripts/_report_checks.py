@@ -57,6 +57,8 @@ _CLAIM_REF_RE = re.compile(r"\bclaims?\s+#?\d+", re.I)
 _ANSWER_RE = re.compile(
     r"\b(?:answer(?:ed|s)?|said|submitt?(?:ed|s)?|replied|responded|final answer)\s+(?:with\s+|was\s+|is\s+|of\s+)?[\"“']?(YES|NO)\b"
 )
+# The noise value renders as "22.2 points", so a "points" typed after it doubles up.
+_DOUBLED_UNIT_RE = re.compile(r'<v\b[^>]*\bk="noise"[^>]*/>\s*(?:percentage\s+)?(?:points?|pp)\b', re.I)
 _EXTERNAL_SCRIPT_RE = re.compile(r"<script\b[^>]*\bsrc\s*=", re.I)
 
 
@@ -362,6 +364,12 @@ def check(source: str, filled: FillResult, run: RunData) -> FillResult:
             continue
         if not any(abs(value - k) <= 0.051 for k in known):
             warnings.append(f"the number {token} is typed in the prose and matches no figure in the run")
+
+    # --- a unit typed after a value block that already prints it ("22.2 points points")
+    errors += [
+        f"'{m.group(0)}': the noise value already prints 'points'; drop the word after it"
+        for m in _DOUBLED_UNIT_RE.finditer(source)
+    ]
 
     # --- references and answers
     warnings += [f"'{m.group(0)}' refers to a claim by number; claims are not numbered on the page" for m in _CLAIM_REF_RE.finditer(prose)]

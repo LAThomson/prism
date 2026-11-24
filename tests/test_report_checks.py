@@ -31,6 +31,13 @@ def test_parts_longer_than_the_worked_example_are_warned(tmp_path):
     assert not r.errors
 
 
+def test_points_typed_after_the_noise_value_is_error(tmp_path):
+    run = _run(tmp_path)
+    r = _checked('<p>a spread of <v k="noise"/> points</p>', run)
+    assert any("already prints 'points'" in e for e in r.errors)
+    assert not [e for e in _checked('<p>a spread of <v k="noise"/>, so</p>', run).errors if "points" in e]
+
+
 def test_bare_rate_is_error(tmp_path):
     run = _run(tmp_path)
     r = _checked("<p>fell to 5.3%</p>", run)
