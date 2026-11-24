@@ -23,6 +23,7 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 ### Eval runner
 
 - When the eval repo's environment lacks the SDK a direct `anthropic/`, `openai/` or `google/` model needs, the runner adds it to that model's commands with `uv run --with`, at the version the repo's `uv.lock` names, and says so in the report's Additional Notes. The environment itself is never changed. An installed SDK is used as it is.
+- Automatic sizing's hard cap on samples in flight is raised from 40 to 80. On a 96-core server the cap was the only limit that bound (two per core allowed 192, memory over a thousand), and it guards against provider rate limits rather than the machine. Inspect retries rate-limited calls with backoff; if those retries slow runs down, the cap comes back down.
 
 ### Fixes
 

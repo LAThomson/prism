@@ -276,7 +276,7 @@ def test_a_run_with_no_override_is_sized_automatically_and_says_so(tmp_path, fak
     assert auto["capacity"] == ee.AUTO_MAX_IN_FLIGHT
     assert [l["live_runs"] for l in auto["launches"]] == [1, 1]
     report = ee.render_report(data)
-    assert "- **Automatic sizing**: capacity 40" in report
+    assert f"- **Automatic sizing**: capacity {ee.AUTO_MAX_IN_FLIGHT}" in report
     assert "automatic" in ee.render_status(data)
     # The run left the machine's registry when it ended
     assert ee.count_live_runs() == 1 and not os.listdir(os.environ["PRISM_RUN_REGISTRY"])
