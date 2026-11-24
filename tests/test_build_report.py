@@ -296,6 +296,43 @@ def test_line_editor_rewrites_are_applied_and_bad_ones_dropped(tmp_path, example
     assert "Removing the edit" in (report / "page_source_3.html").read_text()
 
 
+# A revision that leaves a round paragraph over its 130-word limit, and its trim.
+LONG_ROUND = REVISED_PAGE + '<p round="1">' + "word " * 140 + "</p>\n"
+TRIMMED = REVISED_PAGE + '<p round="1">' + "word " * 60 + "</p>\n"
+
+
+def test_parts_left_over_their_size_get_one_trim(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE, LONG_ROUND, TRIMMED])
+    page = build(inv, launcher=stub)
+
+    assert page.read_text().count("word ") == 60
+    writer = stub.requests("report_writer")
+    assert len(writer) == 3 and "reader_notes_path" not in writer[2]
+    assert [d[:25] for d in writer[2]["conformance_defects"]] == ["length: a round paragraph"]
+    assert writer[2]["previous_report"] == stub.launches[2]["report"]  # the revision's reply
+    log = json.loads((inv / "artefacts" / "report" / "build_log.json").read_text())
+    assert log["trim"]["kept"] is True and log["trim"]["over_after"] == []
+    assert [p["stage"] for p in log["passes"]] == ["draft", "revision", "trim", "line_edit"]
+
+
+def test_a_trim_that_does_not_shorten_is_dropped(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    page = build(inv, launcher=StubLauncher(tmp_path, [CLEAN_PAGE, LONG_ROUND, LONG_ROUND]))
+    assert page.read_text().count("word ") == 140
+    log = json.loads((inv / "artefacts" / "report" / "build_log.json").read_text())
+    assert log["trim"] == {"kept": False, "why": "the trimmed page is no shorter where it was over",
+                           "over_before": log["trim"]["over_before"]}  # fmt: skip
+
+
+def test_no_trim_when_nothing_is_over(tmp_path, example):
+    inv = make_investigation(tmp_path)
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE])
+    build(inv, launcher=stub)
+    assert len(stub.requests("report_writer")) == 2
+    assert "trim" not in json.loads((inv / "artefacts" / "report" / "build_log.json").read_text())
+
+
 def test_a_rebuild_clears_the_last_builds_drafts(tmp_path, example):
     """A shorter rebuild must not leave an older, higher-numbered page source behind."""
     inv = make_investigation(tmp_path)

@@ -34,8 +34,11 @@ REASK_FRAMING = (
     "in a specific block or line. Fix each one at its block: correct a wrong "
     "condition or sample id or a `find` phrase from the run digest and the "
     "run's transcripts, and replace a bare figure typed in prose with the "
-    "right value block. Leave the rest of the page unchanged: do not re-write "
-    "the page. Emit the whole page source again, beginning with `### Page source`."
+    "right value block. A defect starting \"length:\" names a part longer than "
+    "its size: cut that part to within its limit by removing or shortening "
+    "sentences, adding nothing. Leave the rest of the page unchanged: do not "
+    "re-write the page. Emit the whole page source again, beginning with "
+    "`### Page source`."
 )
 
 

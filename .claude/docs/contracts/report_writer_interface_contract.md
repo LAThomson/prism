@@ -26,7 +26,7 @@ An absolute path to the Report Reader's report on the first draft. Its presence 
 
 ### Re-ask fields (optional; sent only together)
 
-- **`conformance_defects`**: an array of strings. The builder's errors on the previous reply: a missing `### Page source` heading, an unclosed or unknown block, an unknown condition or sample id, a `find` phrase that is not in its source, a bare figure typed in prose.
+- **`conformance_defects`**: an array of strings. The builder's errors on the previous reply: a missing `### Page source` heading, an unclosed or unknown block, an unknown condition or sample id, a `find` phrase that is not in its source, a bare figure typed in prose. After the revision, a single trim re-ask may instead carry only length warnings ("length: ..."), naming parts after the opening that are still over their size: cut each to within its limit, adding nothing.
 - **`previous_report`**: the absolute path of that reply.
 
 Their presence makes the invocation a **re-ask**: the builder allows up to two per writing pass (the draft, then the revision), each carrying the errors in the latest reply. Read the previous reply and emit the whole page source again with the defects fixed; do not re-write the page. One field without the other, or a `previous_report` that is not an existing file, is rejected as an agent error.

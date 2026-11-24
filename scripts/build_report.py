@@ -19,6 +19,10 @@ The sequence (spec section 5.1):
    If the reader or the revision fails, the clean draft stands instead and
    the log's ``revision_error`` says why (``page_from`` records which pass
    the page came from).
+   If parts after the opening are still over their size (cards, next steps,
+   round paragraphs), the Writer gets one more re-ask with just those length
+   warnings; its trimmed page replaces the one that stands only if it has no
+   error, fewer overruns and no other new warning (the log's ``trim``).
 6. Launch the Report Line Editor on the opening of the page that stands
    (title, summary, scope note, main finding, Setting paragraphs): it returns
    plain-English rewrites, sentence by sentence. Apply each one that keeps
@@ -77,7 +81,7 @@ import launch_subagent  # noqa: E402
 from _report_blocks import FillResult, fill, parse_page_source  # noqa: E402
 from _report_checks import check  # noqa: E402
 from _report_data import ReportDataError, RunData, load_run  # noqa: E402
-from _report_line_edit import apply_edits, opening_view, parse_edits  # noqa: E402
+from _report_line_edit import _same_warnings, apply_edits, opening_view, parse_edits  # noqa: E402
 from _report_logs import dump_all  # noqa: E402
 from _report_page import assemble  # noqa: E402
 
@@ -477,6 +481,7 @@ class _Build:
         self.inv, self.run, self.launcher, self.max_fix_rounds, self.log = inv, run, launcher, max_fix_rounds, log
         self.dir = report_dir(inv)
         self.sources = 0  # page_source_<n>.html files written so far
+        self.writer_report: str | None = None  # the latest Writer reply's report file
 
     def launch(self, role: str, request: dict) -> tuple[dict, str]:
         """Launch one sub-agent, wait for it, and read its report.
@@ -536,6 +541,7 @@ class _Build:
         request = base
         for attempt in range(self.max_fix_rounds + 1):
             receipt, reply = self.launch("report_writer", request)
+            self.writer_report = receipt["report"]
             source, result = fill_and_check(reply, self.run, need_heading=True)
 
             # --- keep every reply's source and findings, for audit
@@ -568,6 +574,68 @@ class _Build:
             f"the {stage} page still has {n} error{'s' * (n != 1)} after {self.max_fix_rounds} fix "
             f"round{'s' * (self.max_fix_rounds != 1)}: {result.errors[0]}"
         )
+
+    def trim(self, source: str, result: FillResult, base: dict) -> tuple[str, FillResult]:
+        """One re-ask to cut parts the revision left over their size.
+
+        Only parts after the opening are sent (cards, next steps, round
+        paragraphs, the number of cards): the Line Editor brings the opening's
+        parts within size itself. The trimmed page replaces the revision only
+        if it has no error, fewer length warnings and no other new warning.
+
+        Parameters
+        ----------
+        source : str
+            The clean page source that stands.
+        result : FillResult
+            Its filled, checked page.
+        base : dict
+            The Writer request without re-ask fields.
+
+        Returns
+        -------
+        tuple[str, FillResult]
+            The trimmed page, or the one given if nothing was over or the trim
+            did not help. The log's ``trim`` says which and why.
+
+        Raises
+        ------
+        BuildError
+            If the Writer fails; the caller keeps the page it had.
+        """
+        over = [w for w in result.warnings if w.startswith("length:") and not _OPENING_LENGTH_RE.match(w)]
+        if not over or self.writer_report is None:
+            return source, result
+        request = {
+            **{k: v for k, v in base.items() if k != "reader_notes_path"},
+            "conformance_defects": over,
+            "previous_report": self.writer_report,
+        }
+        receipt, reply = self.launch("report_writer", request)
+        trimmed, new = fill_and_check(reply, self.run, need_heading=True)
+        self.sources += 1
+        name = f"page_source_{self.sources}.html"
+        (self.dir / name).write_text(trimmed + "\n", encoding="utf-8")
+        self.log["passes"].append(
+            {"stage": "trim", "attempt": 0, "page_source": name, "writer_report": receipt["report"],
+             "errors": new.errors, "warnings": new.warnings, "transcribed": list(self.run.transcribed)}
+        )  # fmt: skip
+
+        # --- keep it only if it is strictly better
+        still_over = [w for w in new.warnings if w.startswith("length:") and not _OPENING_LENGTH_RE.match(w)]
+        others = lambda ws: _same_warnings([w for w in ws if not w.startswith("length:")])  # noqa: E731
+        if new.errors:
+            why = f"the trimmed page has an error: {new.errors[0]}"
+        elif len(still_over) >= len(over):
+            why = "the trimmed page is no shorter where it was over"
+        elif others(new.warnings) - others(result.warnings):
+            why = "the trimmed page gained a warning"
+        else:
+            self.writer_report = receipt["report"]
+            self.log["trim"] = {"kept": True, "over_before": over, "over_after": still_over}
+            return trimmed, new
+        self.log["trim"] = {"kept": False, "why": why, "over_before": over}
+        return source, result
 
     def line_edit(self, source: str, result: FillResult) -> tuple[str, FillResult]:
         """The Line Editor's plain-English pass over the opening, applied where it passes the checks.
@@ -762,6 +830,12 @@ def build(
                 log["page_from"] = "revision"
             except BuildError as exc:
                 log["revision_error"] = _one_line(str(exc))
+
+            # One trim for parts the revision left over their size.
+            try:
+                source, result = b.trim(source, result, base)
+            except BuildError as exc:
+                log["trim_error"] = _one_line(str(exc))
 
             # The plain-English line edit of the opening, on whichever page
             # stands. It only ever keeps rewrites that pass every check, so a
