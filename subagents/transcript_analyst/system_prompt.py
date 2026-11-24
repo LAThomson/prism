@@ -47,6 +47,8 @@ uv run --with "inspect-scout>=0.4.0" --with "starlette>=0.47" python script.py
 ```
 Do NOT use bare `scout` or `python` commands. The `inspect-scout` package is not installed globally; it is provided at runtime via `uv run --with`.
 
+Run any script that calls a model **without** `python -I`. Each model call's cost is recorded by a logger that Python loads at start-up, and `-I` skips it, so those calls vanish from the run's spend: one demo run lost a whole iteration's scans this way. Your scripts live in your own artefacts folder, so there is nothing for `-I` to guard against there. (The scan runner records its own calls either way.)
+
 ## Artefacts Directory
 
 If the orchestrator provides an **Artefacts Directory** in the request, create a subdirectory called `analyst/` within it and write **all** file outputs there: Python scripts, scan results, validation sets, reports, and any other generated files. For example, if the artefacts directory is `/path/to/artefacts/`, write files to `/path/to/artefacts/analyst/`.

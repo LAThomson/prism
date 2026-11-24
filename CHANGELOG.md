@@ -23,6 +23,7 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 ### Transcript Analyst
 
 - New scan runner (`subagents/transcript_analyst/scan_checks.py`), now the Analyst's default for yes/no LLM scanners over whole episodes. From a check file it scans every check over every episode at once, draws each check's validation sample (balanced between yes and no, spread across conditions), labels it with the cross-family validator or the Analyst's own labels, and writes rates with Wilson intervals, floor/ceiling markers, the validation metrics and the disagreements to read. A profile of 36 Analyst sessions from the demo runs found that over half of what the Analyst wrote was its own model-calling code: 40 of 46 sessions rebuilt the same loop. On the sandbagging demo's logs the runner made 900 calls (two checks over 400 episodes, plus validation) in two minutes. Each episode's transcript goes in the cached part of the prompt, so later checks on an episode read it at the cached price. The Analyst still writes the questions, picks the models and reads the disagreements, and writes its own script only for windowed, multi-label or structured scanners, saying why.
+- The Analyst is now told to run model-calling scripts without `python -I`, which skips the logger that records each call's cost: in the third blackmail demo run, a whole iteration's scans went unrecorded this way. `spend.py` now flags any Analyst invocation that logged no model calls as a possible under-count.
 
 ### Eval runner
 

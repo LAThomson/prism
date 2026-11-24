@@ -653,6 +653,38 @@ def collect_model_calls(root: str, prices: PriceBook) -> dict[str, Any]:
     }
 
 
+def unlogged_analyst_invocations(sidecars: list[dict[str, Any]]) -> list[str]:
+    """Analyst invocations whose call log is missing, so their scans may be unpriced.
+
+    The call log beside ``cost_<stem>.json`` is ``model_calls_<stem>.jsonl``,
+    created at the first logged call. Python started with ``-I`` skips the
+    logger, so an Analyst that scanned that way leaves no log: in one demo run
+    a whole iteration's scans went unrecorded. An invocation that genuinely
+    called no model (hand-reading only) also shows here, so this flags a
+    possible under-count rather than proving one.
+
+    Parameters
+    ----------
+    sidecars : list[dict]
+        Loaded cost sidecars, each with its ``_path``.
+
+    Returns
+    -------
+    list[str]
+        Sidecar paths of Analyst invocations with no call log, e.g.
+        ``[".../01_round1/artefacts/analyst/cost_iter_01_analyst_1.json"]``.
+    """
+    out = []
+    for s in sidecars:
+        if "analyst" not in str(s.get("agent") or "").lower():
+            continue
+        folder, name = os.path.split(s["_path"])
+        stem = os.path.splitext(name)[0].removeprefix("cost_")
+        if not os.path.exists(os.path.join(folder, f"model_calls_{stem}.jsonl")):
+            out.append(s["_path"])
+    return sorted(out)
+
+
 def _investigation_written(entry: dict[str, Any]) -> str | None:
     """The investigation one session line wrote a file into, if any.
 
@@ -959,6 +991,7 @@ def collect(root: str, projects_dir: str | None = None, prices: PriceBook | None
 
     lead = collect_lead(root, projects_dir)
     calls = collect_model_calls(root, prices)
+    calls["unlogged_invocations"] = unlogged_analyst_invocations(sidecars)
     return {
         "total_cost_usd": round(total + lead["total_cost_usd"] + eval_total + calls["total_cost_usd"], 4),
         "subagents": {
@@ -1011,6 +1044,12 @@ def render(summary: dict[str, Any]) -> str:
     for model, m in ac["by_model"].items():
         price = " unpriced" if model in ac["unpriced_models"] else f"${m['cost_usd']:>8.2f}"
         lines.append(f"  {model:<40} {price}  {m['calls']} call(s), in={m['input']:>10,} out={m['output']:>9,}")
+    unlogged = ac.get("unlogged_invocations") or []
+    if unlogged:
+        lines.append(
+            f"  may under-count: {len(unlogged)} Analyst invocation(s) logged no model calls "
+            f"(e.g. {os.path.basename(unlogged[0])}); scans run with `python -I` go unrecorded"
+        )
     return "\n".join(lines)
 
 

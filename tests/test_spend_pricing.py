@@ -190,6 +190,22 @@ def test_collect_prices_evals_and_analyst_calls_into_the_total(tmp_path):
     assert "+ evals $5.50 + analyst scans $0.85)" in text
     assert "under-counts: no price for mystery/model, unknown-1" in text
     assert "analyst scan spend: $0.85 over 3 model call(s)" in text
+    assert "may under-count" not in text  # no Analyst sidecar here at all
+
+
+def test_an_analyst_invocation_with_no_call_log_is_flagged(tmp_path):
+    analyst = tmp_path / "inv" / "iterations" / "01" / "artefacts" / "analyst"
+    sidecar = {"prism_cost": 1, "agent": "Transcript analyst", "total_cost_usd": 3.0, "num_turns": 40}
+    write_json(analyst / "cost_iter_01_analyst_1.json", sidecar)
+    write_json(analyst / "cost_iter_01_analyst_2.json", sidecar)
+    write_json(analyst / "cost_iter_01_critic_1.json", {**sidecar, "agent": "Red-teaming critic"})
+    # Only the second Analyst invocation's scans were logged
+    (analyst / "model_calls_iter_01_analyst_2.jsonl").write_text(
+        json.dumps({"host": "api.anthropic.com", "model": "claude-haiku-5-5", "usage": {"input_tokens": 1, "output_tokens": 1}}) + "\n"
+    )
+    s = spend.collect(str(tmp_path / "inv"), projects_dir=str(tmp_path / "none"), prices=spend.PriceBook(fetch=stub_fetch))
+    assert [os.path.basename(p) for p in s["analyst_calls"]["unlogged_invocations"]] == ["cost_iter_01_analyst_1.json"]
+    assert "may under-count: 1 Analyst invocation(s) logged no model calls (e.g. cost_iter_01_analyst_1.json)" in spend.render(s)
 
 
 # ---------------------------------------------------------------------------
