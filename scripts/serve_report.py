@@ -9,7 +9,8 @@ the user. A user on a remote machine reaches them through port forwarding.
 
 The page server hands out three files only: ``REPORT.html``,
 ``FINDINGS-REPORT.md`` (which the page's footer links to) and
-``artefacts/report/servers.json``. Everything else in the investigation
+``artefacts/report/servers.json``, with the bare root ``/`` serving the page
+so a forwarded port opens it directly. Everything else in the investigation
 folder (the label map, the verdict records, transcripts filed by real
 condition id) is a 404, and no folder is ever listed.
 
@@ -67,8 +68,16 @@ class _PageHandler(SimpleHTTPRequestHandler):
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".md": "text/plain; charset=utf-8"}
 
     def _allowed(self) -> bool:
-        """Whether the request names one of ``PAGE_FILES`` exactly (a query string is ignored)."""
-        rel = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+        """Whether the request names one of ``PAGE_FILES`` exactly (a query string is ignored).
+
+        The bare root is the page itself, so a forwarded port opens the
+        report without a path: ``/`` is served as ``/REPORT.html``.
+        """
+        parts = urllib.parse.urlsplit(self.path)
+        rel = urllib.parse.unquote(parts.path)
+        if rel == "/":
+            self.path = "/REPORT.html" + (f"?{parts.query}" if parts.query else "")
+            return True
         return rel.startswith("/") and rel[1:] in PAGE_FILES
 
     def do_GET(self) -> None:  # noqa: N802 - the http.server method name
@@ -196,7 +205,7 @@ def _wait_for_port(port: int, timeout: float = 30.0) -> bool:
 def _urls(page_port: int, inspect_port: int) -> dict[str, str]:
     """The two links handed to the user ("localhost" so forwarded ports work)."""
     return {
-        "page_url": f"http://localhost:{page_port}/REPORT.html",
+        "page_url": f"http://localhost:{page_port}/",
         "inspect_url": f"http://localhost:{inspect_port}",
     }
 

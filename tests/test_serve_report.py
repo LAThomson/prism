@@ -46,7 +46,7 @@ def test_serve_writes_servers_json_and_urls(tmp_path, stubbed):
     inv = tmp_path / "inv"
     inv.mkdir()
     out = serve_report.serve(inv, start_port=_free_port())
-    assert out["page_url"].endswith("/REPORT.html")
+    assert out["page_url"].endswith("/") and not out["page_url"].endswith("REPORT.html")
     assert out["page_url"].startswith(f"http://localhost:{out['page_port']}/")
     assert out["inspect_url"] == f"http://localhost:{out['inspect_port']}"
     assert len(out["pids"]) == 2
@@ -193,7 +193,9 @@ def test_page_server_serves_only_the_page_its_record_and_the_findings(tmp_path):
         assert status == 200 and body == b"# Findings" and ctype.startswith("text/plain")
         assert get("/artefacts/report/servers.json?t=1")[0] == 200  # a cache-busting query is fine
         assert get("/REPORT.html", "HEAD")[0] == 200
-        for path in ("/", "/artefacts/", "/artefacts/report/", "/artefacts/report/digest.json",
+        # The bare root is the page, so a forwarded port opens it without a path.
+        assert get("/")[2] == b"<h1>page</h1>" and get("/?x=1")[0] == 200 and get("/", "HEAD")[0] == 200
+        for path in ("/artefacts/", "/artefacts/report/", "/artefacts/report/digest.json",
                      "/CONDITION_LABEL_MAP_iter1.json", "/iterations/01_round1/notes.txt",
                      "/./REPORT.html", "/artefacts/report/../../CONDITION_LABEL_MAP_iter1.json"):  # fmt: skip
             assert get(path)[0] == 404, path
