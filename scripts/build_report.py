@@ -677,6 +677,11 @@ def build(
             raise BuildError(f"the worked example page is missing: {EXAMPLE_PATH}")
         transcripts = out / "transcripts"
         shutil.rmtree(transcripts, ignore_errors=True)  # a rebuild never keeps stale dumps
+        # Nor the last build's drafts: page_source_3.html left over from a
+        # longer build reads as this build's latest page. (The sub-agents'
+        # own folders keep every launch, numbered across builds.)
+        for stale in [*out.glob("page_source_*.html"), out / "draft.html", out / "reader_notes.md", out / "opening.md"]:
+            stale.unlink(missing_ok=True)
         log["transcripts"] = dump_all(run, transcripts)
         digest = out / "digest.json"
         _write_json(digest, make_digest(run, transcripts))

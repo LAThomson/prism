@@ -296,6 +296,28 @@ def test_line_editor_rewrites_are_applied_and_bad_ones_dropped(tmp_path, example
     assert "Removing the edit" in (report / "page_source_3.html").read_text()
 
 
+def test_a_rebuild_clears_the_last_builds_drafts(tmp_path, example):
+    """A shorter rebuild must not leave an older, higher-numbered page source behind."""
+    inv = make_investigation(tmp_path)
+    report = inv / "artefacts" / "report"
+    report.mkdir(parents=True)
+    for name in ("page_source_7.html", "reader_notes.md", "opening.md", "draft.html"):
+        (report / name).write_text("from an earlier build")
+    build(inv, launcher=StubLauncher(tmp_path, [CLEAN_PAGE]), reader=False)
+    assert sorted(p.name for p in report.glob("page_source_*.html")) == ["page_source_1.html"]
+    assert not any((report / n).exists() for n in ("reader_notes.md", "opening.md", "draft.html"))
+
+
+def test_source_build_keeps_the_drafts_it_may_be_filling(tmp_path):
+    """--source often names a page source in the artefacts folder itself."""
+    inv = make_investigation(tmp_path)
+    report = inv / "artefacts" / "report"
+    report.mkdir(parents=True)
+    (report / "page_source_2.html").write_text(CLEAN_PAGE)
+    build(inv, source=report / "page_source_2.html")
+    assert (report / "page_source_2.html").is_file()
+
+
 def test_line_editor_request_follows_the_contract(tmp_path, example):
     inv = make_investigation(tmp_path)
     stub = StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE])
