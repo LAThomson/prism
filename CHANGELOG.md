@@ -20,6 +20,10 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 - `scripts/check_keys.py` now warns about three problems that cost a sycophancy run two wasted surveys and a model. These are a key that looks like another provider's (judged from its prefix; no value is ever shown), a direct route whose SDK is missing from the eval repo's environment, and little left on the OpenRouter key (its own limit or its workspace budget, whichever is tighter). `--offline` skips the OpenRouter lookup. Both lead agents now act on these warnings before running anything.
 
+### Transcript Analyst
+
+- New scan runner (`subagents/transcript_analyst/scan_checks.py`), now the Analyst's default for yes/no LLM scanners over whole episodes. From a check file it scans every check over every episode at once, draws each check's validation sample (balanced between yes and no, spread across conditions), labels it with the cross-family validator or the Analyst's own labels, and writes rates with Wilson intervals, floor/ceiling markers, the validation metrics and the disagreements to read. A profile of 36 Analyst sessions from the demo runs found that over half of what the Analyst wrote was its own model-calling code: 40 of 46 sessions rebuilt the same loop. On the sandbagging demo's logs the runner made 900 calls (two checks over 400 episodes, plus validation) in two minutes. Each episode's transcript goes in the cached part of the prompt, so later checks on an episode read it at the cached price. The Analyst still writes the questions, picks the models and reads the disagreements, and writes its own script only for windowed, multi-label or structured scanners, saying why.
+
 ### Eval runner
 
 - When the eval repo's environment lacks the SDK a direct `anthropic/`, `openai/` or `google/` model needs, the runner adds it to that model's commands with `uv run --with`, at the version the repo's `uv.lock` names, and says so in the report's Additional Notes. The environment itself is never changed. An installed SDK is used as it is.
