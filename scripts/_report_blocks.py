@@ -1824,7 +1824,9 @@ def render_round_chart(block: Block, run: RunData) -> str:
     # The axis says what the measure is, as the conventional charts do.
     desc = _label("measure", measure) or run.measure_text.get(measure) or _clean_name(measure)
     svg = round_chart_svg(groups, noise_for(run, measure), alt, desc.strip().rstrip(".") + " (%)")
-    return f'<figure class="chart">{svg}<figcaption>{html.escape(title)}</figcaption></figure>'
+    # The scroll box lets a phone keep the chart's text readable by scrolling
+    # it sideways rather than shrinking it (see the page's CSS).
+    return f'<figure class="chart"><div class="rc-scroll">{svg}</div><figcaption>{html.escape(title)}</figcaption></figure>'
 
 
 # Later tasks add their tags here.

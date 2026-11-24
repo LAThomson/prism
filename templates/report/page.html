@@ -49,12 +49,12 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(
 .report { display: grid; gap: 30px; min-width: 0; }
 .report section { display: grid; gap: 12px; min-width: 0; }
 h1, h2, h3 { margin: 0; text-wrap: balance; line-height: 1.2; }
-p { margin: 0; max-width: 68ch; }
+p { margin: 0; }
 code { font-family: var(--f-code); font-size: 0.86em; }
-.report h1 { font-family: var(--f-body); font-size: 2rem; font-weight: 600; letter-spacing: -0.01em; }
+.report h1 { font-family: var(--f-body); font-size: 2rem; font-weight: 600; letter-spacing: -0.01em; text-wrap: pretty; }
 .report h2 { font-family: var(--f-body); font-size: 1.45rem; font-weight: 600; }
 .lede { font-size: 1.08rem; color: var(--ink-2); }
-.scope { font-family: var(--f-ui); font-size: 0.86rem; color: var(--ink-3); max-width: 75ch; }
+.scope { font-family: var(--f-ui); font-size: 0.86rem; color: var(--ink-3); }
 .smaller { font-size: 0.93rem; color: var(--ink-2); }
 .cost { border-bottom: 1px dotted var(--ink-3); cursor: help; }
 del { background: var(--del-bg); color: var(--del-ink); text-decoration: line-through; text-decoration-thickness: 1px; padding: 0 2px; border-radius: 2px; }
@@ -73,8 +73,8 @@ a { color: var(--accent); }
 /* Main finding: the one statement a reader must not miss */
 .finding { border: 1.5px solid var(--ink-2); border-radius: 10px; background: var(--card); padding: 14px 18px 16px; display: grid; gap: 8px; }
 .finding .lab { font: 600 0.72rem var(--f-ui); letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink-3); }
-.finding .ftext { font-size: 1.16rem; line-height: 1.45; color: var(--ink); max-width: 62ch; }
-.finding .firm { font-family: var(--f-ui); font-size: 0.88rem; color: var(--ink-2); max-width: 75ch; }
+.finding .ftext { font-size: 1.16rem; line-height: 1.45; color: var(--ink); }
+.finding .firm { font-family: var(--f-ui); font-size: 0.88rem; color: var(--ink-2); }
 .finding .strength { display: inline-block; font-weight: 600; color: var(--ok); background: var(--ok-bg); border-radius: 99px; padding: 1px 10px; margin-right: 6px; }
 
 /* ---------- Quoted material ---------- */
@@ -136,7 +136,7 @@ details.all-edits > p { font-size: 0.93rem; color: var(--ink-2); margin-top: 8px
 /* No check: neutral, neither credited as passed nor dimmed as failed */
 .report tr.none td { background: color-mix(in srgb, var(--null-bg) 70%, transparent); }
 .report tr.passed td:first-child, .report tr.failed td:first-child, .report tr.none td:first-child { padding-left: 8px; }
-.report section > ul:not(.claims):not(.tests) { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; max-width: 70ch; font-size: 0.97rem; }
+.report section > ul:not(.claims):not(.tests) { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; font-size: 0.97rem; }
 
 /* ---------- Claims: closed rows fold open to their evidence ---------- */
 .claims, .tests { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
@@ -229,14 +229,17 @@ details.all-edits > p { font-size: 0.93rem; color: var(--ink-2); margin-top: 8px
 .rounds-key { font-family: var(--f-ui); font-size: 0.76rem; color: var(--ink-3); }
 
 /* ---------- Charts: matplotlib SVG with live text ---------- */
-figure.chart { margin: 0; display: grid; gap: 6px; max-width: 640px; min-width: 0; }
+figure.chart { margin: 0; display: grid; gap: 6px; min-width: 0; }
 figure.chart svg { display: block; width: 100%; height: auto; }
 figure.chart svg text { fill: var(--ink); }
-figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: var(--ink-3); max-width: 70ch; }
+figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: var(--ink-3); }
 
 /* The whole-run chart (round-chart block), drawn by hand in matplotlib's style */
 .rc { font-family: "DejaVu Sans", var(--f-ui); }
 .rc text { font-size: 12px; }
+/* Full width on a desktop; on a phone it keeps a readable size and scrolls sideways, as tables do */
+.rc-scroll { overflow-x: auto; min-width: 0; }
+.rc-scroll > svg.rc { min-width: 470px; }
 .rc .ax-bg, .rc .legend .box { fill: var(--axes-bg); }
 .rc .legend .box { stroke: var(--rule); }
 .rc .legend text { font-size: 11px; }

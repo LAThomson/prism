@@ -261,8 +261,8 @@ def test_round_chart_draws_every_condition_by_round(tmp_path):
     assert re.findall(r'<g class="grp">(.*?)</g>', html_)[0].count("<text") == 2 and ">Start<" in html_
     assert ">Control<" in html_ and ">Edit<" in html_
     # Only the round with an edit gets a band: control 50%, noise 15 -> 35-65%,
-    # which on the axis (0% at x=145, 100% at x=455) is x 253.5, width 93.
-    assert len(re.findall(r'<rect class="band" x="[\d.]+" y="[\d.]+" width="93"', html_)) == 1
+    # which on the axis (0% at x=145, 100% at x=625) is x 313, width 144.
+    assert len(re.findall(r'<rect class="band" x="313" y="[\d.]+" width="144"', html_)) == 1
     assert 'class="pass"' in html_ and "Edit, check passed" in html_ and "±15-point band" in html_
     assert "Edit, check failed" not in html_  # the legend lists only kinds the chart uses
     assert ">5.3<" in html_ and ">50<" in html_  # each marker's rate

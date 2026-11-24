@@ -262,11 +262,13 @@ def predict_svg(control: Rate, noise: float | None, predictions: list[tuple[str,
 
 # --- the whole-run chart (tab I's results chart) ---------------------------------
 
-# Geometry from the approved mock-up: axes 310 wide starting at x=145 (room
-# for row names of about 19 characters, right-aligned 8 units left of the
-# axes), one row every 16 units, round names at the far left. Longer row names
-# push the axes right rather than running off the figure's left edge.
-_RC_X0_MIN, _RC_AXES_W = 145.0, 310.0
+# Geometry from the approved mock-up: a figure 640 units wide (shown at the
+# page's full text width, so its text sits near the page's label size), axes
+# starting at x=145 (room for row names of about 19 characters, right-aligned
+# 8 units left of the axes) and ending 15 units from the right edge, one row
+# every 16 units, round names at the far left. Longer row names push the
+# axes' left edge right rather than running off the figure's left edge.
+_RC_X0_MIN, _RC_FIG_W = 145.0, 640.0
 _RC_CHAR_W = 6.9  # rough width of one 12px DejaVu Sans character
 _RC_ROW = 16
 _RC_LABEL_CHARS = 30  # longer row names are cut with an ellipsis (full name on hover)
@@ -362,7 +364,7 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
     # The axes start far enough right for the longest row name to fit.
     longest = max((len(_rc_short(name)) for g in groups for name, _, _ in g["rows"]), default=0)
     x0 = max(_RC_X0_MIN, round(16 + _RC_CHAR_W * longest))
-    x1 = x0 + _RC_AXES_W
+    x1 = _RC_FIG_W - 15
 
     def x(p: float) -> float:
         return x0 + (x1 - x0) * max(0.0, min(100.0, p)) / 100
@@ -378,7 +380,8 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
     legend_h = 8 + 18 * ((len(entries) + 1) // 2)
     legend = [f'<g class="legend"><rect class="box" x="{_n(x0)}" y="6" width="{width}" height="{legend_h}" rx="3"/>']
     for i, k in enumerate(entries):
-        lx, ly = (x0 + 6, x0 + 154)[i % 2], 22 + 18 * (i // 2)
+        # The second column starts halfway along the axes (154 in at least).
+        lx, ly = (x0 + 6, x0 + max(154, round((x1 - x0) / 2)))[i % 2], 22 + 18 * (i // 2)
         if k == "band":
             legend.append(f'<rect class="band" x="{lx}" y="{ly - 4}" width="14" height="8"/>')
             legend.append(f'<text x="{lx + 20}" y="{ly + 4}">±{_n(noise)}-point band</text>')
@@ -449,10 +452,10 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
     body.append(f'<g class="tick">{xticks}{"".join(ticks)}</g>')
     body.append(f'<g class="rowlab" text-anchor="end">{"".join(names)}</g>')
     body.append(f'<g class="grp">{"".join(round_names)}</g>')
-    body.append(f'<text class="axlab" x="{_n(x0 + 155)}" y="{_n(bottom + 38)}" text-anchor="middle">{html.escape(axis_label)}</text>')
+    body.append(f'<text class="axlab" x="{_n((x0 + x1) / 2)}" y="{_n(bottom + 38)}" text-anchor="middle">{html.escape(axis_label)}</text>')
 
     desc = html.escape("; ".join(spoken))
     return (
-        f'<svg class="rc" viewBox="0 0 {_n(x1 + 15)} {_n(bottom + 48)}" role="img"><title>{html.escape(title)}</title>'
+        f'<svg class="rc" viewBox="0 0 {_n(_RC_FIG_W)} {_n(bottom + 48)}" role="img"><title>{html.escape(title)}</title>'
         f"<desc>{desc}</desc>" + "".join(legend) + "".join(body) + "</svg>"
     )
