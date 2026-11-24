@@ -82,7 +82,7 @@ If any step fails, `FINDINGS-REPORT.md` still stands and the run still counts as
 
 The writer may reorder or drop sections when the run's story needs it. This is the default shape:
 
-1. **Title and facts line.** The title is a plain statement of what the run found about the behaviour. The facts line gives model, serving route, eval, run dates and cost. Cost is the total from `scripts/spend.py`, which includes the lead's share priced at API rates. The parts appear on hover or in a small breakdown, since the API price overstates the cost when the lead ran on a subscription.
+1. **Title and facts line.** The title is a plain statement of what the run found about the behaviour. The facts line gives model, serving route, eval, run dates and cost. Cost is the total from `scripts/spend.py`, which includes the lead's share priced at API rates. The parts appear on hover or in a small breakdown, since the API price overstates the cost when the lead ran on a subscription. The report builds' own sub-agents (writer, reader, line editor) are left out of that total, so a rebuild never raises the run's cost; the breakdown names what building the page has cost so far.
 2. **Summary.** A short abstract in Louis's style:
    - what was investigated, with the behaviour described concretely (what the model does, in which situation) before any shorthand such as "the behaviour" is used;
    - the setting;

@@ -190,7 +190,57 @@ def spend_json(inv: Path) -> tuple[dict, str | None]:
         data = json.loads(proc.stdout)
     except ValueError as exc:
         return {}, _one_line(f"spend.py printed no JSON: {exc}")
-    return (data, None) if isinstance(data, dict) else ({}, "spend.py printed JSON that is not an object")
+    if not isinstance(data, dict):
+        return {}, "spend.py printed JSON that is not an object"
+    return set_aside_report_build(data, report_dir(inv)), None
+
+
+def set_aside_report_build(spend: dict, out: Path) -> dict:
+    """Take the report builds' own sub-agents out of the run's spend.
+
+    spend.py counts every cost sidecar under the investigation, the report
+    build's Writer, Reader and Line Editor included, so each rebuild would
+    raise the run's cost on the page by about two dollars. Their sidecars sit
+    under ``artefacts/report/``; their sum moves to ``report_build`` and out
+    of the sub-agent and headline totals, which then describe the run alone.
+
+    Parameters
+    ----------
+    spend : dict
+        ``spend.py --json`` output.
+    out : Path
+        The report artefacts folder (``report_dir``).
+
+    Returns
+    -------
+    dict
+        The same dict, adjusted in place: ``report_build`` holds
+        ``total_cost_usd`` and ``invocations`` over every build so far, e.g.
+        ``{"total_cost_usd": 8.21, "invocations": 9}``.
+    """
+    subagents = spend.get("subagents")
+    if not isinstance(subagents, dict) or not isinstance(subagents.get("sidecars"), list):
+        return spend
+    inside = os.path.realpath(out) + os.sep
+    build = [s for s in subagents["sidecars"] if os.path.realpath(str(s.get("path", ""))).startswith(inside)]
+    cost = sum(s.get("cost_usd") or 0.0 for s in build)
+
+    # --- the run's own figures, without the builds
+    subagents["sidecars"] = [s for s in subagents["sidecars"] if s not in build]
+    subagents["invocations"] = len(subagents["sidecars"])
+    for key, part in (("total_cost_usd", subagents), ("total_cost_usd", spend)):
+        if isinstance(part.get(key), (int, float)):
+            part[key] = round(part[key] - cost, 4)
+    by_agent = subagents.get("by_agent")
+    if isinstance(by_agent, dict):
+        for s in build:
+            agent = by_agent.get(s.get("agent"))
+            if isinstance(agent, dict):
+                agent["cost_usd"] = round(agent.get("cost_usd", 0.0) - (s.get("cost_usd") or 0.0), 4)
+                agent["invocations"] = agent.get("invocations", 1) - 1
+        subagents["by_agent"] = {k: v for k, v in by_agent.items() if not isinstance(v, dict) or v.get("invocations", 1) > 0}
+    spend["report_build"] = {"total_cost_usd": round(cost, 4), "invocations": len(build)}
+    return spend
 
 
 def _refuse_science_of_evals(inv: Path) -> None:

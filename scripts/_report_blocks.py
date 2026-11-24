@@ -617,10 +617,14 @@ def render_run_facts(block: Block, run: RunData) -> str:
             ("Analyst scans", (spend.get("analyst_calls") or {}).get("total_cost_usd")),
         ]
         rows = "".join(f"<li>{k}: ${v:.2f}</li>" for k, v in parts if v is not None)
+        # Building this page is not part of the run; its spend is shown
+        # beside the total, never in it (see build_report.set_aside_report_build).
+        build = (spend.get("report_build") or {}).get("total_cost_usd")
+        note = f" Building this page has cost ${build:.2f} so far, not included above." if build else ""
         items += (
             f'<span><b>Cost</b> <details class="cost-breakdown"><summary>${spend["total_cost_usd"]:.2f}</summary>'
             f"<ul>{rows}</ul><p>The lead is priced at API rates, which overstates the cost "
-            "when it ran on a subscription.</p></details></span>"
+            f"when it ran on a subscription.{note}</p></details></span>"
         )
     return f'<div class="run-facts">{items}</div>'
 

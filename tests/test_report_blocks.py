@@ -694,6 +694,38 @@ def test_run_facts_cost_breakdown_includes_analyst_scans(tmp_path):
     run.spend.update(total_cost_usd=2.0, lead={"total_cost_usd": 0.25}, analyst_calls={"total_cost_usd": 0.25})
     page = fill("<run-facts/>", run).html
     assert "Analyst scans: $0.25" in page and "<summary>$2.00</summary>" in page
+    assert "Building this page" not in page  # no build spend recorded
+
+
+def test_report_build_spend_is_set_aside_and_shown_beside_the_total(tmp_path):
+    """Rebuilding the page must not raise the run's cost: the builds' sidecars move to their own line."""
+    import build_report
+
+    out = tmp_path / "inv" / "artefacts" / "report"
+    spend = {
+        "total_cost_usd": 10.0,
+        "subagents": {
+            "total_cost_usd": 6.0,
+            "invocations": 3,
+            "by_agent": {"Transcript analyst": {"cost_usd": 4.0, "invocations": 1},
+                         "Report writer": {"cost_usd": 2.0, "invocations": 2}},  # fmt: skip
+            "sidecars": [
+                {"agent": "Transcript analyst", "cost_usd": 4.0, "path": str(tmp_path / "inv" / "artefacts" / "analyst" / "c.json")},
+                {"agent": "Report writer", "cost_usd": 1.5, "path": str(out / "report_writer" / "cost_1.json")},
+                {"agent": "Report writer", "cost_usd": 0.5, "path": str(out / "report_writer" / "cost_2.json")},
+            ],
+        },
+    }
+    got = build_report.set_aside_report_build(spend, out)
+    assert got["total_cost_usd"] == 8.0 and got["subagents"]["total_cost_usd"] == 4.0
+    assert got["subagents"]["invocations"] == 1 and list(got["subagents"]["by_agent"]) == ["Transcript analyst"]
+    assert got["report_build"] == {"total_cost_usd": 2.0, "invocations": 2}
+
+    run = _run(tmp_path)
+    run.spend.update(got)
+    page = fill("<run-facts/>", run).html
+    assert "<summary>$8.00</summary>" in page and "Helpers: $4.00" in page
+    assert "Building this page has cost $2.00 so far, not included above." in page
 
 
 def test_writer_prompt_and_contract_document_labels_and_round_names():
