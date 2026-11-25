@@ -32,7 +32,7 @@ A fenced `json` block holding a list, in page order, of the sentences to rewrite
 
 - `part`: the part id from the request (`summary`, `setting-2`, ...).
 - `old`: one or more whole consecutive sentences, copied exactly from that part's source (or its text, where no source is shown). Line breaks and runs of spaces may differ; nothing else may.
-- `new`: the rewrite, in the same source form: every value block kept exactly as in `old`, no figure typed bare, no markup added except `<code>` or `<em>`. `""` deletes the sentences (for a repeat of something an earlier part said).
+- `new`: the rewrite, in the same source form: every value block kept exactly as in `old`, no figure typed bare, no markup added except `<code>`, `<strong>` or `<em>`. `""` deletes the sentences (for a repeat of something an earlier part said).
 - `why`: a few words naming what was wrong ("nested clauses", "'check' used before it is explained", "repeats the summary").
 
 An empty list (`[]`) means the opening already meets the standard.

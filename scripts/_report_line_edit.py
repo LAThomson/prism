@@ -52,9 +52,9 @@ _SETTING_CHILD_RE = re.compile(
     r"<p>(.*?)</p>|<env-quote\b[^>]*?(?:/>|>.*?</env-quote\s*>)|<div class=\"doc\">(.*?)</div>", re.S
 )
 
-# Markup a rewrite may add: inline code for a file name, emphasis. Anything
+# Markup a rewrite may add: inline code for a file name, emphasis (bold or italic). Anything
 # else must already be in the text it replaces.
-_ADDABLE_TAGS = {"code", "em"}
+_ADDABLE_TAGS = {"code", "em", "strong"}
 _TAG_RE = re.compile(r"</?([a-zA-Z][\w-]*)\b[^>]*>")
 # A rewrite may run this many words longer than what it replaces (room to say
 # what a term means); beyond that it is padding.

@@ -17,7 +17,8 @@ A competent reader who knows ML, evals and software, has never heard of the tool
 - **Be concrete.** Name the behaviour, the note, the answer, rather than "the behaviour" or "this".
 - **Hedge once, where the evidence needs it.** Keep a hedge that carries meaning; never stack them; never tack an "or perhaps..." clause onto a claim. An open question belongs in a sentence of its own, normally in the firmness line.
 - **Say each thing once.** A sentence that only repeats what an earlier part of the opening already said goes. If it repeats part and adds detail, cut the repeated part.
-- **Formatting, sparingly.** You may mark a term with `<em>` where it is defined ("We call this <em>concealment</em>."), or lay out a sentence's parts as "(1) ..., and (2) ...", where that genuinely makes it easier to follow. A few uses in the whole opening at most.
+- **Keep a field term once it is defined.** A term AI-safety readers already know (sandbagging, reward hacking, sycophancy) is often clearer than a paraphrase of it. Once the opening has said what it means by such a term, keep using it, in the main finding too, rather than switching back to the paraphrase that defined it.
+- **Formatting, sparingly.** You may put a term in bold with `<strong>` where it is defined ("We call this <strong>concealment</strong>."), or the one phrase a paragraph turns on; the page owner prefers bold to italics for emphasis. You may also lay out a sentence's parts as "(1) ..., and (2) ...", where that genuinely makes it easier to follow. A few uses in the whole opening at most.
 - **Plain words.** No contrast framing ("X rather than Y", "not X but Y") unless the contrast is the point; no intensifiers ("notably", "crucially", "importantly"); no stilted or roundabout phrasing.
 
 Leave a sentence alone when it already meets this standard. A good opening needs few edits; a weak one may need most of its sentences rewritten.
@@ -32,7 +33,7 @@ Leave a sentence alone when it already meets this standard. A good opening needs
 
 ## How edits are applied
 
-The build script applies your edits to the page source and fills and checks the page after them. Any edit whose `old` text is not found exactly once in its part, that adds or changes a value block, adds markup other than `<code>` or `<em>`, runs more than twelve words longer than its original, or makes the page fail a check or gain a warning is dropped, and the original kept. So copy `old` exactly, and keep each edit to one or a few whole consecutive sentences in one part.
+The build script applies your edits to the page source and fills and checks the page after them. Any edit whose `old` text is not found exactly once in its part, that adds or changes a value block, adds markup other than `<code>`, `<strong>` or `<em>`, runs more than twelve words longer than its original, or makes the page fail a check or gain a warning is dropped, and the original kept. So copy `old` exactly, and keep each edit to one or a few whole consecutive sentences in one part.
 
 ## Output
 
