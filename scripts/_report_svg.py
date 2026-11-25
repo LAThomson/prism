@@ -425,6 +425,7 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
                     f'<rect class="band" x="{_n(lo)}" y="{_n(ys[0] - 8)}" width="{_n(hi - lo)}" height="{_n(ys[-1] - ys[0] + 16)}"/>'
                 )
         joins = g.get("joins", {})
+        origin = {}  # row index -> x where its connector starts
         for i in edits:
             if i in joins:
                 o = x(joins[i])
@@ -433,13 +434,20 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
                 continue
             else:
                 o = x(g["rows"][ci][1])
+            origin[i] = o
             conns.append(f'<line x1="{_n(o)}" x2="{_n(x(g["rows"][i][1]))}" y1="{_n(ys[i])}" y2="{_n(ys[i])}"/>')
-        for (name, pct, kind), ry in zip(g["rows"], ys):
+        for ri, ((name, pct, kind), ry) in enumerate(zip(g["rows"], ys)):
             mx = x(pct)
             marks.append(_rc_marker(kind, mx, ry))
-            # The rate sits right of its marker, or left of it at the right edge.
-            if mx > x1 - 24:
+            # The rate sits right of its marker, or left of it at the right
+            # edge or where its connector runs off to the right (a drop), so
+            # the line never crosses the number; at the axis, where there is
+            # no room on the left, it sits just above the line instead.
+            line_right = origin.get(ri, mx) > mx + 12
+            if mx > x1 - 24 or (line_right and mx > x0 + 24):
                 vals.append(f'<text x="{_n(mx - 8)}" y="{_n(ry + 3.5)}" text-anchor="end">{_rc_value(pct)}</text>')
+            elif line_right:
+                vals.append(f'<text x="{_n(mx + 6)}" y="{_n(ry - 3)}">{_rc_value(pct)}</text>')
             else:
                 vals.append(f'<text x="{_n(mx + 8)}" y="{_n(ry + 3.5)}">{_rc_value(pct)}</text>')
             ticks.append(f'<line x1="{_n(x0 - 4)}" x2="{_n(x0)}" y1="{_n(ry)}" y2="{_n(ry)}"/>')
