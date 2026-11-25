@@ -50,7 +50,7 @@ The page body as HTML: the page's content only, with no `<html>`, `<head>` or `<
 | `<v k="noise\|cost" [measure]/>` | | a measure's noise band in points; total cost |
 | `<v k="rate\|k\|n\|kappa" cond="c_xxxx" [measure]/>` | `cond` | a condition's rate, episodes counted (`<v k="k" cond="c_xxxx"/> of <v k="n" cond="c_xxxx"/>`), episode count or agreement; never typed bare |
 | `<run-facts/>` | | model, route, eval, dates, cost |
-| `<labels>` | inner `<l cond="c_xxxx">name</l>`, `<l measure="m">name</l>`, `<l round="N">name</l>` | the names shown for conditions, measures and rounds wherever a block prints one; digest names never appear on the page, and an unnamed one shows with underscores as spaces; shows nothing itself |
+| `<labels>` | inner `<l cond="c_xxxx" [about="brief note, 14 words at most"]>name</l>`, `<l measure="m">name</l>`, `<l round="N">name</l>` | the names shown for conditions, measures and rounds wherever a block prints one, and each edit's `about` as the hover tip on its name in the charts; digest names never appear on the page, and an unnamed one shows with underscores as spaces; shows nothing itself |
 | `<claim cond="c_xxxx">` | `cond` | an edited condition (variant or positive control); the first child is a heading; the builder adds the dot plot, its measure's noise band and check tag |
 | `<edit-text cond="c_xxxx"/>` | `cond`, optional `file` | the wording change against base |
 | `<excerpt sample="c_xxxx/<sample id>/<epoch>" find="..."/>` | `sample`, `find` | the sample id may be left out for a single-sample task; the label and final answer come from the log |

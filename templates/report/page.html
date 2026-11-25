@@ -249,8 +249,9 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 /* The whole-run chart (round-chart block) and the bar chart, drawn by hand in the page's UI font */
 .rc, .bc { font-family: var(--f-ui); }
 /* Legend keys explain themselves on hover or focus (the script turns each key's <title> into a styled tip) */
-.lg { cursor: help; outline: none; }
-.lg .cue { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 1.5 2; }
+.lg, .tipped.name { cursor: help; outline: none; }
+.tipped.name:hover text, .tipped.name:focus-visible text { fill: var(--accent); }
+.lg .cue, .tipped .cue { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 1.5 2; }
 .lg:hover text, .lg:focus-visible text { fill: var(--accent); }
 .chart-tip { position: absolute; z-index: 10; max-width: 280px; font: 0.8rem/1.4 var(--f-ui); color: var(--ink); background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14); pointer-events: none; }
 /* The bar chart: thin bars, the interval drawn over a halo so it reads on any fill, no gridlines (each bar carries its rate) */
@@ -381,9 +382,9 @@ document.querySelectorAll(".claim-body, .test-body").forEach(body => {
     const text = t.textContent;
     t.remove();
     el.setAttribute("aria-label", text);
-    // A dotted line under a legend key's text, as under an abbreviation, says
+    // A dotted line under a legend key or edit name, as under an abbreviation, says
     // "hover for more" (SVG text ignores CSS dotted underlines).
-    const label = el.classList.contains("lg") && el.querySelector("text");
+    const label = (el.classList.contains("lg") || el.classList.contains("name")) && el.querySelector("text");
     if (label) {
       const b = label.getBBox();
       const cue = document.createElementNS("http://www.w3.org/2000/svg", "line");

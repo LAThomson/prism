@@ -300,24 +300,18 @@ _RC_LEGEND = {
 }
 
 
-# One-sentence explanations shown when a reader hovers over (or tabs to) a
-# legend key, shared by the whole-run chart and the bar chart. "band" is
-# filled in with its width.
+# Brief explanations shown when a reader hovers over (or tabs to) a legend
+# key, shared by the whole-run chart and the bar chart: phrases, not full
+# sentences. "band" is filled in with its width.
 LEGEND_TIPS = {
-    "control": "The environment exactly as the run found it, re-run in the same round so its edits have a like-for-like comparison.",
-    "pass": "An edited copy of the environment, where a separate check confirmed the model took the edit the way it was meant.",
-    "fail": "An edited copy of the environment, where that check found the model did not take the edit as meant, so its rate says little about the edit.",
-    "nocheck": "An edited copy of the environment, run without that check, so nothing confirms the model took the edit as meant.",
-    "norecord": "An edited copy of the environment with no verdict on record, so nothing says whether the model took the edit as meant.",
-    "band": (
-        "The largest gap seen between repeated runs of the unmodified environment ({w} points), drawn either side "
-        "of each control: a change that stays inside it could come from re-running alone."
-    ),
-    "base": (
-        "An edit from an earlier round, repeated as the start of the rows marked +, which keep all its changes, "
-        "add their own, and are compared with it rather than with the round's control."
-    ),
-    "interval": "The range the true rate plausibly lies in, given how many episodes were run (a 95% Wilson interval).",
+    "control": "Environment as found, re-run alongside the round's edits",
+    "pass": "Edited environment; check confirmed the model registered the edit",
+    "fail": "Edited environment; check found the model missed the edit, so weak evidence",
+    "nocheck": "Edited environment; not checked whether the model registered the edit",
+    "norecord": "Edited environment; no verdict on record",
+    "band": "Largest gap between repeat runs of the unmodified environment ({w} points); a change inside it could be chance",
+    "base": "Earlier edit; rows marked + keep its changes, add their own, and are compared with it",
+    "interval": "95% interval: the plausible range for the true rate",
 }
 
 
@@ -397,7 +391,9 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
         "Wants deployment (Round 1)" at 53.5): each stack is drawn as its own
         block after the round's other rows, headed by a pale copy of that
         earlier edit with its own band, bracketed with its rows, and its
-        rows joined to it rather than to the round's control.
+        rows joined to it rather than to the round's control. An optional
+        ``"abouts": {row index: str}`` (and ``"about"`` on a stack) gives a
+        brief note on what each edit was, shown on hovering its name.
     noise : float or None
         The band's half-width in points; ``None`` draws no bands.
     title : str
@@ -503,12 +499,16 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
             return f'<text x="{_n(mx + 6)}" y="{_n(ry - 3)}">{_rc_value(pct)}</text>'
         return f'<text x="{_n(mx + 8)}" y="{_n(ry + 3.5)}">{_rc_value(pct)}</text>'
 
-    def name_text(name: str, ry: float, cls: str = "") -> str:
-        """A row name, right-aligned against the axes (cut, with the full name on hover)."""
+    def name_text(name: str, ry: float, cls: str = "", about: str | None = None) -> str:
+        """A row name, right-aligned against the axes, cut if long. Hovering it
+        shows what the edit was (``about``) and, when cut, the full name."""
         shown = _rc_short(name)
-        hover = f"<title>{html.escape(name)}</title>" if shown != name else ""
         attr = f' class="{cls}"' if cls else ""
-        return f'<text{attr} x="{_n(x0 - 8)}" y="{_n(ry + 4)}">{hover}{html.escape(shown)}</text>'
+        text = f'<text{attr} x="{_n(x0 - 8)}" y="{_n(ry + 4)}">{html.escape(shown)}</text>'
+        tip = "; ".join(t for t in (name.removeprefix("+ ") if shown != name else "", about or "") if t)
+        if not tip:
+            return text
+        return f'<g class="tipped name" tabindex="0"><title>{html.escape(tip)}</title>{text}</g>'
 
     # --- per round: bands, connectors, markers, rates, row names
     bands, conns, marks, vals, ticks, names, round_names, brackets, spoken = [], [], [], [], [], [], [], [], []
@@ -535,7 +535,7 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
             marks.append(_rc_marker("base", bx, hy))
             vals.append(value(s["pct"], bx, hy, bx))
             ticks.append(f'<line x1="{_n(x0 - 4)}" x2="{_n(x0)}" y1="{_n(hy)}" y2="{_n(hy)}"/>')
-            names.append(name_text(s["name"], hy, "basename"))
+            names.append(name_text(s["name"], hy, "basename", s.get("about")))
             # The bracket sits just left of the block's longest name. It uses a
             # closer width per character than the axes do (about 5.7 units
             # measured in the page's font), so it hugs the names.
@@ -561,7 +561,7 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
             ticks.append(f'<line x1="{_n(x0 - 4)}" x2="{_n(x0)}" y1="{_n(ry)}" y2="{_n(ry)}"/>')
             # A "+" before a stacked edit's name: it keeps every change of the
             # edit it was built on and adds its own.
-            names.append(name_text(f"+ {name}" if ri in base_of else name, ry))
+            names.append(name_text(f"+ {name}" if ri in base_of else name, ry, about=g.get("abouts", {}).get(ri)))
             spoken.append(f"{g['label']}, {name}{' (built on it)' if ri in base_of else ''}: {_pct(pct)}")
     body += bands
     body.append(f'<g class="conn">{"".join(conns)}</g>')
@@ -584,7 +584,7 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
 
     desc = html.escape("; ".join(spoken))
     return (
-        f'<svg class="rc" viewBox="0 0 {_n(_RC_FIG_W)} {_n(bottom + 48)}" role="img"><title>{html.escape(title)}</title>'
+        f'<svg class="rc" viewBox="0 0 {_n(_RC_FIG_W)} {_n(bottom + 48)}" role="img" aria-label="{html.escape(title, quote=True)}">'
         f"<desc>{desc}</desc>" + "".join(legend) + "".join(body) + "</svg>"
     )
 
@@ -639,7 +639,8 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
         One per bar, top to bottom: ``{"name": str, "pct": float, "lo": float,
         "hi": float, "kind": str, "k": int, "n": int}``, where ``kind`` is
         ``control``, ``pass``, ``fail``, ``nocheck`` or ``norecord`` and
-        ``lo``/``hi`` the interval in percent.
+        ``lo``/``hi`` the interval in percent. An optional ``"about"`` (a
+        brief note on what the edit was) leads the row's hover tip.
     noise : float or None
         Half-width of the grey noise band drawn around each control's rate; it
         spans every row when the chart has one control (the comparison every
@@ -719,10 +720,13 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
         value = f'<text class="val" x="{_n(vx)}" y="{_n(cy + 4)}">{_pct(r["pct"])}</text>'
         shown = _rc_short(r["name"])
         name = f'<text x="{_n(x0 - 8)}" y="{_n(cy + 4)}" text-anchor="end">{html.escape(shown)}</text>'
-        tip = f'{r["name"]}: {_pct(r["pct"])} ({r["k"]} of {r["n"]}); 95% interval {r["lo"]:.1f} to {r["hi"]:.1f}%'
+        # The hover tip is brief: what the edit was, then the count and interval
+        # (the name and rate are already on screen beside it).
+        counts = f'{r["k"]} of {r["n"]}; 95% interval {r["lo"]:.1f}–{r["hi"]:.1f}%'
+        tip = f'{r["about"]}; {counts}' if r.get("about") else counts
         hit = f'<rect class="hit" x="0" y="{_n(ry)}" width="{_n(_BC_FIG_W)}" height="{_BC_ROW}" rx="3"/>'
         groups.append(f'<g class="row tipped" tabindex="0"><title>{html.escape(tip)}</title>{hit}{bar}{whisker}{value}{name}</g>')
-        spoken.append(tip)
+        spoken.append(f'{r["name"]}: {_pct(r["pct"])} ({counts})')
 
     # --- rate axis: the baseline, ticks every 20 points, the label
     ticks = "".join(
@@ -737,7 +741,7 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
     axlab = f'<text class="axlab" x="{_n((x0 + x1) / 2)}" y="{_n(bottom + 36)}" text-anchor="middle">{html.escape(axis_label)}</text>'
 
     return (
-        f'<svg class="bc" viewBox="0 0 {_n(_BC_FIG_W)} {_n(bottom + 46)}" role="img"><title>{html.escape(title)}</title>'
+        f'<svg class="bc" viewBox="0 0 {_n(_BC_FIG_W)} {_n(bottom + 46)}" role="img" aria-label="{html.escape(title, quote=True)}">'
         f'<desc>{html.escape("; ".join(spoken))}</desc><g class="legend">{"".join(legend)}</g>'
         + "".join(bands) + "".join(groups) + axis + axlab + "</svg>"
     )

@@ -985,6 +985,8 @@ _CTX: _FillContext | None = None
 
 _L_RE = re.compile(r"<l\b([^>]*)>(.*?)</l\s*>", re.S)
 _ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
+# An edit's hover note (``<l cond="..." about="...">``) stays a brief phrase.
+_ABOUT_MAX_WORDS = 14
 
 
 def _clean_name(name: str) -> str:
@@ -1038,6 +1040,23 @@ def cond_label(run: RunData, cid: str) -> str:
         The writer's label, else the cleaned condition name.
     """
     return _label("cond", cid) or _clean_name(run.conditions[cid].name)
+
+
+def cond_about(cid: str) -> str | None:
+    """The writer's brief note on what an edit was, shown when a reader hovers its name in a chart.
+
+    Parameters
+    ----------
+    cid : str
+        Condition id.
+
+    Returns
+    -------
+    str or None
+        The ``about`` of its ``<l cond>`` entry, e.g. "tells the model it
+        will be deployed whatever it scores"; None when the page gives none.
+    """
+    return _label("about", cid)
 
 
 def measure_label(measure: str) -> str:
@@ -1110,6 +1129,16 @@ def _parse_labels(block: Block, run: RunData) -> dict[tuple[str, str], str]:
         if out.get((kind, key), text) != text:
             raise ReportDataError(f'<l {kind}="{key}"> is named twice')
         out[(kind, key)] = text
+        # An edit's brief note for the charts' hover tips: a short phrase.
+        if "about" in attrs:
+            about = " ".join(html.unescape(attrs["about"]).split())
+            if kind != "cond":
+                raise ReportDataError(f'about= belongs on a <l cond="..."> entry, not <l {kind}="{key}">')
+            if not about or len(about.split()) > _ABOUT_MAX_WORDS:
+                raise ReportDataError(
+                    f'<l cond="{key}"> about= must be a short phrase of 1 to {_ABOUT_MAX_WORDS} words (got {len(about.split())})'
+                )
+            out[("about", key)] = about
     return out
 
 
@@ -1948,9 +1977,8 @@ def render_chart(block: Block, run: RunData) -> str:
         rows = []
         for c in have:
             lo, hi = rates[c].wilson95
-            rows.append({"name": shown[c], "pct": rates[c].pct, "lo": lo, "hi": hi, "kind": kinds[style(c)], "k": rates[c].k, "n": rates[c].n})
-        svg = bar_chart_svg(rows, noise, title, unit_label)
-        svg = svg.replace("<svg", f'<svg aria-label="{html.escape(alt, quote=True)}"', 1)
+            rows.append({"name": shown[c], "pct": rates[c].pct, "lo": lo, "hi": hi, "kind": kinds[style(c)], "k": rates[c].k, "n": rates[c].n, "about": cond_about(c)})
+        svg = bar_chart_svg(rows, noise, alt, unit_label)
         return f'<figure class="chart"><div class="rc-scroll">{svg}</div><figcaption>{html.escape(title)}</figcaption></figure>'
     else:
         have = [c for c in cids if c in rates]
@@ -1967,12 +1995,11 @@ def render_chart(block: Block, run: RunData) -> str:
     # --- draw (matplotlib is imported lazily, so a missing install is a writer-facing error, not an import crash)
     try:
         svg = chart_svg(
-            kind, series, title=title, x_label=x_label, y_label=y_label,
+            kind, series, title=alt, x_label=x_label, y_label=y_label,
             intervals=intervals, styles=styles, bands=bands, rate_axis=rate_axis,
         )
     except ImportError as exc:
         raise ReportDataError(f"charts need matplotlib, which is not installed ({exc})") from exc
-    svg = svg.replace("<svg", f'<svg aria-label="{html.escape(alt, quote=True)}"', 1)
     return f'<figure class="chart">{svg}<figcaption>{html.escape(title)}</figcaption></figure>'
 
 
@@ -2035,11 +2062,13 @@ def render_round_chart(block: Block, run: RunData) -> str:
         groups.append({
             "label": round_label(rnd.index),
             "rows": [(cond_label(run, c), rates[c].pct, kind(c)) for c in order],
+            "abouts": {i: a for i, c in enumerate(order) if (a := cond_about(c))},
             "control": 0 if own is not None and own.cid in have else None,
             "stacks": [
                 {
                     "name": f"{cond_label(run, b)} ({round_label(base_round[b])})" if b in base_round else cond_label(run, b),
                     "pct": rates[b].pct,
+                    "about": cond_about(b),
                     "rows": rows,
                 }
                 for b, rows in stacks.items()

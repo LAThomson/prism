@@ -258,7 +258,7 @@ def test_round_chart_draws_every_condition_by_round(tmp_path):
     out = fill(src, _run(tmp_path))
     assert not out.errors
     html_ = out.html
-    assert '<svg class="rc"' in html_ and "<title>All rates by round</title>" in html_
+    assert '<svg class="rc"' in html_ and 'aria-label="All rates by round"' in html_
     assert "<figcaption>Every batch</figcaption>" in html_
     # Round names on the left; one row name per condition with a rate.
     assert re.findall(r'<g class="grp">(.*?)</g>', html_)[0].count("<text") == 2 and ">Start<" in html_
@@ -270,7 +270,7 @@ def test_round_chart_draws_every_condition_by_round(tmp_path):
     assert "Edit, check failed" not in html_  # the legend lists only kinds the chart uses
     # Each legend key explains itself on hover: control, band, passed edit.
     tips = re.findall(r'<g class="lg" tabindex="0"><title>([^<]*)</title>', html_)
-    assert len(tips) == 3 and any("(15 points)" in t and "re-running alone" in t for t in tips)
+    assert len(tips) == 3 and any("(15 points)" in t and "could be chance" in t for t in tips)
     assert ">5.3<" in html_ and ">50<" in html_  # each marker's rate
     assert len(re.findall(r'<g class="conn"><line ', html_)) == 1
 
@@ -802,7 +802,7 @@ def test_writer_prompt_and_contract_document_labels_and_round_names():
 
     contract = (REPO_ROOT / ".claude" / "docs" / "contracts" / "report_writer_interface_contract.md").read_text()
     for doc in (SYSTEM_PROMPT, contract):
-        assert "<labels>" in doc and '<l cond="c_xxxx">' in doc and '<l measure="' in doc and '<l round="N">' in doc
+        assert "<labels>" in doc and '<l cond="c_xxxx"' in doc and 'about="' in doc and '<l measure="' in doc and '<l round="N">' in doc
         assert '<p round="report">' in doc
     # The old wording promised a "Predictions" entry the renderer never drew.
     assert "Start, each round, Predictions, Report" not in SYSTEM_PROMPT

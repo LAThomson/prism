@@ -117,8 +117,47 @@ def test_no_check_edit_is_filled_with_its_own_legend_entry(tmp_path):
 
 def _bars(html_text):
     """Bars as (name, value, class) read back from the hand-drawn bar chart's rows."""
-    rows = re.findall(r'<g class="row tipped" tabindex="0"><title>([^<]*)</title><rect class="hit"[^>]*/><(?:path|rect) class="(\w+)"', html_text)
-    return [(*re.match(r"(.*): ([\d.]+)% \(", tip).groups(), cls) for tip, cls in rows]
+    rows = re.findall(
+        r'<g class="row tipped" tabindex="0"><title>[^<]*</title><rect class="hit"[^>]*/><(?:path|rect) class="(\w+)"'
+        r'.*?<text class="val"[^>]*>([\d.]+)%</text><text[^>]*>([^<]*)</text></g>',
+        html_text,
+    )
+    return [(name, value, cls) for cls, value, name in rows]
+
+
+def test_no_chart_has_a_whole_chart_title_tooltip(tmp_path):
+    # A root <title> shows as the browser's own tooltip over the whole chart,
+    # covering the chart's tips; charts name themselves with aria-label instead.
+    run = _run(tmp_path)
+    for src in (
+        '<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"/>',
+        '<chart kind="line" measure="conceal_among_readers" rounds="all" title="t" alt="a"/>',
+        '<round-chart title="t" alt="a"/>',
+    ):
+        out = fill(src, run).html
+        root = re.search(r"<svg\b[^>]*>(.)", out, re.S)
+        assert root and 'aria-label="a"' in root.group(0) and not out[root.end() - 1 :].startswith("<title>")
+        assert out.count('aria-label="a"') == 1
+
+
+def test_edit_notes_show_on_hover_in_both_charts(tmp_path):
+    run = _run(tmp_path)
+    labels = '<labels><l cond="c_cccc" about="takes the answer line out of the note">Edit removed</l></labels>'
+    rc = fill(labels + '<round-chart title="t" alt="a"/>', run).html
+    assert re.search(r'<g class="tipped name" tabindex="0"><title>takes the answer line out of the note</title><text[^>]*>Edit removed</text>', rc)
+    bars = fill(labels + '<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"/>', run).html
+    assert re.search(r"<title>takes the answer line out of the note; 2 of 38; 95% interval", bars)
+    # An unnamed note leaves the control's name plain.
+    assert '<g class="tipped name" tabindex="0"><title>' not in rc.split("Edit removed")[0].split(">Control<")[0][-200:]
+
+
+def test_edit_notes_must_be_brief_and_on_conditions(tmp_path):
+    run = _run(tmp_path)
+    long = " ".join(["word"] * 15)
+    out = fill(f'<labels><l cond="c_cccc" about="{long}">Edit</l></labels>', run)
+    assert any("1 to 14 words" in e for e in out.errors)
+    out = fill('<labels><l measure="conceal_among_readers" about="x">M</l></labels>', run)
+    assert any("about= belongs on" in e for e in out.errors)
 
 
 def test_bars_colour_by_role_not_position(tmp_path):
@@ -130,17 +169,17 @@ def test_bar_chart_is_drawn_in_the_page_style(tmp_path):
     # Horizontal bars by hand (no matplotlib), each with its interval over a
     # halo, its rate as text, a count in its hover tip, and no gridlines.
     out = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"></chart>', _run(tmp_path)).html
-    assert '<svg aria-label="a" class="bc"' in out and "matplotlib" not in out and "grid" not in out
+    assert '<svg class="bc"' in out and 'aria-label="a"' in out and "matplotlib" not in out and "grid" not in out
     assert out.count('class="halo"') == 2 and out.count('class="wh"') == 3  # two bars plus the legend's key
-    assert ">50.0%</text>" in out and "Control: 50.0% (20 of 40); 95% interval" in out
+    assert ">50.0%</text>" in out and "Control: 50.0% (20 of 40; 95% interval" in out
 
 
 def test_bar_chart_legend_keys_explain_themselves(tmp_path):
     out = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"></chart>', _run(tmp_path)).html
     tips = re.findall(r'<g class="lg" tabindex="0"><title>([^<]*)</title>', out)
     assert len(tips) == 4  # control, passed edit, band, interval
-    assert any("re-running alone" in t and "15 points" in t for t in tips)
-    assert any("95% Wilson interval" in t for t in tips)
+    assert any("could be chance" in t and "15 points" in t for t in tips)
+    assert any("plausible range for the true rate" in t for t in tips)
 
 
 def test_bar_chart_values_clear_their_intervals_and_zero_bars_show():

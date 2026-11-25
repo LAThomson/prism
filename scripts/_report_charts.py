@@ -269,7 +269,7 @@ def chart_svg(
         rows and the labels columns; for ``hist`` the values are per-episode
         and the labels are ignored.
     title : str
-        Used as the SVG ``<title>`` (the page caption carries the visible one).
+        The SVG's accessible name (``aria-label``); the page caption carries the visible one.
     x_label, y_label : str
         Axis labels (may be empty).
     intervals : dict | None
@@ -327,4 +327,6 @@ def chart_svg(
     # matplotlib lays text out with DejaVu Sans metrics but the live text should
     # wear the page's UI font, like the hand-drawn charts beside it.
     svg = svg.replace("'DejaVu Sans'", "var(--f-ui)")
-    return svg.replace(">", f"><title>{html.escape(title)}</title>", 1)
+    # An aria-label, not a <title>: browsers show a <title> as a slow tooltip
+    # over the whole chart, covering the chart's own tips.
+    return svg.replace("<svg", f'<svg aria-label="{html.escape(title, quote=True)}"', 1)
