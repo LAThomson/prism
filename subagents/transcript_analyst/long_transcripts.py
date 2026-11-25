@@ -12,7 +12,9 @@ that live here:
 - the **miss-rate estimate**: how much behaviour a narrowed scan loses, from a
   per-condition sample of the episodes it called negative, and the effective
   recall that carries the loss into the scanner-adjusted bounds;
-- **timeline files** for quoted episodes, for the reports.
+- **timeline files** for quoted episodes, for the reports;
+- a **log-folder check** run before Scout reads a condition, since Scout
+  silently skips symlinked logs and finds nothing in a wrong path.
 
 Everything here is computation over values the Analyst already holds, with no
 Transect import: Transect needs newer Inspect versions than Prism's test suite
@@ -23,12 +25,13 @@ own environment. The statistics reuse `forensic_checks.wilson_ci`.
 from __future__ import annotations
 
 import json
+import os
 import re
 import statistics
 from collections.abc import Iterable
 from pathlib import Path
 
-from subagents.transcript_analyst.forensic_checks import wilson_ci
+from subagents.transcript_analyst.forensic_checks import is_inspect_log_name, wilson_ci
 
 # --- Defaults -----------------------------------------------------------------
 # Guidance thresholds for the auto decision (design §1). They are defaults for
@@ -381,6 +384,75 @@ def effective_recall(recall: float, rate: dict | None) -> float:
         ``ρ × (1 − upper bound of the miss rate)``.
     """
     return recall if rate is None else recall * (1 - rate["ci95"][1])
+
+
+# --- Log folders --------------------------------------------------------------
+# Scout lists a condition's logs through its subfolders, but skips a symlinked
+# log file and every log inside a symlinked folder, with no error (checked on
+# real logs in the pinned Transect environment). A folder of only linked logs
+# then scans as empty, and a folder with some linked logs scans as a smaller
+# condition without saying so. A symlinked top folder is fine: only links
+# below it are skipped.
+
+
+def _holds_logs(path: str) -> bool:
+    """Whether a folder (followed through links) holds any Inspect log."""
+    return any(any(is_inspect_log_name(f) for f in files) for _, _, files in os.walk(path, followlinks=True))
+
+
+def log_dir_problem(log_dir: str) -> str | None:
+    """Say what would make Scout read fewer logs from a folder than it holds.
+
+    Parameters
+    ----------
+    log_dir : str
+        One condition's log folder (or a single log file, which passes).
+
+    Returns
+    -------
+    str | None
+        None when Scout will see every log. Otherwise one sentence naming the
+        problem and the fix: the folder is missing, holds no Inspect logs, or
+        holds symlinked logs Scout would skip, e.g. ``"Scout skips symlinked
+        logs, so these under /x would be silently left out: a.eval, runs/.
+        Copy or hard-link them ..."``.
+    """
+    if not os.path.exists(log_dir):
+        return f"Log folder {log_dir} does not exist."
+    if os.path.isfile(log_dir):
+        return None
+
+    # --- Walk without following links, so linked logs are seen, not counted
+    found = 0
+    skipped: list[str] = []
+    for root, dirs, files in os.walk(log_dir):
+        for d in dirs:
+            path = os.path.join(root, d)
+            if os.path.islink(path) and _holds_logs(path):
+                skipped.append(os.path.relpath(path, log_dir) + "/")
+        for f in files:
+            if not is_inspect_log_name(f):
+                continue
+            path = os.path.join(root, f)
+            if os.path.islink(path):
+                skipped.append(os.path.relpath(path, log_dir))
+            else:
+                found += 1
+
+    # --- A partial read is worse than none, so linked logs come first
+    if skipped:
+        skipped.sort()
+        shown = ", ".join(skipped[:5]) + (f" and {len(skipped) - 5} more" if len(skipped) > 5 else "")
+        return (
+            f"Scout skips symlinked logs, so these under {log_dir} would be silently left out: {shown}. "
+            "Copy or hard-link them (ln without -s) into a real folder, then scan again."
+        )
+    if not found:
+        return (
+            f"No Inspect logs found in {log_dir} (looked for .eval files and timestamped .json logs, "
+            "in subfolders too). Check the path."
+        )
+    return None
 
 
 # --- Timelines ----------------------------------------------------------------

@@ -37,7 +37,7 @@ from transect.scanners.base import context_flush, eval_setup, human_intervention
 from transect.scanners.digests import digest_line, turn_digests
 from transect.scanners.helpers import orchestrator_turns, turn_message
 
-from subagents.transcript_analyst.long_transcripts import build_timeline, write_timeline
+from subagents.transcript_analyst.long_transcripts import build_timeline, log_dir_problem, write_timeline
 
 # --- Environment --------------------------------------------------------------
 # A commit, not a version range: the repo has no release tags, and a saved
@@ -77,6 +77,27 @@ def environment_pins() -> dict[str, str]:
 # --- Structural scan ----------------------------------------------------------
 
 
+def _require_logs(log_dir: str) -> None:
+    """Stop before Scout reads a folder it would read only part of, or none of.
+
+    Without this, a folder of symlinked logs scans as empty and Transect's
+    loader then fails with advice to rerun, which does not help.
+
+    Parameters
+    ----------
+    log_dir : str
+        One condition's log folder.
+
+    Returns
+    -------
+    None
+        Raises ValueError with `log_dir_problem`'s sentence instead.
+    """
+    problem = log_dir_problem(log_dir)
+    if problem:
+        raise ValueError(problem)
+
+
 def structural_scan(log_dir: str, scans_dir: str) -> Any:
     """Run Transect's free structural scanners over one condition's logs.
 
@@ -93,7 +114,14 @@ def structural_scan(log_dir: str, scans_dir: str) -> Any:
     transect.TransectResults
         Loaded from exactly this scan's location (never "latest in the
         parent", which can pick up another scan). No model calls, no report.
+
+    Raises
+    ------
+    ValueError
+        When Scout would read fewer logs than the folder holds: a missing
+        path, no logs, or symlinked logs it skips (`log_dir_problem`).
     """
+    _require_logs(log_dir)
     status = scan(
         scanners=[token_timeline(), context_flush(), human_intervention(), eval_setup()],
         transcripts=transcripts_from(log_dir),
@@ -302,7 +330,14 @@ def turn_index(
         covers messages 0-1 (the task, then the first tool call). A turn with
         no messages of its own (its output was not found and others hold its
         neighbours) has None bounds; `episode_table` counts these.
+
+    Raises
+    ------
+    ValueError
+        As `structural_scan`, when Scout would read fewer logs than the
+        folder holds.
     """
+    _require_logs(log_dir)
 
     async def read() -> list[dict]:
         rows: list[dict] = []

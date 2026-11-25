@@ -122,6 +122,8 @@ A rule is a function from one episode's turn-index rows to the set of turns to r
 
 ## The scan store
 
+Log folders must hold real files. Scout skips symlinked log files, and every log inside a symlinked folder, with no error, so a condition would scan as empty or silently smaller. `structural_scan` and `turn_index` refuse such a folder, and a missing or log-free one, with a message naming the files; copy or hard-link the logs (`ln` without `-s`) instead. Both log formats are read: `.eval`, and timestamped `.json` logs from older Inspect versions.
+
 Scout writes each scan to `<scans_dir>/scan_id=<id>/` (`<scanner>.parquet`, `_scan.json`, `_summary.json`, `_errors.jsonl`). `structural_scan` loads exactly the scan it ran. If you reload later, use `transect.load(<that scan_id directory>)`, **never** `load(<parent>)`, which picks the newest scan by modification time and can pick up another one. A finished scan can still hold per-transcript errors; `scan_exclusions` lists them. Every Transect call here runs single-process (`max_processes=1`): Transect notes crashes on large transcripts otherwise. Nothing starts a viewer or renders Transect's HTML report.
 
 Frames are not anonymised: they carry prompts and task text. Keep them under your artefacts directory.

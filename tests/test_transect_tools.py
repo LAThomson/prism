@@ -85,6 +85,14 @@ def long_logs(tmp_path_factory):
 # --- Structural scan ----------------------------------------------------------
 
 
+def test_structural_scan_refuses_a_folder_without_logs(tmp_path):
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(ValueError, match="No Inspect logs found"):
+        structural_scan(str(tmp_path / "empty"), str(tmp_path / "scans"))
+    with pytest.raises(ValueError, match="No Inspect logs found"):
+        turn_index(str(tmp_path / "empty"), "c")
+
+
 def test_structural_scan_and_episode_table(long_logs, tmp_path):
     res = structural_scan(str(long_logs / "cond_a"), str(tmp_path / "scans_a"))
     rows = episode_table(res, "cond_a")

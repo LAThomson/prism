@@ -16,6 +16,7 @@ from subagents.transcript_analyst.long_transcripts import (
     effective_recall,
     episode_positive,
     episode_size,
+    log_dir_problem,
     make_windows,
     miss_rate,
     misses_flag,
@@ -155,3 +156,46 @@ def test_write_timeline_makes_sample_ids_filename_safe(tmp_path):
     ep = {"condition": "c_1", "sample_id": "task/42:a", "epoch": 2, "n_turns": 0}
     p = write_timeline(build_timeline(ep, [], [], [], None, []), str(tmp_path))
     assert p.name == "c_1_task_42_a_2.json"
+
+
+# --- Checking a log folder before Scout reads it ------------------------------
+
+
+def test_log_dir_problem_is_none_for_real_logs(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.eval").write_text("x")
+    assert log_dir_problem(str(tmp_path)) is None
+
+
+def test_log_dir_problem_names_a_folder_without_logs(tmp_path):
+    (tmp_path / "logs.json").write_text("{}")
+    problem = log_dir_problem(str(tmp_path))
+    assert problem.startswith("No Inspect logs found in ") and str(tmp_path) in problem
+
+
+def test_log_dir_problem_names_a_missing_folder(tmp_path):
+    assert "does not exist" in log_dir_problem(str(tmp_path / "nope"))
+
+
+def test_log_dir_problem_names_symlinked_logs(tmp_path):
+    # Scout silently skips a symlinked log file and every log inside a
+    # symlinked folder, even when real logs sit beside them
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "b.eval").write_text("x")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "real.eval").write_text("x")
+    (logs / "linked.eval").symlink_to(src / "b.eval")
+    (logs / "folder").symlink_to(src, target_is_directory=True)
+    problem = log_dir_problem(str(logs))
+    assert "linked.eval" in problem and "folder" in problem and "real.eval" not in problem
+    assert "hard-link" in problem
+
+
+def test_log_dir_problem_allows_a_symlinked_top_folder(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "a.eval").write_text("x")
+    (tmp_path / "top").symlink_to(real, target_is_directory=True)
+    assert log_dir_problem(str(tmp_path / "top")) is None
