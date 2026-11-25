@@ -17,6 +17,10 @@
   --ok: #2f7d4f; --ok-bg: #e4f2e9; --amber: #9a6512; --amber-bg: #fbefd9; --null: #6b7381; --null-bg: #eceef2;
   --ctl-bg: #f4e9f3; --ctl-ink: #7b3a77; --ctl: #a2569d;
   --open-bg: #f2f4f8; --open-border: #7f8798; --open-inner: #ffffff; --axes-bg: #ffffff;
+  /* Category colours for figures with outcomes or series (validated slots 2-5 of
+     the data-viz reference palette, an order whose neighbours stay distinct
+     under colour-blindness); purple and blue stay reserved for control and edit. */
+  --cat1: #eb6834; --cat2: #1baf7a; --cat3: #eda100; --cat4: #e87ba4;
   --f-body: "Source Serif 4", Georgia, "Times New Roman", serif;
   --f-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --f-code: "IBM Plex Mono", ui-monospace, Menlo, monospace;
@@ -29,6 +33,7 @@
     --ok: #7fcf9c; --ok-bg: #1c3226; --amber: #e8b768; --amber-bg: #352a17; --null: #a3abb8; --null-bg: #262b33;
     --ctl-bg: #34233a; --ctl-ink: #e5b5e1; --ctl: #c784c2;
     --open-bg: #252b35; --open-border: #77808f; --open-inner: #171a20; --axes-bg: #1b1f26;
+    --cat1: #d95926; --cat2: #199e70; --cat3: #c98500; --cat4: #d55181;
     color-scheme: dark;
   }
 }
@@ -38,6 +43,7 @@
   --ok: #7fcf9c; --ok-bg: #1c3226; --amber: #e8b768; --amber-bg: #352a17; --null: #a3abb8; --null-bg: #262b33;
   --ctl-bg: #34233a; --ctl-ink: #e5b5e1; --ctl: #c784c2;
   --open-bg: #252b35; --open-border: #77808f; --open-inner: #171a20; --axes-bg: #1b1f26;
+  --cat1: #d95926; --cat2: #199e70; --cat3: #c98500; --cat4: #d55181;
   color-scheme: dark;
 }
 
@@ -273,7 +279,45 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 .rc text { font-size: 12px; }
 /* Full width on a desktop; on a phone it keeps a readable size and scrolls sideways, as tables do */
 .rc-scroll { overflow-x: auto; min-width: 0; }
-.rc-scroll > svg.rc, .rc-scroll > svg.bc { min-width: 470px; }
+.rc-scroll > svg.rc, .rc-scroll > svg.bc, .rc-scroll > svg.fig { min-width: 470px; }
+/* The figure kinds drawn by _report_fig_*.py share one set of rules. */
+.fig { font-family: var(--f-ui); }
+.fig text { font-size: 12px; fill: var(--ink); }
+.fig .lgd text { font-size: 11.5px; fill: var(--ink-2); }
+.fig .head { font-size: 11.5px; font-weight: 600; fill: var(--ink-2); }
+.fig .sub { font-size: 11px; fill: var(--ink-3); }
+.fig .axis line { stroke: var(--ink-3); stroke-width: 1; }
+.fig .axis text { font-size: 11px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.fig .axlab { font-size: 11.5px; fill: var(--ink-2); }
+.fig .grid line { stroke: var(--rule); stroke-width: 1; }
+.fig .zebra { fill: color-mix(in srgb, var(--ink) 3.5%, transparent); }
+.fig .panel { fill: var(--axes-bg); stroke: var(--rule); stroke-width: 1; }
+.fig .band { fill: var(--null); opacity: 0.18; }
+.fig .ref { stroke: var(--ctl); stroke-width: 1.2; stroke-dasharray: 3 2.5; }
+.fig .zero { stroke: var(--ink-2); stroke-width: 1; }
+.fig .conn { stroke: var(--ink-3); stroke-width: 1; fill: none; }
+/* Condition roles, as the round chart draws them (a no-check or no-record edit is grey there too). */
+.fig .ctl { fill: var(--ctl); } .fig .pass { fill: var(--accent); } .fig .nocheck, .fig .norecord { fill: var(--null); }
+.fig .fail { fill: var(--axes-bg); stroke: var(--accent); stroke-width: 1.5; }
+.fig .open { fill: var(--axes-bg); stroke: var(--ink-2); stroke-width: 1.5; }
+.fig .filled { fill: var(--ink-2); }
+.fig .iv .halo { stroke: var(--axes-bg); stroke-width: 4.5; stroke-linecap: round; fill: none; }
+.fig .iv .wh { stroke: var(--ink-2); stroke-width: 1.4; stroke-linecap: round; fill: none; }
+.fig .val { font-size: 11px; fill: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; paint-order: stroke; stroke: var(--axes-bg); stroke-width: 3px; stroke-linejoin: round; }
+.fig .inval { font-size: 11px; font-weight: 600; fill: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
+.fig .cat1 { fill: var(--cat1); } .fig .cat2 { fill: var(--cat2); } .fig .cat3 { fill: var(--cat3); } .fig .cat4 { fill: var(--cat4); }
+.fig .cat5 { fill: var(--null); }
+.fig .line1 { stroke: var(--accent); fill: var(--accent); } .fig .line2 { stroke: var(--cat1); fill: var(--cat1); } .fig .line3 { stroke: var(--cat2); fill: var(--cat2); }
+.fig line.line1, .fig line.line2, .fig line.line3, .fig path.line1, .fig path.line2, .fig path.line3 { fill: none; stroke-width: 2; }
+.fig .ribbon { opacity: 0.14; stroke: none; }
+.fig .dot { fill: var(--accent); fill-opacity: 0.55; }
+.fig .dot.ctl { fill: var(--ctl); }
+.fig .box { fill: none; stroke: var(--ink); stroke-width: 1.4; }
+.fig .med { stroke: var(--ink); stroke-width: 2.2; }
+.fig .hit { fill: transparent; }
+.fig .tipped:hover .hit, .fig .tipped:focus-visible .hit { fill: color-mix(in srgb, var(--ink) 6%, transparent); }
+.fig .tipped:focus-visible .hit { stroke: var(--accent); stroke-width: 1.5; }
+.fig .tipped.name:hover text, .fig .tipped.name:focus-visible text { fill: var(--accent); }
 .rc .ax-bg, .rc .legend .box { fill: var(--axes-bg); }
 .rc .legend .box { stroke: var(--rule); }
 .rc .legend text { font-size: 11px; }
