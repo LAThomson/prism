@@ -684,6 +684,39 @@ def _diff_spans(old: str, new: str) -> str:
     return "<br>…<br>".join(parts)
 
 
+def _before_dir(run: RunData, cond: Condition) -> Path | None:
+    """The environment an edit's wording is shown against.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cond : Condition
+        An edited condition.
+
+    Returns
+    -------
+    Path or None
+        In order: the environment of the earlier edit it was stacked on (its
+        verdict's ``compared_with``), so only this edit's own change shows;
+        the round's ``base/`` folder; the round's control's environment (an
+        unmodified copy, for runs that keep no ``base/``); else None.
+    """
+    if cond.env_dir is None:
+        return None
+    verdict = run.verdicts.get(cond.cid)
+    if verdict is not None and verdict.compared_with:
+        stacked = run.conditions[verdict.compared_with].env_dir
+        if stacked is not None and stacked.is_dir():
+            return stacked
+    if (cond.env_dir.parent / "base").is_dir():
+        return cond.env_dir.parent / "base"
+    ctl = _control_for(run, cond)
+    if ctl is not None and ctl.env_dir is not None and ctl.env_dir.is_dir():
+        return ctl.env_dir
+    return None
+
+
 def _draft_diff(run: RunData, cid: str) -> str:
     """Fallback: the newest ``requests/drafts`` diff file naming the condition.
 
@@ -728,7 +761,7 @@ def render_edit_text(block: Block, run: RunData) -> str:
     """
     (cid,) = _need(block, "cond")
     cond = _condition(run, cid)
-    base = cond.env_dir.parent / "base" if cond.env_dir else None
+    base = _before_dir(run, cond)
     if base is None or not base.is_dir():
         return f'<div class="diff vdiff">{_draft_diff(run, cid)}</div>'
     old, new = _tree_files(base), _tree_files(cond.env_dir)
@@ -1676,7 +1709,7 @@ def _wording(run: RunData, cond: Condition, find: str | None = None) -> tuple[st
     ReportDataError
         ``find`` is in none of the condition's changes.
     """
-    base = cond.env_dir.parent / "base" if cond.env_dir else None
+    base = _before_dir(run, cond)
     if base is None or not base.is_dir():
         return "–", "–"
     old, new = _tree_files(base), _tree_files(cond.env_dir)

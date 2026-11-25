@@ -768,6 +768,16 @@ def test_round_chart_joins_a_stacked_edit_to_its_background(tmp_path):
     assert 'x1="313" x2="313"' in conns and conns.count("<line") == 2 and 'x1="385"' not in conns
 
 
+def test_edit_text_without_base_folder_compares_with_the_rounds_control(tmp_path):
+    import shutil
+
+    run_dir = make_investigation(tmp_path)
+    shutil.rmtree(run_dir / "iterations/01_round1/base")  # newer runs keep no base/
+    run = load_run(run_dir, spend_json={})
+    out = fill('<edit-text cond="c_cccc"/><edits-table/>', run)
+    assert not out.errors and 'class="diff vdiff"' in out.html and "<td>–</td>" not in out.html
+
+
 def test_writer_prompt_and_contract_document_labels_and_round_names():
     """The writer must be told exactly what the renderers accept for names and rounds."""
     from conftest import REPO_ROOT
