@@ -82,7 +82,9 @@ money without changing the eval.
     compaction (an instruction lost in a summary, say), the switch is used for
     that variant only. The baseline stays unmodified, with no overrides.
 - **Availability (my call).**
-  - Inspect's `react()` and `basic_agent()`: a one-argument edit.
+  - Inspect's `react()`: a one-argument edit. (`basic_agent()` silently
+    ignores `compaction=`, found in the final review; it needs migrating to
+    `react()`, a scope question like a custom loop.)
   - A custom agent loop: possible through Inspect's compaction handler, but a
     bigger edit. The lead raises that with the user as a scope question
     rather than improvising.
@@ -95,7 +97,7 @@ money without changing the eval.
   *Context-Overflow* (episodes stopped because the context was full). Both are
   counts of transcript shape, in keeping with the Executor's no-judgement rule.
 - **Inspect reference.** A how-to section: the two parameters, how to wire
-  them into `react()` or `basic_agent()`, the strategies in a line each, and
+  them into `react()`, the strategies in a line each, and
   the forensics rule.
 - **Lead docs.**
   - Orchestrator: the three triggers, a *Compaction* line in the Agreed Scope

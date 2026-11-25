@@ -51,9 +51,9 @@ A short narrative describing what the eval measures and how, followed by a table
 
 For large environments where full cataloguing is impractical, prioritise files on the prompt → task → scoring path and note any deprioritised directories explicitly. Do not silently skip files.
 
-End the summary with one **Agent and compaction** line, which the orchestrator needs before agreeing any compaction setting (`inspect_reference.md §Compaction switch`):
+End the summary with one **Agent and compaction** line, which the orchestrator uses to confirm that an agreed compaction setting can be added (`inspect_reference.md §Compaction switch`):
 - the agent the eval runs: `react`, `basic_agent`, or a custom loop, with file and line;
-- whether it already sets `compaction=`, and to what;
+- whether it already compacts, and how: a `compaction=` on `react` counts, but one on `basic_agent` is silently ignored and does not;
 - the Inspect version installed in the eval's environment.
 
 ### Pipeline Model

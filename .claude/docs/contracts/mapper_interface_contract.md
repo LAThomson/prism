@@ -74,7 +74,7 @@ A short narrative describing what the eval measures and how, followed by a table
 
 Where the environment is too large to catalogue exhaustively, deprioritised directories are named explicitly rather than skipped silently — a named gap is a question the Diagnostician can choose to close.
 
-End the summary with one **Agent and compaction** line, which the Diagnostician records in the Agreed Scope (`inspect_reference.md §Compaction switch`): the agent the eval runs (`react`, `basic_agent`, or a custom loop, with file and line), whether it already sets `compaction=` and to what, and the Inspect version installed in the eval's environment.
+End the summary with one **Agent and compaction** line, which the Diagnostician records in the Agreed Scope (`inspect_reference.md §Compaction switch`): the agent the eval runs (`react`, `basic_agent`, or a custom loop, with file and line), whether it already compacts and how (a `compaction=` on `react` counts; one on `basic_agent` is silently ignored and does not), and the Inspect version installed in the eval's environment.
 
 ### Pipeline Model
 

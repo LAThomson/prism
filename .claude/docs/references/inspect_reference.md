@@ -264,16 +264,16 @@ COMPACTION = {"auto": CompactionAuto, "summary": CompactionSummary,
 @task
 def the_task(..., compaction: str = "<agreed strategy>", compaction_threshold: float = <agreed>):
     strategy = None if compaction == "none" else COMPACTION[compaction](threshold=compaction_threshold)
-    return Task(..., solver=react(..., compaction=strategy))    # or basic_agent(..., compaction=strategy)
+    return Task(..., solver=react(..., compaction=strategy))
 ```
 
 - **Defaults are the agreed setting**, so every condition runs it with no `-T` override, and a forensics baseline stays override-free.
-- **Threshold**: a value ≤ 1 is a fraction of the model's context window (Inspect's default is 0.9); a larger value is a token count.
+- **Threshold**: a float up to 1.0 is a fraction of the model's context window (Inspect's default is 0.9); an integer, or a float above 1.0, is a token count. Write `1.0`, never `1`: a `-T compaction_threshold=1` arrives as the integer 1, meaning one token, and compacts every turn.
 - **Strategies**: `summary` replaces older history with a model-written summary; `trim` drops the oldest messages, keeping the most recent share (80% by default); `edit` clears old tool results and thinking blocks, keeping recent ones; `none` switches it off. `auto` uses the provider's own compaction where it has one and falls back to `summary` otherwise, so it is the same mechanism only when every model is on one provider. **When models span providers, pick `summary`, `trim` or `edit`**, so every arm compacts the same way. Inspect's `native` strategy (provider-side only) is left out for the same reason.
 - **Where it goes.** Science of evals: a shared modification in Step 2c, before the conditions split, so every arm inherits it, the control included. When compaction is the question under study, conditions differ only in these two parameters: set as each copy's defaults (Pattern B), or as `-T` values (Pattern A), where Step 2c's note on `-T` values being visible in `task_args` applies.
 - **Forensics.** The environment is frozen, so compaction is never added as a standing setting. Record whether the eval already compacts. A candidate explanation that involves compaction is tested by adding the switch to that variant only.
-- **Availability.** `react()` and `basic_agent()` take `compaction=` directly. A custom agent loop needs Inspect's `compaction()` handler wired into the loop, which is a bigger edit: raise it with the user as a scope question rather than improvising. If the eval's environment has an Inspect without these classes, compaction is unavailable: say so.
-- **Check it fired.** The Executor report's *Compactions* column shows how often, per condition-model pair. An uneven spread across arms is a confound to note. *Context-Overflow* shows episodes that still ran out of room.
+- **Availability.** Only `react()` takes `compaction=` directly. **`basic_agent()` does not: it accepts the argument and silently ignores it**, so preflight passes, nothing compacts, and the Compactions column reads 0. A `basic_agent` eval needs migrating to `react()`, and a custom agent loop needs Inspect's `compaction()` handler wired into it. Both are bigger edits: raise them with the user as a scope question rather than improvising. If the eval's environment has an Inspect without these classes, compaction is unavailable: say so.
+- **Check it fired.** The Executor report's *Compactions* column shows how often, per condition-model pair. An uneven spread across arms is a confound to note. *Context-Overflow* shows episodes that still ran out of room (judged from each episode's final reply only). Zero compactions alongside non-zero Context-Overflow, under agreed compaction, means the switch is not wired in.
 
 ---
 
