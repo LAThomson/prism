@@ -85,6 +85,12 @@ The user presents a research question. The orchestrator helps articulate it as t
    - Whether to skip preflight validation
    - Parallelism preferences (`max_parallel` — how many eval runs to execute concurrently; if unset, the batch runner sizes it automatically from the machine and its other runs)
    - Any other Inspect CLI overrides
+   - Compaction: off unless agreed. Suggest it only for one of three reasons:
+     - episodes overflow the context window (a non-zero *Context-Overflow* count in the headroom survey or a pilot), so the eval measures the window rather than the behaviour;
+     - the eval stands in for deployed long-horizon agents, which compact;
+     - compaction is itself the question (whether an instruction survives a summary, say).
+
+     Never suggest it to save cost: fewer full-length samples does that without changing the eval. Agree the strategy and threshold. The Explorer's *Agent and compaction* line (Step 2b) confirms it can be added; if it cannot, raise that with the user rather than improvising. The edit follows `inspect_reference.md §Compaction switch`.
 
    **Do not read determinism off the task's configuration.** `temperature=0` and `seed` are silently no-ops on Anthropic endpoints and on most routed providers, so a task that declares itself deterministic still has run-to-run spread. Determinism is established empirically or not at all; the noise-floor rule in Step 2j says how. If the eval's own design leans on determinism (a fixed-seed shuffle, a cached solver), record that as a scoping fact rather than an assumption to inherit.
 
@@ -201,6 +207,8 @@ This is entirely the orchestrator's work. No sub-agent handles this.
    - **Separate task files** (Pattern B): create a copy of the task file — or of the whole environment — for each condition, applying the relevant diffs to each copy. Name each by the condition's id (e.g., `c_8b21/task.py`, `c_3f9a/task.py`), the control's included, so every arm's `task_file` in the log header has the same shape and none is singled out as the unprefixed original.
    - **Model variation only** (Pattern C): no file modifications needed beyond any shared setup.
 
+   **An agreed compaction setting is a shared modification** (`inspect_reference.md §Compaction switch`): add the switch, with the agreed defaults, before the conditions split, so every arm compacts identically, the control included. When compaction is the question under study, it is the manipulation instead: conditions differ only in the switch's two parameters, set as each copy's defaults (Pattern B) or as `-T` values (Pattern A, with the leak above).
+
 3. **Verify the modifications.** Read each modified file back and confirm the changes match the Explorer's diffs. This catches copy/paste errors and merge conflicts.
 
 4. **Handle cross-file dependencies.** Apply all coordinated changes flagged by the Explorer (Step 2b, item 6).
@@ -292,6 +300,8 @@ The report structure is defined in `executor_interface_contract.md §Report Form
 6. **Read Transcript Termination Metadata.** Per-pair counts of transcripts with no assistant messages, limit hits, and error terminations. Before delegating to the Analyst:
    - If a condition has many empty (no-assistant-msg) transcripts, the Analyst will have little behavioural signal to scan. Note it in the Analyst's `execution_notes` (item 7).
    - If limit hits or error terminations differ markedly between conditions, this is a form of differential attrition — flag it as a potential confound.
+   - *Compactions* should be zero unless the Agreed Scope sets compaction. When it does, a markedly uneven count across arms that were meant to compact identically is a confound to flag in the same way.
+   - A non-zero *Context-Overflow* count without agreed compaction means episodes ran out of room before finishing. That is a scope question for Step 2j (compaction is strategic, below), never something to fix by quietly adding compaction.
    - These counts describe transcript *shape*, not *quality*. A transcript with assistant messages, no limit hit, and no termination error is unremarkable here regardless of whether its content looks strange — content judgement is the Analyst's job.
 
 7. **Communicate retry flags and attrition to the Analyst — in `execution_notes`.** Sample-Level Retries and sample-level errors represent populations the Analyst must reason about, and the Analyst cannot recover them from transcripts alone. When you construct the Analyst's request in Step 2g, put them in its optional `execution_notes` field (a string or a list of strings; the Analyst reads it as data-quality context, never hypothesis context):
@@ -473,6 +483,7 @@ Indicative classification examples (scope-dependent; not exhaustive):
 | Add models outside the agreed set | Strategic |
 | Exceed the agreed iteration cap or budget | Strategic |
 | Investigate a confound that requires fundamentally different conditions | Strategic |
+| Add, remove or change compaction | Strategic |
 
 When in doubt, default to consulting (existing principle).
 
@@ -592,6 +603,7 @@ The orchestrator maintains `INVESTIGATION-LOG.md` at the investigation root (`in
 - Model routes: <per model: direct | openrouter pinned to <slug> (<quantization>) | openrouter unpinned — with the one-line rationale. Resolved once in Phase 1 and reused for every iteration; note any mid-investigation change and which iterations it affected>
 - Eval environment: <path>
 - Execution parameters: <details>
+- Compaction: <off | strategy, threshold — reason (overflow | deployment realism | under study)>
 - Budget: <spend cap, iteration cap; cost basis observed via `scripts/spend.py`>
 - Prism version: <the line `uv run --no-project python scripts/prism_version.py` prints, verbatim>
 

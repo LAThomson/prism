@@ -46,6 +46,8 @@ Write the explanandum in explicit **"X rather than Y"** form and record it in th
 
 The eval environment and the target model are **fixed at Phase 0 for the whole investigation**. The baseline is measured once at 1c and never re-measured; every variant is a perturbation *of* that frozen baseline (3a's comparator convention says which arm a given contrast is drawn against). If either the environment or the model changes, the investigation ends and its report says so — a new investigation starts rather than the baseline being re-measured. There is no baseline-drift policy to negotiate: a forensic investigation is about one episode in one setting.
 
+**Compaction is part of the frozen setting.** Record whether the environment already compacts (the Mapper's *Agent and compaction* line) and never add compaction as a standing setting: it would change the setting the episode happened in. A candidate explanation that involves compaction (an instruction lost in a summary, say) is tested by adding the switch from `inspect_reference.md §Compaction switch` to that variant alone. The baseline and the concurrent control stay unmodified, with no overrides.
+
 ### Routing
 
 Every model needs a *route* — how requests physically reach it — decided once and recorded in the Agreed Scope. OpenRouter resolves one model id to one of several upstream providers that differ in quantization, honoured sampling parameters and context limits; if arms land on different upstreams, provider is confounded with condition, invisibly, since the log records what was *requested*. Resolve each model to the first applicable tier:
@@ -494,6 +496,7 @@ variant may make them testable. Not rankable.>
 - Explanandum: <the behaviour, in "X rather than Y" contrast form>
 - Reference episode: <path to original transcript>  |  Sample id: <id>
 - Eval environment: <path> — FROZEN for this investigation
+- Compaction: <none | already in environment: strategy, threshold>
 - Models: <list> — FROZEN  |  Model routes: <per model: tier, provider pin>
 - Critic model + route: <model, family, route, and cost rationale for the pick>
 - Budget: <iteration cap, resample n, samples/variant, variants/iteration, tested-tier k, spend cap, Phase 4 reserve>
