@@ -28,11 +28,11 @@ or import the functions from a script written to the artefacts directory.
 
 from __future__ import annotations
 
-import glob
 import hashlib
 import json
 import math
 import os
+import re
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
@@ -504,12 +504,56 @@ _SPANS: dict[str, Callable[[Any], tuple[str, str]]] = {
 }
 
 
+# Inspect's own test for a log file (`inspect_ai.log._file.is_log_file`): any
+# `.eval`, but a `.json` only when its name starts with a full timestamp, since
+# a log folder can hold other JSON (Inspect's `logs.json` manifest, a viewer's
+# `listing.json`). Scout lists logs the same way, so every Analyst step sees
+# the same set.
+_JSON_LOG_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}[:-]\d{2}[:-]\d{2}.*\.json$")
+
+
+def is_inspect_log_name(name: str) -> bool:
+    """Whether a file name is one Inspect would list as a log.
+
+    Parameters
+    ----------
+    name : str
+        A bare file name, e.g. ``"2026-01-01T10-00-00_task_abc.json"``.
+
+    Returns
+    -------
+    bool
+        True for any ``.eval``, and for a ``.json`` whose name starts with an
+        ISO timestamp; ``logs.json`` is False.
+    """
+    return name.endswith(".eval") or _JSON_LOG_NAME.match(name) is not None
+
+
+def inspect_log_files(log_path: str) -> list[str]:
+    """The Inspect log files in one folder, or the one file given.
+
+    Parameters
+    ----------
+    log_path : str
+        A log file (returned as given, whatever its name) or a folder, whose
+        own logs are listed; subfolders are not searched.
+
+    Returns
+    -------
+    list[str]
+        Paths sorted by name, both formats: ``.eval`` (current Inspect) and
+        timestamped ``.json`` (older Inspect, or ``log_format="json"``).
+    """
+    if not os.path.isdir(log_path):
+        return [log_path]
+    return sorted(os.path.join(log_path, n) for n in os.listdir(log_path) if is_inspect_log_name(n))
+
+
 def _iter_samples(log_path: str) -> Iterable[Any]:
-    """Yield samples from one `.eval` file or every `.eval` in a directory."""
+    """Yield samples from one log file or every log in a directory."""
     from inspect_ai.log import read_eval_log  # lazy: statistics need no inspect_ai
 
-    files = sorted(glob.glob(os.path.join(log_path, "*.eval"))) if os.path.isdir(log_path) else [log_path]
-    for f in files:
+    for f in inspect_log_files(log_path):
         log = read_eval_log(f)
         for s in log.samples or []:
             yield s
@@ -530,7 +574,8 @@ def extraction_provenance(
     Parameters
     ----------
     log_path : str
-        One `.eval` file or a directory of them (one condition).
+        One Inspect log file or a directory of them (one condition), in
+        either format (`inspect_log_files`).
     span : str | callable
         Which artefact was graded: ``"last_assistant"``, ``"assistant_tool_calls"``,
         ``"score_answer"``, or a callable ``sample -> (label, text)`` for a

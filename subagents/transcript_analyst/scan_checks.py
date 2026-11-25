@@ -47,7 +47,8 @@ A JSON file::
       ]
     }
 
-- ``transcripts``: condition label to a log directory or one ``.eval`` file.
+- ``transcripts``: condition label to a log directory or one log file
+  (``.eval``, or a timestamped ``.json`` from older Inspect).
   Only logs whose status is ``success`` are read; samples with an error are
   skipped and counted.
 - ``scanner`` / ``validator``: an Inspect model string, optionally with
@@ -101,7 +102,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import glob
 import hashlib
 import importlib.util
 import json
@@ -118,7 +118,7 @@ from typing import Any, Callable
 # The statistics live beside this file; import them whether this runs as a
 # script from an installed target (symlinked) or as a package module.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from forensic_checks import floor_ceiling_marker, validation_metrics, wilson_ci  # noqa: E402
+from forensic_checks import floor_ceiling_marker, inspect_log_files, validation_metrics, wilson_ci  # noqa: E402
 
 # --- Defaults -------------------------------------------------------------------
 
@@ -198,7 +198,7 @@ def load_spec(path: str) -> tuple[dict[str, Any], list[str]]:
     problems: list[str] = []
 
     if not isinstance(spec.get("transcripts"), dict) or not spec["transcripts"]:
-        problems.append("transcripts must map each condition label to a log directory or .eval file")
+        problems.append("transcripts must map each condition label to a log directory or log file")
     else:
         for cond, src in spec["transcripts"].items():
             if not os.path.exists(src):
@@ -405,7 +405,7 @@ def load_episodes(spec: dict[str, Any], limit: int | None = None) -> tuple[list[
     episodes: list[Episode] = []
     left_out: dict[str, Any] = {"skipped_logs": [], "errored_samples": {}, "duplicates": {}}
     for cond, src in spec["transcripts"].items():
-        files = sorted(glob.glob(os.path.join(src, "*.eval")), key=os.path.getmtime) if os.path.isdir(src) else [src]
+        files = sorted(inspect_log_files(src), key=os.path.getmtime)
         by_key: dict[str, Episode] = {}
         errored = dupes = 0
         for f in reversed(files):  # newest first, so a retried pair's latest log wins

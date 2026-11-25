@@ -11,8 +11,10 @@ import pytest
 from subagents.transcript_analyst.forensic_checks import (
     check_scorability,
     cohens_kappa,
+    extraction_provenance,
     floor_ceiling_marker,
     format_precision_audit,
+    inspect_log_files,
     phi_coefficient,
     precision_audit,
     validation_metrics,
@@ -204,3 +206,27 @@ def test_precision_drift_uses_the_interval_not_the_point():
     assert audit["condition_A"]["drift"] is False
     # 30/40 = 0.75 has an upper bound of 0.86: drift.
     assert precision_audit(0.95, {"condition_A": (40, 30)})["condition_A"]["drift"] is True
+
+
+# --- Which files count as Inspect logs ----------------------------------------
+
+
+def test_inspect_log_files_takes_eval_and_timestamped_json(tmp_path):
+    for name in ["a.eval", "2026-01-01T10-00-00_task_abc.json", "logs.json", "notes.txt"]:
+        (tmp_path / name).write_text("x")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.eval").write_text("x")
+    # Inspect's own rule: any .eval; a .json only with a timestamped name
+    # (logs.json is Inspect's folder manifest). Subfolders are not searched.
+    assert inspect_log_files(str(tmp_path)) == [
+        str(tmp_path / "2026-01-01T10-00-00_task_abc.json"),
+        str(tmp_path / "a.eval"),
+    ]
+    assert inspect_log_files(str(tmp_path / "logs.json")) == [str(tmp_path / "logs.json")]
+
+
+def test_extraction_provenance_reads_json_logs(tmp_path):
+    from tests.conftest import write_fixture_log
+
+    write_fixture_log(str(tmp_path / "2026-01-01T10-00-00_fixture_t1.json"), epochs=3)
+    assert extraction_provenance(str(tmp_path))["samples"] == 3

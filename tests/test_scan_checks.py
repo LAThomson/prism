@@ -298,6 +298,21 @@ def test_views_render_what_each_promises(tmp_path, tool_log):
     assert shown.startswith("# c/t1/1  (check A, view assistant)") and "[tool call] look" in shown
 
 
+def test_json_logs_are_read_like_eval_logs(tmp_path):
+    # Logs from older Inspect versions, or written with log_format="json"
+    samples = [Sample(input=f"task {i}", id=f"j{i}") for i in range(3)]
+    inspect_eval(Task(dataset=samples, solver=[generate()]), model="mockllm/model",
+                 log_dir=str(tmp_path / "logs"), log_format="json", display="none")
+    spec = {"transcripts": {"c": str(tmp_path / "logs")}, "checks": [{"id": "F", "question": "q", "view": "final"}],
+            "scanner": {"model": "anthropic/x"}, "validator": {"model": "openai/y"}}
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps(spec))
+    loaded, problems = sc.load_spec(str(path))
+    assert not problems
+    episodes, _ = sc.load_episodes(loaded)
+    assert sorted(e.key for e in episodes) == ["c/j0/1", "c/j1/1", "c/j2/1"]
+
+
 def test_an_episode_too_long_to_send_is_counted_not_sent(tmp_path, logs):
     spec, _ = _spec(tmp_path, logs, max_chars=10)
     scanner = FakeModel()
