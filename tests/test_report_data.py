@@ -94,6 +94,16 @@ def test_verdict_measure_missing_from_rates_is_error(tmp_path):
         load_run(inv)
 
 
+def test_verdict_compared_with_must_name_another_known_condition(tmp_path):
+    inv = make_investigation(tmp_path)
+    _set_verdict(inv, compared_with="c_aaaa")
+    assert load_run(inv).verdicts["c_cccc"].compared_with == "c_aaaa"
+    for bad in ("c_zzzz", "c_cccc"):
+        _set_verdict(inv, compared_with=bad)
+        with pytest.raises(ReportDataError, match="compared with unknown condition"):
+            load_run(inv)
+
+
 def test_load_run_without_records_is_fallback(tmp_path):
     run = load_run(make_investigation(tmp_path, records=False))
     assert run.has_records is False and run.rates == {} and run.verdicts == {}

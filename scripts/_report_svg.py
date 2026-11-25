@@ -348,7 +348,9 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
         One per round, in order: ``{"label": "Round 1", "rows": [(name, pct,
         kind), ...], "control": i or None}``, where ``kind`` is ``control``,
         ``pass``, ``fail``, ``nocheck`` or ``norecord`` and ``control`` is the
-        index of the row the round's edits are compared against.
+        index of the row the round's edits are compared against. An optional
+        ``"joins": {row index: pct}`` joins an edit to another rate instead
+        (an earlier edit it was stacked on), marked by a short tick there.
     noise : float or None
         The band's half-width in points; ``None`` draws no bands.
     title : str
@@ -422,8 +424,16 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
                 bands.append(
                     f'<rect class="band" x="{_n(lo)}" y="{_n(ys[0] - 8)}" width="{_n(hi - lo)}" height="{_n(ys[-1] - ys[0] + 16)}"/>'
                 )
-            for i in edits:
-                conns.append(f'<line x1="{_n(x(c))}" x2="{_n(x(g["rows"][i][1]))}" y1="{_n(ys[i])}" y2="{_n(ys[i])}"/>')
+        joins = g.get("joins", {})
+        for i in edits:
+            if i in joins:
+                o = x(joins[i])
+                conns.append(f'<line x1="{_n(o)}" x2="{_n(o)}" y1="{_n(ys[i] - 4)}" y2="{_n(ys[i] + 4)}"/>')
+            elif ci is None:
+                continue
+            else:
+                o = x(g["rows"][ci][1])
+            conns.append(f'<line x1="{_n(o)}" x2="{_n(x(g["rows"][i][1]))}" y1="{_n(ys[i])}" y2="{_n(ys[i])}"/>')
         for (name, pct, kind), ry in zip(g["rows"], ys):
             mx = x(pct)
             marks.append(_rc_marker(kind, mx, ry))

@@ -14,7 +14,7 @@ An absolute path to the investigation directory (`investigations/<name>`). Must 
 
 ### Digest path (required)
 
-An absolute path to the run digest, a JSON file the builder wrote: conditions with real names and roles, rates, verdicts, the noise band, cost, sample ids, and a `has_records` flag. **The agent embeds its content in the prompt.** This is how the Writer learns which condition is which: it never reads the condition label map or the verdict records, which are denied to it.
+An absolute path to the run digest, a JSON file the builder wrote: conditions with real names and roles, rates, verdicts (each edit's `compared_with` names the earlier edit it was built on and is measured against, when that is not its round's control; the page's plots and figures for it use that comparison), the noise band, cost, sample ids, and a `has_records` flag. **The agent embeds its content in the prompt.** This is how the Writer learns which condition is which: it never reads the condition label map or the verdict records, which are denied to it.
 
 ### Example path (required)
 

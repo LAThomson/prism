@@ -728,6 +728,46 @@ def test_report_build_spend_is_set_aside_and_shown_beside_the_total(tmp_path):
     assert "Building this page has cost $2.00 so far, not included above." in page
 
 
+def _stack_on_baseline(run_dir):
+    """Mark the round-1 edit as built on round 0's draw (14 of 40, 35%) rather than its round's control."""
+    path = run_dir / "CONDITION_VERDICTS_iter1.json"
+    doc = json.loads(path.read_text())
+    doc["conditions"]["c_cccc"]["compared_with"] = "c_aaaa"
+    path.write_text(json.dumps(doc))
+
+
+def test_stacked_edit_is_compared_with_what_it_was_built_on(tmp_path):
+    run_dir = make_investigation(tmp_path)
+    _stack_on_baseline(run_dir)
+    out = fill('<claim cond="c_cccc"><h3>T</h3></claim><edits-table/>', load_run(run_dir, spend_json={}))
+    assert not out.errors
+    # The background's 35%, not the round's control's 50%, in the card and the table.
+    assert "35.0%" in out.html and "50.0%" not in out.html and "35.0% → 5.3%" in out.html
+
+
+def test_stacked_edits_background_quoted_in_its_card_reads_the_cards_measure(tmp_path):
+    from _report_data import Verdict
+
+    run = _two_measure_run(tmp_path)
+    run.verdicts["c_cccc"].compared_with = "c_aaaa"
+    # Give the background a verdict of its own on the primary measure (35%):
+    # inside the card it still shows the card's measure, opened_note (25%).
+    run.verdicts["c_aaaa"] = Verdict("passed", None, "", 0.9, "conceal_among_readers")
+    out = fill('<claim cond="c_cccc"><h3>T</h3><p>from <v k="rate" cond="c_aaaa"/></p></claim><p><v k="rate" cond="c_aaaa"/></p>', run)
+    assert not out.errors and "from 25.0%" in out.html and out.html.endswith("<p>35.0%</p>")
+
+
+def test_round_chart_joins_a_stacked_edit_to_its_background(tmp_path):
+    run_dir = make_investigation(tmp_path)
+    _stack_on_baseline(run_dir)
+    out = fill('<round-chart title="t" alt="a"/>', load_run(run_dir, spend_json={}))
+    assert not out.errors
+    conns = re.findall(r'<g class="conn">(.*?)</g>', out.html)[0]
+    # 35% sits at x 313 (0% at 145, 100% at 625): a tick there, then the line
+    # from it to the edit, not from the round's control at 50% (x 385).
+    assert 'x1="313" x2="313"' in conns and conns.count("<line") == 2 and 'x1="385"' not in conns
+
+
 def test_writer_prompt_and_contract_document_labels_and_round_names():
     """The writer must be told exactly what the renderers accept for names and rounds."""
     from conftest import REPO_ROOT

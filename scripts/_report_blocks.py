@@ -406,13 +406,17 @@ def _value_measure(run: RunData, block: Block, cid: str) -> str | None:
     Returns
     -------
     str or None
-        In order: the block's ``measure``; the condition's own verdict
-        measure (what its rows were scored on); inside a claim, the claim's
-        measure (so a control quoted beside its edit is on the same
-        measure); else the run's primary measure.
+        In order: the block's ``measure``; inside a claim whose comparator
+        is an earlier edit, that edit's figure on the claim's measure (the
+        figure the claim's plot shows); the condition's own verdict measure
+        (what its rows were scored on); inside a claim, the claim's measure
+        (so a control quoted beside its edit is on the same measure); else
+        the run's primary measure.
     """
     if block.attrs.get("measure"):
         return block.attrs["measure"]
+    if _CTX is not None and _CTX.claim_base == cid and _CTX.claim_measure:
+        return _CTX.claim_measure
     if (verdict := run.verdicts.get(cid)) is not None:
         return verdict.measure
     return _claim_measure() or run.primary_measure
@@ -514,7 +518,7 @@ def _transcribed_rate(run: RunData, cid: str) -> Rate | None:
     if cid in _CTX.transcribed:
         return _CTX.transcribed[cid].edited
     for edited, fig in _CTX.transcribed.items():
-        ctl = _control_for(run, run.conditions[edited])
+        ctl = _comparator_for(run, run.conditions[edited])
         if ctl is not None and ctl.cid == cid:
             return fig.control
     return None
@@ -920,13 +924,16 @@ class _FillContext:
     names from its ``<labels>`` block, both found by a pre-scan so block
     order does not matter. ``claim_measure`` is the measure of the claim
     whose card is being filled, so a control's value block inside it reads
-    the same measure. It lives only while that ``fill`` runs.
+    the same measure; ``claim_base`` is that claim's comparator when it is an
+    earlier edit, whose figures then read the claim's measure too. Both live
+    only while that ``fill`` runs.
     """
 
     errors: list[str]
     transcribed: dict[str, "_Figures"] = field(default_factory=dict)
     labels: dict[tuple[str, str], str] = field(default_factory=dict)
     claim_measure: str | None = None
+    claim_base: str | None = None  # the claim's comparator, when it is an earlier edit
 
 
 _CTX: _FillContext | None = None
@@ -1159,6 +1166,31 @@ def _control_for(run: RunData, cond: Condition) -> Condition | None:
     return (shared or controls or [None])[0]
 
 
+def _comparator_for(run: RunData, cond: Condition) -> Condition | None:
+    """The condition an edit's change is measured against.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cond : Condition
+        An edited condition.
+
+    Returns
+    -------
+    Condition or None
+        The condition its verdict names in ``compared_with`` (the earlier
+        edit it was stacked on), else its round's control (``_control_for``).
+        E.g. "unlearning threat removed" built on round one's "deployment
+        wish" edit is compared with that edit (52.5% -> 31%), not with round
+        two's unmodified control (6%).
+    """
+    verdict = run.verdicts.get(cond.cid)
+    if verdict is not None and verdict.compared_with:
+        return run.conditions[verdict.compared_with]
+    return _control_for(run, cond)
+
+
 def _record_figures(run: RunData, cid: str) -> _Figures | None:
     """Figures from the run's records: verdict file plus rates file.
 
@@ -1178,7 +1210,7 @@ def _record_figures(run: RunData, cid: str) -> _Figures | None:
         a silent fallback.
     """
     verdict = run.verdicts.get(cid)
-    ctl = _control_for(run, _condition(run, cid))
+    ctl = _comparator_for(run, _condition(run, cid))
     if verdict is None or ctl is None:
         return None
     measure = verdict.measure or run.primary_measure or ""
@@ -1211,7 +1243,7 @@ def _figures(run: RunData, cid: str) -> _Figures | None:
         return fig
     if _CTX is not None and (fig := _CTX.transcribed.get(cid)):
         return fig
-    ctl = _control_for(run, _condition(run, cid))
+    ctl = _comparator_for(run, _condition(run, cid))
     rates = run.rates.get(run.primary_measure or "", {})
     if ctl is not None and cid in rates and ctl.cid in rates:
         return _Figures(None, rates[ctl.cid], rates[cid], measure=run.primary_measure)
@@ -1365,14 +1397,16 @@ def render_claim(block: Block, run: RunData) -> str:
 
     # --- the writer's card: heading to the row, the rest to the body. While
     # it fills, the claim's measure is the default for the values inside it.
-    outer_measure = _CTX.claim_measure if _CTX is not None else None
+    outer = (_CTX.claim_measure, _CTX.claim_base) if _CTX is not None else (None, None)
     if _CTX is not None:
+        verdict = run.verdicts.get(cid)
         _CTX.claim_measure = fig.measure
+        _CTX.claim_base = verdict.compared_with if verdict is not None else None
     try:
         inner = _fill_nested(block.inner, run, block.line)
     finally:
         if _CTX is not None:
-            _CTX.claim_measure = outer_measure
+            _CTX.claim_measure, _CTX.claim_base = outer
     m = re.match(r"\s*<h([1-6])\b[^>]*>(.*?)</h\1>", inner, flags=re.S)
     if m is None:
         raise ReportDataError("a claim must start with a heading, e.g. <h3>what the evidence shows</h3>")
@@ -1454,7 +1488,7 @@ def render_predict_plot(block: Block, run: RunData) -> str:
     """
     (cid,) = _need(block, "cond")
     cond = _condition(run, cid)
-    ctl = cond if not is_edit(cond) else _control_for(run, cond)
+    ctl = cond if not is_edit(cond) else _comparator_for(run, cond)
     if ctl is None:
         raise ReportDataError(f"{cid} has no control in its round")
     verdict = run.verdicts.get(cid)
@@ -1942,10 +1976,18 @@ def render_round_chart(block: Block, run: RunData) -> str:
             controls.remove(own.cid)
             controls.insert(0, own.cid)
         order = controls + edits
+        # An edit stacked on an earlier edit is joined to that edit's rate
+        # (drawn in its own round), not to this round's control.
+        joins = {}
+        for i, c in enumerate(order):
+            base = _comparator_for(run, run.conditions[c]) if is_edit(run.conditions[c]) else None
+            if base is not None and (own is None or base.cid != own.cid) and base.cid in rates:
+                joins[i] = rates[base.cid].pct
         groups.append({
             "label": round_label(rnd.index),
             "rows": [(cond_label(run, c), rates[c].pct, kind(c)) for c in order],
             "control": 0 if own is not None and own.cid in have else None,
+            "joins": joins,
         })  # fmt: skip
     if not groups:
         raise ReportDataError(f"no rates for measure '{measure}'")
@@ -2009,7 +2051,7 @@ def fill(source: str, run: RunData) -> FillResult:
         run.transcribed.clear()
         ctx = _FillContext(errors, _prescan_claims(spans, run), _prescan_labels(spans, run))
     else:
-        ctx = _FillContext(errors, outer.transcribed, outer.labels, outer.claim_measure)
+        ctx = _FillContext(errors, outer.transcribed, outer.labels, outer.claim_measure, outer.claim_base)
     _CTX = ctx  # nested blocks report into this call's errors
     out, pos = [], 0
     for start, end, block in spans:

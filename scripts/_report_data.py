@@ -122,6 +122,9 @@ class Verdict:
 
     ``check`` is ``"none"`` for an edit run without a construal check: it
     still names its measure, but nothing confirmed the edit registered.
+    ``compared_with`` names the condition the edit is measured against when
+    that is not its round's control: an edit stacked on an earlier round's
+    edit (a background) is compared with that background.
     """
 
     check: Literal["passed", "failed", "none"]
@@ -129,6 +132,7 @@ class Verdict:
     note: str
     kappa: float | None
     measure: str
+    compared_with: str | None = None
 
 
 @dataclass
@@ -384,7 +388,10 @@ def _load_verdicts(files: list[Path], conditions: dict[str, Condition]) -> tuple
                 raise ReportDataError(f"{path.name}: {cid} had no check, so it has no check scanner kappa (got {v['kappa']})")
             if "measure" not in v:
                 raise ReportDataError(f"{path.name}: the verdict for {cid} has no key 'measure'")
-            verdicts[cid] = Verdict(v["check"], v.get("reason"), v.get("note", ""), v.get("kappa"), v["measure"])
+            base = v.get("compared_with")
+            if base is not None and (base not in conditions or base == cid):
+                raise ReportDataError(f"{path.name}: {cid} is compared with unknown condition '{base}'")
+            verdicts[cid] = Verdict(v["check"], v.get("reason"), v.get("note", ""), v.get("kappa"), v["measure"], base)
     return verdicts, summaries
 
 

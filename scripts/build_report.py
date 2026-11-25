@@ -358,7 +358,9 @@ def make_digest(run: RunData, transcripts: Path) -> dict:
             "files": cond.env_dir.relative_to(run.inv).as_posix() if cond.env_dir else None,
             "rates": rates,
             "verdict": (
-                {"check": v.check, "reason": v.reason, "note": v.note, "kappa": v.kappa, "measure": v.measure} if v else None
+                {"check": v.check, "reason": v.reason, "note": v.note, "kappa": v.kappa, "measure": v.measure, "compared_with": v.compared_with}
+                if v
+                else None
             ),
             "sample_ids": ids,
             "epochs": epochs,
