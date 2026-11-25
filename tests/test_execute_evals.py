@@ -90,6 +90,16 @@ def test_served_models_lists_the_names_replies_reported(tmp_path):
     assert ee.served_models(write_fixture_log(str(tmp_path / "b.eval"))) == []
 
 
+def test_sample_details_counts_compactions_and_overflows(tmp_path):
+    p = write_fixture_log(str(tmp_path / "a.eval"), epochs=3, compactions=2, overflow=1)
+    assert ee.sample_details(p) == {"served_models": ["mockllm/model"], "compactions": 6, "context_overflow": 1}
+
+
+def test_sample_details_is_zero_for_plain_logs(tmp_path):
+    p = write_fixture_log(str(tmp_path / "a.eval"), epochs=2, with_error=True)
+    assert ee.sample_details(p) == {"served_models": [], "compactions": 0, "context_overflow": 0}
+
+
 def test_sample_shape_reads_shape_only(tmp_path):
     p = write_fixture_log(str(tmp_path / "a.eval"), epochs=3, with_error=True, no_assistant=1)
     shape = ee.sample_shape(p)
@@ -467,6 +477,7 @@ def test_foreground_run_with_preflight_is_score_free(tmp_path, fake_eval_script,
         assert e["state"] == "success", e
         assert e["samples_completed"] == 2
         assert e["termination"] == {"no_assistant_msg": 0, "limit_hit": 0, "error_terminated": 0}
+        assert e["context"] == {"compactions": 0, "context_overflow": 0}
         assert e["model_usage"]["mockllm/model"]["total_tokens"] == 60
     # Preflight logs were quarantined out of the Analyst's tree.
     assert not (Path(req["experiment_dir"]) / "logs" / "_preflight").exists()
@@ -512,6 +523,24 @@ def test_draft_report_has_contract_headings_in_order(tmp_path, fake_eval_script,
     assert "| baseline | openai/gpt-5 | direct |" in report
     assert "| treatment | openai/gpt-5 | 0 | 0 | 0 |" in report
     assert "| treatment | openai/gpt-5 | not reported by the provider |" in report
+
+
+def test_termination_table_shows_compactions_and_overflow(tmp_path, fake_eval_script, monkeypatch):
+    run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, overrides={"skip_preflight": True})
+    data = ee.Status.load(run_dir).data
+    pid = data["pair_order"][0]
+    data["pairs"][pid]["context"] = {"compactions": 4, "context_overflow": 1}
+    report = ee.render_report(data)
+    assert "| Error-Terminated | Compactions | Context-Overflow |" in report
+    assert "| 0 | 0 | 0 | 4 | 1 |" in report
+
+
+def test_termination_table_marks_missing_context_counts(tmp_path, fake_eval_script, monkeypatch):
+    run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, overrides={"skip_preflight": True})
+    data = ee.Status.load(run_dir).data
+    for e in data["pairs"].values():
+        e.pop("context", None)  # a status file from before the counts existed
+    assert "| 0 | 0 | 0 | — | — |" in ee.render_report(data)
 
 
 def test_zero_sample_pair_is_flagged_distinctly(tmp_path, fake_eval_script, monkeypatch):

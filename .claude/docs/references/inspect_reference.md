@@ -218,6 +218,11 @@ For each condition-model pair, the Executor counts:
 
 These three categories are not mutually exclusive (a sample can both hit a limit and terminate with an error); the Executor reports each count independently.
 
+Two more counts need the full samples, which sample summaries do not carry. The runner takes them in the same single pass that reads the served model names (`execute_evals.sample_details`):
+
+- **Compactions** — events of type `compaction` across the samples (`inspect_ai.event.CompactionEvent`), one per time the agent's history was compacted
+- **Context-overflow transcripts** — samples whose final output's `stop_reason` is `model_length`, i.e. the reply stopped because the context window was full
+
 ---
 
 ## Error handling semantics

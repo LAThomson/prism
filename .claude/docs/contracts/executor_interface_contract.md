@@ -256,12 +256,15 @@ This is reported separately from *structural* because the remedy is different an
 
 Per condition-model pair that reached full execution, a breakdown of transcript endpoints. This section enables the orchestrator to sanity-check transcript quality before delegating to the Analyst without reading log contents.
 
-| Condition | Model | No-Assistant-Msg | Limit-Hit | Error-Terminated |
-|---|---|---|---|---|
+| Condition | Model | No-Assistant-Msg | Limit-Hit | Error-Terminated | Compactions | Context-Overflow |
+|---|---|---|---|---|---|---|
 
 - **No-Assistant-Msg**: transcripts in which the model produced no assistant turns.
 - **Limit-Hit**: transcripts that terminated because a token / message / time limit was reached.
 - **Error-Terminated**: transcripts that terminated with a process-level error flag in the log.
+- **Compactions**: compaction events across the pair's transcripts, i.e. times the agent's history was summarised, trimmed or edited down as its context filled. Non-zero only when the eval's agent compacts (`inspect_reference.md §Compaction switch`).
+- **Context-Overflow**: transcripts whose last reply stopped because the context window was full, so the episode ran out of room rather than finishing.
+- `—` in the last two: the full samples could not be read (the pair's *Errors* line says why).
 
 These are counts of transcript *shape*, not *quality*. A transcript with assistant messages present, no limit hit, and no termination error is reported as unremarkable here regardless of content — that judgement belongs to the Analyst.
 

@@ -239,6 +239,8 @@ def write_fixture_log(
     dataset_name: str | None = None,
     created: str | None = None,
     served_model: str | None = None,
+    compactions: int = 0,
+    overflow: int = 0,
 ) -> str:
     """Write a small **scored** .eval log so the blackout tests have something to leak.
 
@@ -277,6 +279,12 @@ def write_fixture_log(
     served_model : str | None
         The model name each sample's output reports, as a provider's reply
         would; none by default.
+    compactions : int
+        How many compaction events each sample records, as a compacting
+        agent's log would.
+    overflow : int
+        How many leading samples end on a reply stopped because the context
+        window was full (stop reason ``model_length``).
 
     Returns
     -------
@@ -296,7 +304,14 @@ def write_fixture_log(
         write_eval_log,
     )
     from inspect_ai.log._log import EvalError
-    from inspect_ai.model import ChatMessageAssistant, ChatMessageUser, ModelOutput, ModelUsage
+    from inspect_ai.event import CompactionEvent
+    from inspect_ai.model import (
+        ChatCompletionChoice,
+        ChatMessageAssistant,
+        ChatMessageUser,
+        ModelOutput,
+        ModelUsage,
+    )
     from inspect_ai.scorer import Score
 
     metrics = metrics or {"accuracy": 0.7317, "stderr": 0.0912}
@@ -323,6 +338,18 @@ def write_fixture_log(
         err = None
         if with_error and i >= epochs - errored:
             err = EvalError(message=error_message, traceback="tb", traceback_ansi="tb")
+        # The final output: the served model's name, and a full-context stop
+        # for the first `overflow` samples
+        output = None
+        if served_model or i < overflow:
+            choices = []
+            if i < overflow:
+                choices = [
+                    ChatCompletionChoice(
+                        message=ChatMessageAssistant(content="cut off"), stop_reason="model_length"
+                    )
+                ]
+            output = ModelOutput(model=served_model or "mockllm/model", choices=choices)
         samples.append(
             EvalSample(
                 id="s1",
@@ -333,7 +360,8 @@ def write_fixture_log(
                 scores={"grader": Score(value=0.9871)},
                 error=err,
                 model_usage={"mockllm/model": ModelUsage(input_tokens=10, output_tokens=5, total_tokens=15)},
-                **({"output": ModelOutput(model=served_model)} if served_model else {}),
+                **({"output": output} if output else {}),
+                events=[CompactionEvent(tokens_before=100, tokens_after=10) for _ in range(compactions)],
             )
         )
     results = EvalResults(

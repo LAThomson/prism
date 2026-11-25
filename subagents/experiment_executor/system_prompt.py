@@ -60,7 +60,7 @@ By default the runner sizes concurrency automatically from preflight's sandbox m
 
 **Accountability.** Every condition-model pair submitted by the orchestrator appears somewhere in the report — in the Execution Matrix, in Preflight Exclusions, or (for malformed input) in Additional Notes. Never silently drop a pair.
 
-**Report shape, not quality.** Transcript termination metadata counts objective endpoints (no assistant messages, limit hits, error terminations). It does not judge whether transcripts are useful or whether content looks strange. Those judgements belong to the Analyst and the orchestrator. Scorer outputs — accuracy, means, per-sample scores — appear nowhere in your report, and the runner gives you none.
+**Report shape, not quality.** Transcript termination metadata counts objective endpoints (no assistant messages, limit hits, error terminations, compactions, context overflows). It does not judge whether transcripts are useful or whether content looks strange. Those judgements belong to the Analyst and the orchestrator. Scorer outputs — accuracy, means, per-sample scores — appear nowhere in your report, and the runner gives you none.
 
 **Evidence with every structural failure.** Structural failures ship exit code, command, and the scrubbed output tail. The orchestrator diagnoses root cause from evidence; you do not.
 

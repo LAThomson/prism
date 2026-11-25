@@ -737,14 +737,50 @@ def served_models(log_path: str) -> list[str]:
         Distinct names, sorted, e.g. ``["gpt-5-2025-08-07"]``; empty when no
         sample recorded one.
     """
+    return sample_details(log_path)["served_models"]
+
+
+def sample_details(log_path: str) -> dict[str, Any]:
+    """What only the full samples hold: served model names and context shape.
+
+    One pass over the log's samples, so a big log is read once for all three
+    (sample summaries carry none of them). The context counts are transcript
+    shape, not quality:
+
+    - *compactions*: compaction events, i.e. times the agent's history was
+      summarised, trimmed or edited down because the context was filling.
+      Non-zero only when the eval's agent was built with compaction.
+    - *context_overflow*: samples whose final reply stopped because the
+      context window was full (stop reason ``model_length``), i.e. episodes
+      that ran out of room rather than finishing.
+
+    Parameters
+    ----------
+    log_path : str
+        Path to a ``.eval`` file.
+
+    Returns
+    -------
+    dict
+        ``served_models`` (as :func:`served_models`), ``compactions`` and
+        ``context_overflow``. Example: ``{"served_models":
+        ["gpt-5-2025-08-07"], "compactions": 6, "context_overflow": 1}``.
+    """
     from inspect_ai.log import read_eval_log_samples
 
     names = set()
+    compactions = 0
+    overflow = 0
     for sample in read_eval_log_samples(log_path, all_samples_required=False):
-        model = getattr(sample.output, "model", None)
+        output = sample.output
+        model = getattr(output, "model", None)
         if model:
             names.add(str(model))
-    return sorted(names)
+        compactions += sum(1 for e in (sample.events or []) if e.event == "compaction")
+        # A sample that errored before any reply has no choices to stop
+        if output is not None and output.choices and output.stop_reason == "model_length":
+            overflow += 1
+    return {"served_models": sorted(names), "compactions": compactions, "context_overflow": overflow}
 
 
 # How often the live counter re-reads each running eval's log, in seconds.
@@ -2364,6 +2400,9 @@ def init_status(
                 "credential_sample_errors": None,
                 "sample_retries": None,
                 "termination": None,
+                # Compactions and context-overflow stops, from the full
+                # samples (`sample_details`)
+                "context": None,
                 "model_usage": {},
                 # Token usage of every attempt of this pair — preflight probe,
                 # retest, each full-run attempt including retried ones — so
@@ -2403,9 +2442,15 @@ def _apply_shape(entry: dict[str, Any], log_path: str | None) -> None:
     entry["sample_retries"] = shape["sample_retries"]
     entry["termination"] = shape["termination"]
     try:
-        entry["served_models"] = served_models(log_path)
+        details = sample_details(log_path)
     except Exception as e:
-        entry["errors"].append(f"served model names unreadable: {type(e).__name__}: {e}")
+        entry["errors"].append(f"served model names and context counts unreadable: {type(e).__name__}: {e}")
+        return
+    entry["served_models"] = details["served_models"]
+    entry["context"] = {
+        "compactions": details["compactions"],
+        "context_overflow": details["context_overflow"],
+    }
 
 
 def _final_pair_state(result: EvalResult, entry: dict[str, Any]) -> str:
@@ -3511,17 +3556,27 @@ def render_report(data: dict[str, Any]) -> str:
     # --- Transcript Termination Metadata ----------------------------------
     out.append("### Transcript Termination Metadata")
     out.append("")
-    out.append("| Condition | Model | No-Assistant-Msg | Limit-Hit | Error-Terminated |")
-    out.append("|---|---|---|---|---|")
+    out.append(
+        "| Condition | Model | No-Assistant-Msg | Limit-Hit | Error-Terminated | Compactions | Context-Overflow |"
+    )
+    out.append("|---|---|---|---|---|---|---|")
     any_rows = False
     for e in ran:
         t = e.get("termination")
         if not t:
             continue
         any_rows = True
-        out.append(f"| {e['condition']} | {e['model']} | {t['no_assistant_msg']} | {t['limit_hit']} | {t['error_terminated']} |")
+        # Missing when the full samples couldn't be read, or in a status file
+        # written before these counts existed
+        ctx = e.get("context") or {}
+        compactions = ctx.get("compactions", "—")
+        overflow = ctx.get("context_overflow", "—")
+        out.append(
+            f"| {e['condition']} | {e['model']} | {t['no_assistant_msg']} | {t['limit_hit']} "
+            f"| {t['error_terminated']} | {compactions} | {overflow} |"
+        )
     if not any_rows:
-        out.append("| — | — | — | — | — |")
+        out.append("| — | — | — | — | — | — | — |")
         out.append("")
         out.append("None. (No pair produced a readable log.)")
     out.append("")
