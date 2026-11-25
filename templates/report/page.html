@@ -386,12 +386,16 @@ document.querySelectorAll(".claim-body, .test-body").forEach(body => {
     // "hover for more" (SVG text ignores CSS dotted underlines).
     const label = (el.classList.contains("lg") || el.classList.contains("name")) && el.querySelector("text");
     if (label) {
-      const b = label.getBBox();
-      const cue = document.createElementNS("http://www.w3.org/2000/svg", "line");
-      cue.setAttribute("class", "cue");
-      cue.setAttribute("x1", b.x); cue.setAttribute("x2", b.x + b.width);
-      cue.setAttribute("y1", b.y + b.height + 1); cue.setAttribute("y2", b.y + b.height + 1);
-      el.append(cue);
+      // Measure once the page font has loaded: the fallback font is wider,
+      // so a line measured earlier overshoots the text.
+      document.fonts.ready.then(() => {
+        const b = label.getBBox();
+        const cue = document.createElementNS("http://www.w3.org/2000/svg", "line");
+        cue.setAttribute("class", "cue");
+        cue.setAttribute("x1", b.x); cue.setAttribute("x2", b.x + b.width);
+        cue.setAttribute("y1", b.y + b.height + 1); cue.setAttribute("y2", b.y + b.height + 1);
+        el.append(cue);
+      });
     }
     const show = () => {
       tip.textContent = text;
