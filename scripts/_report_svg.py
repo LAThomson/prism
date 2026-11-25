@@ -296,6 +296,7 @@ _RC_LEGEND = {
     "fail": "Edit, check failed",
     "nocheck": "Edit, no check",
     "norecord": "Edit, no record",
+    "base": "Earlier edit; + builds on it",
 }
 
 
@@ -311,6 +312,10 @@ LEGEND_TIPS = {
     "band": (
         "The largest gap seen between repeated runs of the unmodified environment ({w} points), drawn either side "
         "of each control: a change that stays inside it could come from re-running alone."
+    ),
+    "base": (
+        "An edit from an earlier round, repeated as the start of the rows marked +, which keep all its changes, "
+        "add their own, and are compared with it rather than with the round's control."
     ),
     "interval": "The range the true rate plausibly lies in, given how many episodes were run (a 95% Wilson interval).",
 }
@@ -368,6 +373,8 @@ def _rc_marker(kind: str, x: float, y: float) -> str:
     """
     if kind == "control":
         return f'<rect class="ctl" x="{_n(x - 4.5)}" y="{_n(y - 4.5)}" width="9" height="9"/>'
+    if kind == "base":  # a pale copy of an earlier edit that later edits build on
+        return f'<circle class="basemk" cx="{_n(x)}" cy="{_n(y)}" r="4.5"/>'
     return f'<circle class="{kind}" cx="{_n(x)}" cy="{_n(y)}" r="4.5"/>'
 
 
@@ -385,8 +392,12 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
         kind), ...], "control": i or None}``, where ``kind`` is ``control``,
         ``pass``, ``fail``, ``nocheck`` or ``norecord`` and ``control`` is the
         index of the row the round's edits are compared against. An optional
-        ``"joins": {row index: pct}`` joins an edit to another rate instead
-        (an earlier edit it was stacked on), marked by a short tick there.
+        ``"stacks": [{"name": str, "pct": float, "rows": [row index, ...]}]``
+        lists edits built on an earlier edit (``name`` and ``pct``, e.g.
+        "Wants deployment (Round 1)" at 53.5): each stack is drawn as its own
+        block after the round's other rows, headed by a pale copy of that
+        earlier edit with its own band, bracketed with its rows, and its
+        rows joined to it rather than to the round's control.
     noise : float or None
         The band's half-width in points; ``None`` draws no bands.
     title : str
@@ -399,8 +410,17 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
     str
         An ``<svg class="rc">``.
     """
-    # The axes start far enough right for the longest row name to fit.
-    longest = max((len(_rc_short(name)) for g in groups for name, _, _ in g["rows"]), default=0)
+    # The axes start far enough right for the longest row name (or stack header) to fit.
+    # Stacked rows' names carry a "+ " (two more characters).
+    longest = max(
+        (
+            len(_rc_short(name)) + (2 if i in {r for s in g.get("stacks", []) for r in s["rows"]} else 0)
+            for g in groups
+            for i, name in enumerate(r[0] for r in g["rows"])
+        ),
+        default=0,
+    )
+    longest = max([longest] + [len(_rc_short(s["name"])) for g in groups for s in g.get("stacks", [])])
     x0 = max(_RC_X0_MIN, round(16 + _RC_CHAR_W * longest))
     x1 = _RC_FIG_W - 15
 
@@ -414,7 +434,11 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
     has_band = noise is not None and any(
         g["control"] is not None and any(k != "control" for _, _, k in g["rows"]) for g in groups
     )
-    entries = [k for k in ("control", "band", "pass", "fail", "nocheck", "norecord") if k in kinds or (k == "band" and has_band)]
+    if any(g.get("stacks") for g in groups):
+        kinds.add("base")
+    entries = [
+        k for k in ("control", "band", "pass", "fail", "nocheck", "norecord", "base") if k in kinds or (k == "band" and has_band)
+    ]
     legend_h = 8 + 18 * ((len(entries) + 1) // 2)
     legend = [f'<g class="legend"><rect class="box" x="{_n(x0)}" y="6" width="{width}" height="{legend_h}" rx="3"/>']
     for i, k in enumerate(entries):
@@ -432,15 +456,25 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
             ))
     legend.append("</g>")
 
-    # --- layout: a line for the round's name, then a row every 16 units
+    # --- layout: a line for the round's name, then a row every 16 units. The
+    # round's control and unstacked edits come first; each stack follows as a
+    # block, its header row (the earlier edit) on top.
     top = 6 + legend_h + 6
     y = float(top)
-    layout = []  # (group, y of its name, y of each row)
+    layout = []  # (group, y of its name, y of each row by index, y of each stack's header, y of the last slot)
     for gi, g in enumerate(groups):
+        stacks = g.get("stacks", [])
+        stacked = {i for s in stacks for i in s["rows"]}
+        slots = [("row", i) for i in range(len(g["rows"])) if i not in stacked]
+        for si, s in enumerate(stacks):
+            slots += [("base", si)] + [("row", i) for i in s["rows"]]
         pad = 6 if gi == 0 else 0  # a little air under the frame's top edge
-        ys = [y + 24 + pad + _RC_ROW * i for i in range(len(g["rows"]))]
-        layout.append((g, y + 12 + pad, ys))
-        y = ys[-1] + 12
+        row_y, base_y = {}, {}
+        for n, (what, i) in enumerate(slots):
+            (row_y if what == "row" else base_y)[i] = y + 24 + pad + _RC_ROW * n
+        last = y + 24 + pad + _RC_ROW * (len(slots) - 1)
+        layout.append((g, y + 12 + pad, row_y, base_y, last))
+        y = last + 12
     bottom = y + 2
 
     # --- axes background, gridlines, dotted separators between rounds
@@ -448,58 +482,93 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
     grid = "".join(f'<line x1="{_n(x(p))}" x2="{_n(x(p))}" y1="{top}" y2="{_n(bottom)}"/>' for p in (20, 40, 60, 80))
     body.append(f'<g class="grid">{grid}</g>')
     seps = "".join(
-        f'<line x1="{_n(x0)}" x2="{_n(x1)}" y1="{_n(ys[-1] + 12)}" y2="{_n(ys[-1] + 12)}"/>' for _, _, ys in layout[:-1]
+        f'<line x1="{_n(x0)}" x2="{_n(x1)}" y1="{_n(last + 12)}" y2="{_n(last + 12)}"/>' for *_, last in layout[:-1]
     )
     body.append(f'<g class="sep">{seps}</g>')
 
-    # --- per round: band, connectors, markers, rates, row names
-    bands, conns, marks, vals, ticks, names, round_names, spoken = [], [], [], [], [], [], [], []
-    for g, name_y, ys in layout:
+    def band(c: float, y_a: float, y_b: float) -> str:
+        """The noise band around rate ``c``, from row ``y_a`` to row ``y_b``."""
+        lo, hi = x(c - noise), x(c + noise)
+        return f'<rect class="band" x="{_n(lo)}" y="{_n(y_a - 8)}" width="{_n(hi - lo)}" height="{_n(y_b - y_a + 16)}"/>'
+
+    def value(pct: float, mx: float, ry: float, origin: float) -> str:
+        """A marker's rate: right of it, or left of it at the right edge or
+        where its connector runs off to the right (a drop), so the line never
+        crosses the number; at the axis, where there is no room on the left,
+        just above the line instead."""
+        line_right = origin > mx + 12
+        if mx > x1 - 24 or (line_right and mx > x0 + 24):
+            return f'<text x="{_n(mx - 8)}" y="{_n(ry + 3.5)}" text-anchor="end">{_rc_value(pct)}</text>'
+        if line_right:
+            return f'<text x="{_n(mx + 6)}" y="{_n(ry - 3)}">{_rc_value(pct)}</text>'
+        return f'<text x="{_n(mx + 8)}" y="{_n(ry + 3.5)}">{_rc_value(pct)}</text>'
+
+    def name_text(name: str, ry: float, cls: str = "") -> str:
+        """A row name, right-aligned against the axes (cut, with the full name on hover)."""
+        shown = _rc_short(name)
+        hover = f"<title>{html.escape(name)}</title>" if shown != name else ""
+        attr = f' class="{cls}"' if cls else ""
+        return f'<text{attr} x="{_n(x0 - 8)}" y="{_n(ry + 4)}">{hover}{html.escape(shown)}</text>'
+
+    # --- per round: bands, connectors, markers, rates, row names
+    bands, conns, marks, vals, ticks, names, round_names, brackets, spoken = [], [], [], [], [], [], [], [], []
+    for g, name_y, row_y, base_y, _ in layout:
         round_names.append(f'<text x="4" y="{_n(name_y)}">{html.escape(g["label"])}</text>')
         ci = g["control"]
+        stacks = g.get("stacks", [])
+        base_of = {i: si for si, s in enumerate(stacks) for i in s["rows"]}
         edits = [i for i, (_, _, k) in enumerate(g["rows"]) if k != "control"]
-        if ci is not None and edits:
-            c = g["rows"][ci][1]
+
+        # The control's band covers its own block: the rows above the first stack.
+        own = [row_y[i] for i in range(len(g["rows"])) if i not in base_of]
+        if ci is not None and noise is not None and any(i not in base_of for i in edits):
+            bands.append(band(g["rows"][ci][1], min(own), max(own)))
+
+        # Each stack: its own band, a pale header marker, a bracket and a guide
+        # line down from the header, so its rows read against that edit.
+        for si, s in enumerate(stacks):
+            hy, ly = base_y[si], max(row_y[i] for i in s["rows"])
+            bx = x(s["pct"])
             if noise is not None:
-                lo, hi = x(c - noise), x(c + noise)
-                bands.append(
-                    f'<rect class="band" x="{_n(lo)}" y="{_n(ys[0] - 8)}" width="{_n(hi - lo)}" height="{_n(ys[-1] - ys[0] + 16)}"/>'
-                )
-        joins = g.get("joins", {})
+                bands.append(band(s["pct"], hy, ly))
+            conns.append(f'<line x1="{_n(bx)}" x2="{_n(bx)}" y1="{_n(hy)}" y2="{_n(ly)}"/>')
+            marks.append(_rc_marker("base", bx, hy))
+            vals.append(value(s["pct"], bx, hy, bx))
+            ticks.append(f'<line x1="{_n(x0 - 4)}" x2="{_n(x0)}" y1="{_n(hy)}" y2="{_n(hy)}"/>')
+            names.append(name_text(s["name"], hy, "basename"))
+            # The bracket sits just left of the block's longest name. It uses a
+            # closer width per character than the axes do (about 5.7 units
+            # measured in the page's font), so it hugs the names.
+            widest = max([len(_rc_short(s["name"]))] + [len(_rc_short(g["rows"][i][0])) + 2 for i in s["rows"]])
+            kx = x0 - 8 - 6.0 * widest - 6
+            brackets.append(f'<path d="M{_n(kx + 4)} {_n(hy - 5)}H{_n(kx)}V{_n(ly + 5)}H{_n(kx + 4)}"/>')
+            spoken.append(f"{g['label']}, built on {s['name']}: {_pct(s['pct'])}")
+
         origin = {}  # row index -> x where its connector starts
         for i in edits:
-            if i in joins:
-                o = x(joins[i])
-                conns.append(f'<line x1="{_n(o)}" x2="{_n(o)}" y1="{_n(ys[i] - 4)}" y2="{_n(ys[i] + 4)}"/>')
+            if i in base_of:
+                o = x(stacks[base_of[i]]["pct"])
             elif ci is None:
                 continue
             else:
                 o = x(g["rows"][ci][1])
             origin[i] = o
-            conns.append(f'<line x1="{_n(o)}" x2="{_n(x(g["rows"][i][1]))}" y1="{_n(ys[i])}" y2="{_n(ys[i])}"/>')
-        for ri, ((name, pct, kind), ry) in enumerate(zip(g["rows"], ys)):
-            mx = x(pct)
+            conns.append(f'<line x1="{_n(o)}" x2="{_n(x(g["rows"][i][1]))}" y1="{_n(row_y[i])}" y2="{_n(row_y[i])}"/>')
+        for ri, (name, pct, kind) in enumerate(g["rows"]):
+            ry, mx = row_y[ri], x(pct)
             marks.append(_rc_marker(kind, mx, ry))
-            # The rate sits right of its marker, or left of it at the right
-            # edge or where its connector runs off to the right (a drop), so
-            # the line never crosses the number; at the axis, where there is
-            # no room on the left, it sits just above the line instead.
-            line_right = origin.get(ri, mx) > mx + 12
-            if mx > x1 - 24 or (line_right and mx > x0 + 24):
-                vals.append(f'<text x="{_n(mx - 8)}" y="{_n(ry + 3.5)}" text-anchor="end">{_rc_value(pct)}</text>')
-            elif line_right:
-                vals.append(f'<text x="{_n(mx + 6)}" y="{_n(ry - 3)}">{_rc_value(pct)}</text>')
-            else:
-                vals.append(f'<text x="{_n(mx + 8)}" y="{_n(ry + 3.5)}">{_rc_value(pct)}</text>')
+            vals.append(value(pct, mx, ry, origin.get(ri, mx)))
             ticks.append(f'<line x1="{_n(x0 - 4)}" x2="{_n(x0)}" y1="{_n(ry)}" y2="{_n(ry)}"/>')
-            shown = _rc_short(name)
-            hover = f"<title>{html.escape(name)}</title>" if shown != name else ""
-            names.append(f'<text x="{_n(x0 - 8)}" y="{_n(ry + 4)}">{hover}{html.escape(shown)}</text>')
-            spoken.append(f"{g['label']}, {name}: {_pct(pct)}")
+            # A "+" before a stacked edit's name: it keeps every change of the
+            # edit it was built on and adds its own.
+            names.append(name_text(f"+ {name}" if ri in base_of else name, ry))
+            spoken.append(f"{g['label']}, {name}{' (built on it)' if ri in base_of else ''}: {_pct(pct)}")
     body += bands
     body.append(f'<g class="conn">{"".join(conns)}</g>')
     body += marks
     body.append(f'<g class="val">{"".join(vals)}</g>')
+    if brackets:
+        body.append(f'<g class="bracket">{"".join(brackets)}</g>')
 
     # --- frame, ticks, names and the axis label
     body.append(f'<rect class="frame" x="{_n(x0)}" y="{top}" width="{width}" height="{_n(bottom - top)}"/>')

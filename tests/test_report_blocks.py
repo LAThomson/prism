@@ -768,10 +768,20 @@ def test_round_chart_joins_a_stacked_edit_to_its_background(tmp_path):
     _stack_on_baseline(run_dir)
     out = fill('<round-chart title="t" alt="a"/>', load_run(run_dir, spend_json={}))
     assert not out.errors
-    conns = re.findall(r'<g class="conn">(.*?)</g>', out.html)[0]
-    # 35% sits at x 313 (0% at 145, 100% at 625): a tick there, then the line
-    # from it to the edit, not from the round's control at 50% (x 385).
+    html_ = out.html
+    conns = re.findall(r'<g class="conn">(.*?)</g>', html_)[0]
+    # 35% sits at x 313 (0% at 145, 100% at 625): a guide line down from the
+    # header there, then the line from it to the edit, not from the round's
+    # control at 50% (x 385).
     assert 'x1="313" x2="313"' in conns and conns.count("<line") == 2 and 'x1="385"' not in conns
+    # The block's header is a pale copy of the baseline, named with its round,
+    # and the stacked edit's name carries a "+"; a bracket joins the two.
+    assert '<circle class="basemk" cx="313"' in html_
+    assert re.search(r'<text class="basename"[^>]*>[^<]*\(Start\)</text>', html_)
+    assert re.search(r">\+ [^<]+</text>", html_) and '<g class="bracket"><path' in html_
+    # Only the stack's band is drawn: the round has no unstacked edit for its control's band.
+    assert len(re.findall(r'<rect class="band" x="241"', html_)) == 1  # 35 - 15 = 20% -> x 241
+    assert "Earlier edit; + builds on it" in html_ and "rows marked +" in html_
 
 
 def test_edit_text_without_base_folder_compares_with_the_rounds_control(tmp_path):

@@ -289,6 +289,10 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 .rc .pass { fill: var(--accent); }
 .rc .fail { fill: var(--axes-bg); stroke: var(--accent); stroke-width: 1.6; }
 .rc .nocheck, .rc .norecord { fill: var(--null); }
+/* A stack of edits built on an earlier edit: that edit's pale copy heads the block, bracketed with its rows */
+.rc .basemk { fill: color-mix(in srgb, var(--accent) 22%, var(--axes-bg)); stroke: var(--accent); stroke-width: 1.3; stroke-dasharray: 2.2 1.6; }
+.rc .basename { font-style: italic; fill: var(--ink-2); }
+.rc .bracket path { fill: none; stroke: var(--ink-3); stroke-width: 1; }
 .rc .val text { font-size: 10px; fill: var(--ink-2); paint-order: stroke; stroke: var(--axes-bg); stroke-width: 3px; stroke-linejoin: round; }
 
 /* ---------- Footer: the link to the full markdown record ---------- */

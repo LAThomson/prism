@@ -2023,18 +2023,27 @@ def render_round_chart(block: Block, run: RunData) -> str:
             controls.remove(own.cid)
             controls.insert(0, own.cid)
         order = controls + edits
-        # An edit stacked on an earlier edit is joined to that edit's rate
-        # (drawn in its own round), not to this round's control.
-        joins = {}
+        # Edits stacked on an earlier edit form a block per earlier edit,
+        # headed by that edit (named with its own round) and compared with it,
+        # not with this round's control.
+        stacks: dict[str, list[int]] = {}
         for i, c in enumerate(order):
             base = _comparator_for(run, run.conditions[c]) if is_edit(run.conditions[c]) else None
             if base is not None and (own is None or base.cid != own.cid) and base.cid in rates:
-                joins[i] = rates[base.cid].pct
+                stacks.setdefault(base.cid, []).append(i)
+        base_round = {c: r.index for r in run.rounds for c in r.cids}
         groups.append({
             "label": round_label(rnd.index),
             "rows": [(cond_label(run, c), rates[c].pct, kind(c)) for c in order],
             "control": 0 if own is not None and own.cid in have else None,
-            "joins": joins,
+            "stacks": [
+                {
+                    "name": f"{cond_label(run, b)} ({round_label(base_round[b])})" if b in base_round else cond_label(run, b),
+                    "pct": rates[b].pct,
+                    "rows": rows,
+                }
+                for b, rows in stacks.items()
+            ],
         })  # fmt: skip
     if not groups:
         raise ReportDataError(f"no rates for measure '{measure}'")
