@@ -24,9 +24,12 @@ def test_blocks_import_and_report_cleanly_without_matplotlib(tmp_path, monkeypat
     for name in ("_report_blocks", "_report_charts"):
         monkeypatch.delitem(sys.modules, name, raising=False)
     blocks = importlib.import_module("_report_blocks")  # must not need matplotlib
-    src = '<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb" title="t" alt="a"></chart>'
+    src = '<chart kind="line" measure="conceal_among_readers" conds="c_bbbb" title="t" alt="a"></chart>'
     out = blocks.fill(src, _run(tmp_path))
     assert any("matplotlib" in e for e in out.errors)
+    # Bars are drawn by hand, so they need no matplotlib at all.
+    bars = blocks.fill(src.replace("line", "bars"), _run(tmp_path))
+    assert not bars.errors and 'class="bc"' in bars.html
 
 
 def test_parse_page_source_strips_fence_and_reports_unclosed():
@@ -265,6 +268,9 @@ def test_round_chart_draws_every_condition_by_round(tmp_path):
     assert len(re.findall(r'<rect class="band" x="313" y="[\d.]+" width="144"', html_)) == 1
     assert 'class="pass"' in html_ and "Edit, check passed" in html_ and "±15-point band" in html_
     assert "Edit, check failed" not in html_  # the legend lists only kinds the chart uses
+    # Each legend key explains itself on hover: control, band, passed edit.
+    tips = re.findall(r'<g class="lg" tabindex="0"><title>([^<]*)</title>', html_)
+    assert len(tips) == 3 and any("(15 points)" in t and "re-running alone" in t for t in tips)
     assert ">5.3<" in html_ and ">50<" in html_  # each marker's rate
     assert len(re.findall(r'<g class="conn"><line ', html_)) == 1
 

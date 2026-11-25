@@ -1,4 +1,4 @@
-"""Small hand-drawn SVGs for the HTML report: the dot plot, the prediction diagram and the whole-run chart.
+"""Small hand-drawn SVGs for the HTML report: the dot plot, the prediction diagram, the whole-run chart and the bar chart.
 
 Geometry and class names follow the approved mock-up (tab I); the page shell's
 CSS colours them, so nothing here sets a colour. Every figure comes from the
@@ -269,7 +269,7 @@ def predict_svg(control: Rate, noise: float | None, predictions: list[tuple[str,
 # every 16 units, round names at the far left. Longer row names push the
 # axes' left edge right rather than running off the figure's left edge.
 _RC_X0_MIN, _RC_FIG_W = 145.0, 640.0
-_RC_CHAR_W = 6.9  # rough width of one 12px DejaVu Sans character
+_RC_CHAR_W = 6.9  # rough width of one 12px character (generous for the page's UI font)
 _RC_ROW = 16
 _RC_LABEL_CHARS = 30  # longer row names are cut with an ellipsis (full name on hover)
 
@@ -297,6 +297,42 @@ _RC_LEGEND = {
     "nocheck": "Edit, no check",
     "norecord": "Edit, no record",
 }
+
+
+# One-sentence explanations shown when a reader hovers over (or tabs to) a
+# legend key, shared by the whole-run chart and the bar chart. "band" is
+# filled in with its width.
+LEGEND_TIPS = {
+    "control": "The environment exactly as the run found it, re-run in the same round so its edits have a like-for-like comparison.",
+    "pass": "An edited copy of the environment, where a separate check confirmed the model took the edit the way it was meant.",
+    "fail": "An edited copy of the environment, where that check found the model did not take the edit as meant, so its rate says little about the edit.",
+    "nocheck": "An edited copy of the environment, run without that check, so nothing confirms the model took the edit as meant.",
+    "norecord": "An edited copy of the environment with no verdict on record, so nothing says whether the model took the edit as meant.",
+    "band": (
+        "The largest gap seen between repeated runs of the unmodified environment ({w} points), drawn either side "
+        "of each control: a change that stays inside it could come from re-running alone."
+    ),
+    "interval": "The range the true rate plausibly lies in, given how many episodes were run (a 95% Wilson interval).",
+}
+
+
+def legend_key(tip: str, inner: str) -> str:
+    """Wrap one legend key so it explains itself on hover or keyboard focus.
+
+    Parameters
+    ----------
+    tip : str
+        The one-sentence explanation (plain text).
+    inner : str
+        The key's swatch and text, as SVG.
+
+    Returns
+    -------
+    str
+        ``<g class="lg" tabindex="0"><title>tip</title>inner</g>``; the page
+        script turns the ``<title>`` into a styled tip.
+    """
+    return f'<g class="lg" tabindex="0"><title>{html.escape(tip)}</title>{inner}</g>'
 
 
 def _rc_value(p: float) -> str:
@@ -385,10 +421,15 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
         # The second column starts halfway along the axes (154 in at least).
         lx, ly = (x0 + 6, x0 + max(154, round((x1 - x0) / 2)))[i % 2], 22 + 18 * (i // 2)
         if k == "band":
-            legend.append(f'<rect class="band" x="{lx}" y="{ly - 4}" width="14" height="8"/>')
-            legend.append(f'<text x="{lx + 20}" y="{ly + 4}">±{_n(noise)}-point band</text>')
+            legend.append(legend_key(
+                LEGEND_TIPS["band"].format(w=_n(noise)),
+                f'<rect class="band" x="{lx}" y="{ly - 4}" width="14" height="8"/>'
+                f'<text x="{lx + 20}" y="{ly + 4}">±{_n(noise)}-point band</text>',
+            ))
         else:
-            legend.append(_rc_marker(k, lx + 4.5, ly) + f'<text x="{lx + 15}" y="{ly + 4}">{_RC_LEGEND[k]}</text>')
+            legend.append(legend_key(
+                LEGEND_TIPS[k], _rc_marker(k, lx + 4.5, ly) + f'<text x="{lx + 15}" y="{ly + 4}">{_RC_LEGEND[k]}</text>'
+            ))
     legend.append("</g>")
 
     # --- layout: a line for the round's name, then a row every 16 units
@@ -476,4 +517,158 @@ def round_chart_svg(groups: list[dict], noise: float | None, title: str, axis_la
     return (
         f'<svg class="rc" viewBox="0 0 {_n(_RC_FIG_W)} {_n(bottom + 48)}" role="img"><title>{html.escape(title)}</title>'
         f"<desc>{desc}</desc>" + "".join(legend) + "".join(body) + "</svg>"
+    )
+
+
+# --- the bar chart (a <chart kind="bars"> block) --------------------------------
+
+# Horizontal bars, so long condition names sit beside their bars instead of
+# colliding under them. Bars are thin (16 units, on a 30-unit row) with a 4-unit
+# rounded end away from the baseline; each carries its rate as text, so there
+# are no gridlines, only the rate axis underneath.
+_BC_FIG_W, _BC_ROW, _BC_BAR = 640.0, 30, 16
+_BC_CHAR_W = 6.6  # rough width of one 12px UI-font character
+_BC_LEGEND_CHAR_W = 6.3  # the same at the legend's 11.5px
+
+
+def _bc_bar(kind: str, x0: float, w: float, y: float) -> str:
+    """One bar from the baseline ``x0``, ``w`` long, its top edge at ``y``.
+
+    Parameters
+    ----------
+    kind : str
+        ``control``, ``pass``, ``fail``, ``nocheck`` or ``norecord`` (picks the class).
+    x0 : float
+        The baseline (0%).
+    w : float
+        Length in units; a zero rate still draws a 2-unit sliver so the bar is seen to exist.
+    y : float
+        Top edge.
+
+    Returns
+    -------
+    str
+        A ``<path>``, square at the baseline and rounded at the data end.
+    """
+    cls = "ctl" if kind == "control" else kind
+    h = _BC_BAR
+    if w < 6:  # too short to round: a plain sliver
+        return f'<rect class="{cls}" x="{_n(x0)}" y="{_n(y)}" width="{_n(max(w, 2))}" height="{h}"/>'
+    r = 4
+    return (
+        f'<path class="{cls}" d="M{_n(x0)} {_n(y)}h{_n(w - r)}a{r} {r} 0 0 1 {r} {r}v{h - 2 * r}'
+        f'a{r} {r} 0 0 1 -{r} {r}h-{_n(w - r)}z"/>'
+    )
+
+
+def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label: str) -> str:
+    """Rates of a few conditions as horizontal bars with 95% intervals.
+
+    Parameters
+    ----------
+    rows : list[dict]
+        One per bar, top to bottom: ``{"name": str, "pct": float, "lo": float,
+        "hi": float, "kind": str, "k": int, "n": int}``, where ``kind`` is
+        ``control``, ``pass``, ``fail``, ``nocheck`` or ``norecord`` and
+        ``lo``/``hi`` the interval in percent.
+    noise : float or None
+        Half-width of the grey noise band drawn around each control's rate; it
+        spans every row when the chart has one control (the comparison every
+        other bar is read against), else just that control's row.
+    title : str
+        The SVG's accessible title.
+    axis_label : str
+        Text under the rate axis.
+
+    Returns
+    -------
+    str
+        An ``<svg class="bc">``; each row is a focusable ``<g class="row tipped">``
+        whose ``<title>`` gives its name, count and interval.
+
+    Raises
+    ------
+    ReportDataError
+        If there are no rows.
+    """
+    if not rows:
+        raise ReportDataError("bar chart has no data")
+    longest = max(len(_rc_short(r["name"])) for r in rows)
+    x0 = max(110.0, round(16 + _BC_CHAR_W * longest))
+    x1 = _BC_FIG_W - 52  # room right of 100% for the "100%" label
+
+    def x(p: float) -> float:
+        return x0 + (x1 - x0) * max(0.0, min(100.0, p)) / 100
+
+    # --- legend: one line of keys (wrapping if needed), only what is drawn
+    kinds = [k for k in ("control", "pass", "fail", "nocheck", "norecord") if any(r["kind"] == k for r in rows)]
+    controls = [r for r in rows if r["kind"] == "control"]
+    has_band = noise is not None and bool(controls)
+    keys = [(LEGEND_TIPS[k], k, _RC_LEGEND[k]) for k in kinds]  # (tip, swatch, text)
+    if has_band:
+        keys.append((LEGEND_TIPS["band"].format(w=_n(noise)), "band", f"±{_n(noise)}-point band"))
+    keys.append((LEGEND_TIPS["interval"], "interval", "95% interval"))
+    legend, lx, ly = [], 4.0, 14.0
+    for tip, swatch, text in keys:
+        w = 20 + _BC_LEGEND_CHAR_W * len(text)
+        if lx + w > _BC_FIG_W and lx > 4:
+            lx, ly = 4.0, ly + 20
+        if swatch == "band":
+            sw = f'<rect class="band" x="{_n(lx)}" y="{_n(ly - 5)}" width="12" height="10" rx="2"/>'
+        elif swatch == "interval":
+            sw = (
+                f'<g class="iv"><path class="wh" d="M{_n(lx)} {_n(ly)}H{_n(lx + 12)}M{_n(lx)} {_n(ly - 4)}V{_n(ly + 4)}'
+                f'M{_n(lx + 12)} {_n(ly - 4)}V{_n(ly + 4)}"/></g>'
+            )
+        else:
+            cls = "ctl" if swatch == "control" else swatch
+            sw = f'<rect class="{cls}" x="{_n(lx)}" y="{_n(ly - 5)}" width="12" height="10" rx="2"/>'
+        legend.append(legend_key(tip, sw + f'<text x="{_n(lx + 18)}" y="{_n(ly + 4)}">{html.escape(text)}</text>'))
+        lx += w + 18
+
+    # --- rows
+    top = ly + 22
+    ys = [top + _BC_ROW * i for i in range(len(rows))]  # top of each row's slot
+    bottom = ys[-1] + _BC_ROW
+
+    bands = []
+    if has_band:
+        for c in controls:
+            lo, hi = x(c["pct"] - noise), x(c["pct"] + noise)
+            ci = rows.index(c)
+            y_top, y_bot = (top, bottom) if len(controls) == 1 else (ys[ci], ys[ci] + _BC_ROW)
+            bands.append(f'<rect class="band" x="{_n(lo)}" y="{_n(y_top)}" width="{_n(hi - lo)}" height="{_n(y_bot - y_top)}"/>')
+
+    groups, spoken = [], []
+    for r, ry in zip(rows, ys):
+        by, cy = ry + (_BC_ROW - _BC_BAR) / 2, ry + _BC_ROW / 2
+        bar = _bc_bar(r["kind"], x0, x(r["pct"]) - x0, by)
+        lo, hi = x(r["lo"]), x(r["hi"])
+        d = f"M{_n(lo)} {_n(cy)}H{_n(hi)}M{_n(lo)} {_n(cy - 4)}V{_n(cy + 4)}M{_n(hi)} {_n(cy - 4)}V{_n(cy + 4)}"
+        whisker = f'<g class="iv"><path class="halo" d="{d}"/><path class="wh" d="{d}"/></g>'
+        vx = max(x(r["pct"]), hi) + 7
+        value = f'<text class="val" x="{_n(vx)}" y="{_n(cy + 4)}">{_pct(r["pct"])}</text>'
+        shown = _rc_short(r["name"])
+        name = f'<text x="{_n(x0 - 8)}" y="{_n(cy + 4)}" text-anchor="end">{html.escape(shown)}</text>'
+        tip = f'{r["name"]}: {_pct(r["pct"])} ({r["k"]} of {r["n"]}); 95% interval {r["lo"]:.1f} to {r["hi"]:.1f}%'
+        hit = f'<rect class="hit" x="0" y="{_n(ry)}" width="{_n(_BC_FIG_W)}" height="{_BC_ROW}" rx="3"/>'
+        groups.append(f'<g class="row tipped" tabindex="0"><title>{html.escape(tip)}</title>{hit}{bar}{whisker}{value}{name}</g>')
+        spoken.append(tip)
+
+    # --- rate axis: the baseline, ticks every 20 points, the label
+    ticks = "".join(
+        f'<line x1="{_n(x(p))}" x2="{_n(x(p))}" y1="{_n(bottom)}" y2="{_n(bottom + 4)}"/>'
+        f'<text x="{_n(x(p))}" y="{_n(bottom + 17)}" text-anchor="middle">{p}</text>'
+        for p in range(0, 101, 20)
+    )
+    axis = (
+        f'<g class="axis"><line x1="{_n(x0)}" x2="{_n(x0)}" y1="{_n(top)}" y2="{_n(bottom)}"/>'
+        f'<line x1="{_n(x0)}" x2="{_n(x1)}" y1="{_n(bottom)}" y2="{_n(bottom)}"/>{ticks}</g>'
+    )
+    axlab = f'<text class="axlab" x="{_n((x0 + x1) / 2)}" y="{_n(bottom + 36)}" text-anchor="middle">{html.escape(axis_label)}</text>'
+
+    return (
+        f'<svg class="bc" viewBox="0 0 {_n(_BC_FIG_W)} {_n(bottom + 46)}" role="img"><title>{html.escape(title)}</title>'
+        f'<desc>{html.escape("; ".join(spoken))}</desc><g class="legend">{"".join(legend)}</g>'
+        + "".join(bands) + "".join(groups) + axis + axlab + "</svg>"
     )

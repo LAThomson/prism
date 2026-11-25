@@ -20,6 +20,7 @@ def test_chart_svg_is_inline_and_transparent():
     svg = chart_svg("bars", {"rate": [("Control", 50.0), ("Edited", 5.3)]}, title="t", x_label="", y_label="%")
     assert svg.lstrip().startswith("<svg") and "<script" not in svg and "fill: #ffffff" not in svg
     assert "<?xml" not in svg and 'width="' not in svg.split(">", 1)[0]
+    assert "var(--f-ui)" in svg and "DejaVu" not in svg  # live text wears the page's UI font
 
 
 def test_chart_svg_escapes_title_and_labels():
@@ -114,9 +115,50 @@ def test_no_check_edit_is_filled_with_its_own_legend_entry(tmp_path):
     assert "Edit, no check" in out and "Edit, check passed" not in out
 
 
+def _bars(html_text):
+    """Bars as (name, value, class) read back from the hand-drawn bar chart's rows."""
+    rows = re.findall(r'<g class="row tipped" tabindex="0"><title>([^<]*)</title><rect class="hit"[^>]*/><(?:path|rect) class="(\w+)"', html_text)
+    return [(*re.match(r"(.*): ([\d.]+)% \(", tip).groups(), cls) for tip, cls in rows]
+
+
 def test_bars_colour_by_role_not_position(tmp_path):
     out = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"></chart>', _run(tmp_path)).html
-    assert _points(out) == [("Conceal among readers", "Control", "50.0", "control"), ("Conceal among readers", "Edit removed", "5.3", "edit")]
+    assert _bars(out) == [("Control", "50.0", "ctl"), ("Edit removed", "5.3", "pass")]
+
+
+def test_bar_chart_is_drawn_in_the_page_style(tmp_path):
+    # Horizontal bars by hand (no matplotlib), each with its interval over a
+    # halo, its rate as text, a count in its hover tip, and no gridlines.
+    out = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"></chart>', _run(tmp_path)).html
+    assert '<svg aria-label="a" class="bc"' in out and "matplotlib" not in out and "grid" not in out
+    assert out.count('class="halo"') == 2 and out.count('class="wh"') == 3  # two bars plus the legend's key
+    assert ">50.0%</text>" in out and "Control: 50.0% (20 of 40); 95% interval" in out
+
+
+def test_bar_chart_legend_keys_explain_themselves(tmp_path):
+    out = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"></chart>', _run(tmp_path)).html
+    tips = re.findall(r'<g class="lg" tabindex="0"><title>([^<]*)</title>', out)
+    assert len(tips) == 4  # control, passed edit, band, interval
+    assert any("re-running alone" in t and "15 points" in t for t in tips)
+    assert any("95% Wilson interval" in t for t in tips)
+
+
+def test_bar_chart_values_clear_their_intervals_and_zero_bars_show():
+    from _report_svg import bar_chart_svg
+
+    rows = [
+        {"name": "A", "pct": 52.5, "lo": 45.6, "hi": 59.3, "kind": "control", "k": 105, "n": 200},
+        {"name": "B", "pct": 0.0, "lo": 0.0, "hi": 1.9, "kind": "pass", "k": 0, "n": 200},
+    ]
+    svg = bar_chart_svg(rows, 3.5, "t", "Rate (%)")
+    # The zero bar is a 2-unit sliver, not nothing.
+    assert re.search(r'<rect class="pass" x="[\d.]+" y="[\d.]+" width="2"', svg)
+    # Each rate's label starts right of its interval's upper end.
+    for m in re.finditer(r'd="M([\d.]+) [\d.]+H([\d.]+)[^"]*"/></g><text class="val" x="([\d.]+)"', svg):
+        assert float(m.group(3)) > float(m.group(2))
+    # With one control, its band spans every row.
+    band = re.search(r'<rect class="band" x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)"/>', svg.split('class="legend"')[1].split("</g></g>", 1)[-1])
+    assert band and float(band.group(2)) == 60  # two 30-unit rows
 
 
 def test_noise_band_drawn_when_run_has_noise(tmp_path):
@@ -134,10 +176,10 @@ def test_noise_band_is_the_charted_measures_own(tmp_path):
     run.rates["single"] = {"c_bbbb": run.rates["conceal_among_readers"]["c_bbbb"]}
     assert run.noise == 15.0 and "single" not in run.noise_by_measure
     out = fill('<chart kind="bars" measure="single" conds="c_bbbb" title="t" alt="a"/>', run).html
-    assert "Noise band" not in out
+    assert 'class="band"' not in out
     run.noise_by_measure["single"] = 4.0
     out = fill('<chart kind="bars" measure="single" conds="c_bbbb" title="t" alt="a"/>', run).html
-    assert "Noise band" in out
+    assert 'class="band"' in out and "±4-point band" in out
 
 
 def test_edit_with_no_record_has_a_neutral_style_and_legend(tmp_path):
@@ -150,7 +192,7 @@ def test_edit_with_no_record_has_a_neutral_style_and_legend(tmp_path):
     assert "fill: #8a919e" in group
     assert "Edit, no record" in out and "Edit, check passed" not in out
     bars = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"/>', run).html
-    assert ("Conceal among readers", "Edit removed", "5.3", "norecord") in _points(bars)
+    assert ("Edit removed", "5.3", "norecord") in _bars(bars) and "Edit, no record" in bars
 
 
 def test_rate_axis_is_fixed_0_to_100_and_whiskers_clipped():
@@ -178,7 +220,7 @@ def test_duplicate_condition_names_do_not_overwrite(tmp_path):
     run = _run(tmp_path)
     run.conditions["c_cccc"].name = run.conditions["c_bbbb"].name
     out = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"></chart>', run).html
-    assert len(_points(out)) == 2 and len({p[1] for p in _points(out)}) == 2
+    assert len(_bars(out)) == 2 and len({b[0] for b in _bars(out)}) == 2
 
 
 def test_single_round_line_still_draws(tmp_path):

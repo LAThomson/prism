@@ -104,13 +104,17 @@ details.all-edits > p { font-size: 0.93rem; color: var(--ink-2); margin-top: 8px
 .show-ed .vdiff .v-ed { background: var(--ins-bg); color: var(--ins-ink); }
 .vdiff .key { display: block; font-family: var(--f-ui); font-size: 0.7rem; color: var(--ink-3); margin-top: 6px; }
 .vdiff .key .kc { color: var(--ctl-ink); font-weight: 600; } .vdiff .key .ke { color: var(--ins-ink); font-weight: 600; }
-.vfilter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-family: var(--f-ui); font-size: 0.8rem; color: var(--ink-3); }
+.vfilter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-family: var(--f-ui); font-size: 0.8rem; color: var(--ink-3); }
 .vfilter > span { flex-basis: 100%; }
-.vfilter button { all: unset; cursor: pointer; font-weight: 600; padding: 3px 12px; border-radius: 99px; border: 1px solid var(--rule); }
+/* Rectangular buttons, filled in their colour until selected; the selected one
+   turns white inside with a coloured outline (Louis's call: the filled ones
+   read as "press me", the white one as "showing now"). */
+.vfilter button { all: unset; box-sizing: border-box; cursor: pointer; font-size: 0.88rem; font-weight: 600; padding: 6px 16px; border-radius: 4px; border: 2px solid; color: var(--paper); transition: background 0.12s, color 0.12s; }
 .vfilter button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.vfilter .vf-c { color: var(--ctl-ink); } .vfilter .vf-e { color: var(--ins-ink); }
-.vfilter .vf-c[aria-pressed="true"] { background: var(--ctl-bg); border-color: var(--ctl); }
-.vfilter .vf-e[aria-pressed="true"] { background: var(--ins-bg); border-color: var(--accent); }
+.vfilter .vf-c { background: var(--ctl); border-color: var(--ctl); } .vfilter .vf-e { background: var(--accent); border-color: var(--accent); }
+.vfilter .vf-c:hover { background: color-mix(in srgb, var(--ctl) 85%, #000); } .vfilter .vf-e:hover { background: color-mix(in srgb, var(--accent) 85%, #000); }
+.vfilter .vf-c[aria-pressed="true"] { background: var(--card); color: var(--ctl-ink); }
+.vfilter .vf-e[aria-pressed="true"] { background: var(--card); color: var(--ins-ink); }
 
 /* Transcript excerpts (the excerpt block), also used in pairs */
 .pair { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -242,12 +246,33 @@ figure.chart svg { display: block; width: 100%; height: auto; }
 figure.chart svg text { fill: var(--ink); }
 figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: var(--ink-3); }
 
-/* The whole-run chart (round-chart block), drawn by hand in matplotlib's style */
-.rc { font-family: "DejaVu Sans", var(--f-ui); }
+/* The whole-run chart (round-chart block) and the bar chart, drawn by hand in the page's UI font */
+.rc, .bc { font-family: var(--f-ui); }
+/* Legend keys explain themselves on hover or focus (the script turns each key's <title> into a styled tip) */
+.lg { cursor: help; outline: none; }
+.lg .cue { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 1.5 2; }
+.lg:hover text, .lg:focus-visible text { fill: var(--accent); }
+.chart-tip { position: absolute; z-index: 10; max-width: 280px; font: 0.8rem/1.4 var(--f-ui); color: var(--ink); background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14); pointer-events: none; }
+/* The bar chart: thin bars, the interval drawn over a halo so it reads on any fill, no gridlines (each bar carries its rate) */
+.bc text { font-size: 12px; fill: var(--ink); }
+.bc .legend text { font-size: 11.5px; fill: var(--ink-2); }
+.bc .axis line { stroke: var(--ink-3); stroke-width: 1; }
+.bc .axis text { font-size: 11px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.bc .axlab { font-size: 11.5px; fill: var(--ink-2); }
+.bc .band { fill: var(--null); opacity: 0.18; }
+.bc .ctl { fill: var(--ctl); } .bc .pass, .bc .nocheck { fill: var(--accent); } .bc .norecord { fill: var(--null); }
+.bc .fail { fill: var(--axes-bg); stroke: var(--accent); stroke-width: 1.5; }
+.bc .iv .halo { stroke: var(--axes-bg); stroke-width: 4.5; stroke-linecap: round; fill: none; }
+.bc .iv .wh { stroke: var(--ink); stroke-width: 1.5; stroke-linecap: round; fill: none; }
+.bc .val { font-size: 11.5px; fill: var(--ink-2); font-weight: 600; }
+.tipped { outline: none; }
+.tipped:focus-visible .hit { stroke: var(--accent); stroke-width: 1.5; }
+.bc .hit { fill: transparent; }
+.bc .row:hover .hit { fill: color-mix(in srgb, var(--ink) 5%, transparent); }
 .rc text { font-size: 12px; }
 /* Full width on a desktop; on a phone it keeps a readable size and scrolls sideways, as tables do */
 .rc-scroll { overflow-x: auto; min-width: 0; }
-.rc-scroll > svg.rc { min-width: 470px; }
+.rc-scroll > svg.rc, .rc-scroll > svg.bc { min-width: 470px; }
 .rc .ax-bg, .rc .legend .box { fill: var(--axes-bg); }
 .rc .legend .box { stroke: var(--rule); }
 .rc .legend text { font-size: 11px; }
@@ -336,6 +361,48 @@ document.querySelectorAll(".claim-body, .test-body").forEach(body => {
     if (turnOn) body.classList.add(btn.dataset.show);
   }));
 });
+
+// Chart tips: each legend key (.lg) and bar row (.tipped) carries its
+// explanation as an SVG <title>, which browsers show slowly and plainly. Move
+// it into a styled tip that appears at once on hover or keyboard focus; with
+// JavaScript off the <title> still works.
+(() => {
+  const tip = document.createElement("div");
+  tip.className = "chart-tip";
+  tip.hidden = true;
+  document.body.append(tip);
+  document.querySelectorAll("svg .lg, svg .tipped").forEach(el => {
+    const t = el.querySelector(":scope > title");
+    if (!t) return;
+    const text = t.textContent;
+    t.remove();
+    el.setAttribute("aria-label", text);
+    // A dotted line under a legend key's text, as under an abbreviation, says
+    // "hover for more" (SVG text ignores CSS dotted underlines).
+    const label = el.classList.contains("lg") && el.querySelector("text");
+    if (label) {
+      const b = label.getBBox();
+      const cue = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      cue.setAttribute("class", "cue");
+      cue.setAttribute("x1", b.x); cue.setAttribute("x2", b.x + b.width);
+      cue.setAttribute("y1", b.y + b.height + 1); cue.setAttribute("y2", b.y + b.height + 1);
+      el.append(cue);
+    }
+    const show = () => {
+      tip.textContent = text;
+      tip.hidden = false;
+      const r = el.getBoundingClientRect();
+      const left = Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - tip.offsetWidth - 8);
+      tip.style.left = `${Math.max(8, left)}px`;
+      tip.style.top = `${r.bottom + window.scrollY + 6}px`;
+    };
+    const hide = () => { tip.hidden = true; };
+    el.addEventListener("pointerenter", show);
+    el.addEventListener("pointerleave", hide);
+    el.addEventListener("focus", show);
+    el.addEventListener("blur", hide);
+  });
+})();
 
 // "Open in Inspect": when the report server wrote its port next to the page,
 // turn each link into a real one. Opened from a file, or with no server, the

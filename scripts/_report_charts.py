@@ -45,13 +45,18 @@ _RC = {
     "axes.edgecolor": NEUTRAL,
     "xtick.color": NEUTRAL,
     "ytick.color": NEUTRAL,
+    # Recessive furniture: value gridlines only (none along the categories),
+    # drawn behind the data, no top or right frame, and a legend without a box
+    # (a box over the gridlines looked pasted on).
     "axes.grid": True,
+    "axes.grid.axis": "y",
+    "axes.axisbelow": True,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
     "grid.color": NEUTRAL,
     "grid.alpha": 0.25,
     "grid.linewidth": 0.8,
-    "legend.facecolor": "none",
-    "legend.edgecolor": NEUTRAL,
-    "legend.framealpha": 1.0,
+    "legend.frameon": False,
 }
 
 
@@ -319,4 +324,7 @@ def chart_svg(
     # Drop the fixed pt size so CSS controls width; keep the viewBox.
     svg = re.sub(r'(<svg\b[^>]*?)\s+width="[^"]*"\s+height="[^"]*"', r"\1", svg, count=1)
     svg = svg.replace("<svg", '<svg role="img"', 1)
+    # matplotlib lays text out with DejaVu Sans metrics but the live text should
+    # wear the page's UI font, like the hand-drawn charts beside it.
+    svg = svg.replace("'DejaVu Sans'", "var(--f-ui)")
     return svg.replace(">", f"><title>{html.escape(title)}</title>", 1)

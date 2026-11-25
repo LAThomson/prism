@@ -21,7 +21,7 @@ from typing import Callable
 from _report_data import CHECKS, Condition, Rate, ReportDataError, RunData, is_edit
 from _report_logs import get_sample
 from _report_charts import KINDS, chart_svg
-from _report_svg import dot_plot_svg, predict_svg, round_chart_svg
+from _report_svg import bar_chart_svg, dot_plot_svg, predict_svg, round_chart_svg
 
 # The blocks of spec 5.3, plus the named-value block ``v`` and the page's
 # display names ``labels`` (whose entries are ``<l>`` elements).
@@ -1938,6 +1938,20 @@ def render_chart(block: Block, run: RunData) -> str:
         intervals = {"Control": ctl_iv, "Edits": edit_iv}
         styles = {"Control": ["control"] * len(ctl), "Edits": edit_st}
         bands = bands or None
+    elif kind == "bars":
+        # Bars are drawn by hand in the page's own style (horizontal, thin,
+        # each with its interval and rate), not by matplotlib.
+        have = [c for c in cids if c in rates]
+        if not have:
+            raise ReportDataError(f"no rates for measure '{measure}' in the chosen conditions")
+        kinds = {"control": "control", "edit": "pass", "failed": "fail", "nocheck": "nocheck", "norecord": "norecord"}
+        rows = []
+        for c in have:
+            lo, hi = rates[c].wilson95
+            rows.append({"name": shown[c], "pct": rates[c].pct, "lo": lo, "hi": hi, "kind": kinds[style(c)], "k": rates[c].k, "n": rates[c].n})
+        svg = bar_chart_svg(rows, noise, title, unit_label)
+        svg = svg.replace("<svg", f'<svg aria-label="{html.escape(alt, quote=True)}"', 1)
+        return f'<figure class="chart"><div class="rc-scroll">{svg}</div><figcaption>{html.escape(title)}</figcaption></figure>'
     else:
         have = [c for c in cids if c in rates]
         if have:
