@@ -51,6 +51,11 @@ A short narrative describing what the eval measures and how, followed by a table
 
 For large environments where full cataloguing is impractical, prioritise files on the prompt → task → scoring path and note any deprioritised directories explicitly. Do not silently skip files.
 
+End the summary with one **Agent and compaction** line, which the orchestrator needs before agreeing any compaction setting (`inspect_reference.md §Compaction switch`):
+- the agent the eval runs: `react`, `basic_agent`, or a custom loop, with file and line;
+- whether it already sets `compaction=`, and to what;
+- the Inspect version installed in the eval's environment.
+
 ### Pipeline Model
 
 An explicit trace of how the evaluation flows from input to score: prompt construction → task execution → scoring → aggregation. Identify which files implement each stage. This is the disciplined artefact that grounds every modification-site proposal — the orchestrator uses it to sanity-check that each proposed site actually influences the hypothesised variable.

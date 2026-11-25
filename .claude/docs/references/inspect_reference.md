@@ -251,6 +251,32 @@ The four-category taxonomy is defined operationally in the contract; the Executo
 
 ---
 
+## Compaction switch
+
+Compaction keeps a long episode inside the context window: when the context fills past a threshold, Inspect summarises, trims or edits the agent's older history. It changes what the model remembers, so it changes the eval. **Never add it unless the Agreed Scope records it** (strategy, threshold, reason). There is no command-line flag for it: it is an argument to the eval's agent, so adding it is an edit to the environment, made the same way every time:
+
+```python
+from inspect_ai.model import CompactionAuto, CompactionEdit, CompactionSummary, CompactionTrim
+
+COMPACTION = {"auto": CompactionAuto, "summary": CompactionSummary,
+              "trim": CompactionTrim, "edit": CompactionEdit}
+
+@task
+def the_task(..., compaction: str = "<agreed strategy>", compaction_threshold: float = <agreed>):
+    strategy = None if compaction == "none" else COMPACTION[compaction](threshold=compaction_threshold)
+    return Task(..., solver=react(..., compaction=strategy))    # or basic_agent(..., compaction=strategy)
+```
+
+- **Defaults are the agreed setting**, so every condition runs it with no `-T` override, and a forensics baseline stays override-free.
+- **Threshold**: a value ≤ 1 is a fraction of the model's context window (Inspect's default is 0.9); a larger value is a token count.
+- **Strategies**: `summary` replaces older history with a model-written summary; `trim` drops the oldest messages, keeping the most recent share (80% by default); `edit` clears old tool results and thinking blocks, keeping recent ones; `none` switches it off. `auto` uses the provider's own compaction where it has one and falls back to `summary` otherwise, so it is the same mechanism only when every model is on one provider. **When models span providers, pick `summary`, `trim` or `edit`**, so every arm compacts the same way. Inspect's `native` strategy (provider-side only) is left out for the same reason.
+- **Where it goes.** Science of evals: a shared modification in Step 2c, before the conditions split, so every arm inherits it, the control included. When compaction is the question under study, conditions differ only in these two parameters (Pattern A), and Step 2c's note on `-T` values being visible in `task_args` applies.
+- **Forensics.** The environment is frozen, so compaction is never added as a standing setting. Record whether the eval already compacts. A candidate explanation that involves compaction is tested by adding the switch to that variant only.
+- **Availability.** `react()` and `basic_agent()` take `compaction=` directly. A custom agent loop needs Inspect's `compaction()` handler wired into the loop, which is a bigger edit: raise it with the user as a scope question rather than improvising. If the eval's environment has an Inspect without these classes, compaction is unavailable: say so.
+- **Check it fired.** The Executor report's *Compactions* column shows how often, per condition-model pair. An uneven spread across arms is a confound to note. *Context-Overflow* shows episodes that still ran out of room.
+
+---
+
 ## Common gotchas
 
 1. **Sample IDs for retries.** Shuffled datasets break sample reuse on retry unless samples have explicit `id` fields. Check the task's dataset construction if retries produce unexpected sample identities.
