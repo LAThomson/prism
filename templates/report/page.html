@@ -318,6 +318,9 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 .fig .tipped:hover .hit, .fig .tipped:focus-visible .hit { fill: color-mix(in srgb, var(--ink) 6%, transparent); }
 .fig .tipped:focus-visible .hit { stroke: var(--accent); stroke-width: 1.5; }
 .fig .tipped.name:hover text, .fig .tipped.name:focus-visible text { fill: var(--accent); }
+/* lines: a failed-check point is a ring in its series' colour; a series' name at its right end is quieter ink */
+.fig-lines .pt.hollow { fill: var(--axes-bg); stroke-width: 1.6; }
+.fig-lines .slab { font-size: 11.5px; fill: var(--ink-2); }
 .rc .ax-bg, .rc .legend .box { fill: var(--axes-bg); }
 .rc .legend .box { stroke: var(--rule); }
 .rc .legend text { font-size: 11px; }
