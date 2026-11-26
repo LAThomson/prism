@@ -210,6 +210,9 @@ def pct(p: float, unit: bool = True) -> str:
         e.g. ``70%``, ``8.5%``, ``2%``.
     """
     s = f"{p:.0f}" if abs(p) >= 10 else f"{p:.1f}".removesuffix(".0")
+    # Never round a rate short of the extreme onto it: 199 of 200 is "99.5", not "100".
+    if s in ("100", "-100") and abs(p) < 100:
+        s = f"{p:.1f}"
     return s + ("%" if unit else "")
 
 
@@ -582,6 +585,8 @@ def _swatch(kind: str, x: float, y: float) -> str:
         )
     if kind in ("open", "filled"):
         return f'<circle class="{kind}" cx="{num(x + 6)}" cy="{num(y)}" r="4"/>'
+    if kind == "plus":  # rows built on an earlier edit, as the round chart marks them
+        return f'<text x="{num(x + 6)}" y="{num(y + 4)}" text-anchor="middle">+</text>'
     raise ValueError(f"unknown legend swatch {kind!r}")
 
 

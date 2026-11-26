@@ -18,10 +18,9 @@ from __future__ import annotations
 
 from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, LEGEND_SIZE, ROLES, Key, Linear, cut, diff_ci, esc, figure, hit, hwhisker,
+    FIG_W, LEGEND_ROW, LEGEND_SIZE, ROLES, Key, Linear, cut, diff_ci, esc, figure, hit, hwhisker, legend,
     label, marker, nice_ticks, num, role_key, signed, text_w, tick_text, tipped, x_axis,
 )  # fmt: skip
-from _report_figkit import _swatch as _kit_swatch
 from _report_fig_lines import rate_text
 
 
@@ -192,44 +191,6 @@ def _signed_tick(v: float) -> str:
 
 
 # --- the legend ----------------------------------------------------------------------
-# The kit's legend, plus one swatch it lacks: a "+" glyph for rows built on an
-# earlier edit (the round chart's convention). Lift into the kit if a second
-# kind needs it.
-
-
-def _legend(keys: list[Key], x: float, y: float, max_w: float) -> tuple[str, float]:
-    """A row of legend keys, wrapping onto more rows when they don't fit.
-
-    Parameters
-    ----------
-    keys : list[Key]
-        Entries in order; a ``plus`` swatch draws a "+" glyph, every other
-        swatch is the kit's.
-    x, y : float
-        Left edge and the first row's centre line.
-    max_w : float
-        Room per row.
-
-    Returns
-    -------
-    tuple[str, float]
-        ``(svg, height)``, as the kit's ``legend``.
-    """
-    out, lx, ly, rows = [], x, y, 1
-    for k in keys:
-        w = 18 + text_w(k.text, LEGEND_SIZE)
-        if lx + w > x + max_w and lx > x:
-            lx, ly, rows = x, ly + LEGEND_ROW, rows + 1
-        if k.swatch == "plus":
-            sw = f'<text x="{num(lx + 6)}" y="{num(ly + 4)}" text-anchor="middle">+</text>'
-        else:
-            sw = _kit_swatch(k.swatch, lx, ly)
-        inner = sw + f'<text x="{num(lx + 18)}" y="{num(ly + 4)}">{esc(k.text)}</text>'
-        out.append(f'<g class="lg" tabindex="0"><title>{esc(k.tip)}</title>{inner}</g>')
-        lx += w + 16
-    return f'<g class="lgd">{"".join(out)}</g>', rows * LEGEND_ROW
-
-
 # --- the drawing ---------------------------------------------------------------------
 
 
@@ -287,7 +248,7 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
     if noise is not None:
         keys.append(role_key("band", noise))
     keys.append(role_key("interval"))
-    lgd, lgd_h = _legend(keys, 8, 14, FIG_W - 16)
+    lgd, lgd_h = legend(keys, 8, 14, FIG_W - 16)
 
     # --- vertical layout: a heading row per labelled group, then its rows
     top = 14 + lgd_h - LEGEND_ROW + 20
