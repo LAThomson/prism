@@ -259,8 +259,13 @@ def field_list(fields: dict[str, dict]) -> str:
     return ", ".join(f"{k} ({values(f)})" for k, f in fields.items()) or "none"
 
 
-def field_values(run, cids: list[str], field: str) -> dict[str, list[float]]:
-    """One per-episode field's values for each chosen condition.
+def field_source(run, cids: list[str], field: str) -> str:
+    """Where a per-episode field comes from in the chosen conditions: one instrument for all.
+
+    A measure's per-episode rows (the graded measure) win over a log score
+    field of the same name, since the two can count different things (a log
+    ``sandbagged`` meaning "scored 50% or less", the graded one "deliberately
+    answered half wrong"). One figure never mixes them across conditions.
 
     Parameters
     ----------
@@ -269,8 +274,56 @@ def field_values(run, cids: list[str], field: str) -> dict[str, list[float]]:
     cids : list[str]
         Conditions.
     field : str
-        A numeric field of the logs (``Episode.values``), else a measure's
-        per-episode rows (``Episode.measures``).
+        Field name.
+
+    Returns
+    -------
+    str
+        ``"rows"`` (every chosen condition has per-episode rows for it) or
+        ``"log"`` (none does, and the logs carry it as a numeric field).
+
+    Raises
+    ------
+    ReportDataError
+        If some conditions have rows and others only the log field, or a
+        condition has neither (naming the fields they all have).
+    """
+    sources, missing = {}, []
+    for cid in cids:
+        eps = episodes(run, cid)
+        if any(e.measures.get(field) is not None for e in eps):
+            sources[cid] = "rows"
+        elif any(field in e.values for e in eps):
+            sources[cid] = "log"
+        else:
+            missing.append(cid)
+    if missing:
+        raise ReportDataError(
+            f"'{field}' isn't a per-episode value of {', '.join(missing)}; "
+            f"the chosen conditions all have: {field_list(available_fields(run, cids))}"
+        )
+    if len(set(sources.values())) > 1:
+        rows = [c for c, s in sources.items() if s == "rows"]
+        raise ReportDataError(
+            f"'{field}' comes from the graded measure's per-episode rows in {', '.join(rows)} and from the "
+            "eval logs' score field of that name in the others; a figure needs one source, so choose "
+            "conditions that all have rows for it"
+        )
+    return next(iter(sources.values()))
+
+
+def field_values(run, cids: list[str], field: str) -> dict[str, list[float]]:
+    """One per-episode field's values for each chosen condition, all from one source.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cids : list[str]
+        Conditions.
+    field : str
+        A measure with per-episode rows (``Episode.measures``), else a numeric
+        field of the logs (``Episode.values``); see `field_source`.
 
     Returns
     -------
@@ -281,52 +334,49 @@ def field_values(run, cids: list[str], field: str) -> dict[str, list[float]]:
     Raises
     ------
     ReportDataError
-        If any chosen condition has no value of the field, naming the fields
-        they all have.
+        As for `field_source`.
     """
-
-    out, missing = {}, []
+    source = field_source(run, cids, field)
+    out = {}
     for cid in cids:
         eps = episodes(run, cid)
-        # A measure's per-episode rows (the graded measure) win over a log
-        # score field of the same name, as in the split figure: the two can
-        # count different things (a log "sandbagged" meaning "scored 50% or
-        # less", the graded one "deliberately answered half wrong").
-        vals = [float(e.measures[field]) for e in eps if e.measures.get(field) is not None]
-        if not vals:
-            vals = [e.values[field] for e in eps if field in e.values]
-        if not vals:
-            missing.append(cid)
-        out[cid] = vals
-    if missing:
-        raise ReportDataError(
-            f"'{field}' isn't a per-episode value of {', '.join(missing)}; "
-            f"the chosen conditions all have: {field_list(available_fields(run, cids))}"
-        )
+        if source == "rows":
+            out[cid] = [float(e.measures[field]) for e in eps if e.measures.get(field) is not None]
+        else:
+            out[cid] = [e.values[field] for e in eps if field in e.values]
     return out
 
 
-def field_title(field: str) -> str:
+def field_title(field: str, source: str = "log") -> str:
     """A field's name in plain words, for an axis title or a legend.
 
     Parameters
     ----------
     field : str
         Field name.
+    source : str
+        ``"rows"`` or ``"log"`` (see `field_source`). The writer's label for a
+        measure names the graded measure, so it is used only for its rows,
+        never for a log score field that happens to share the name.
 
     Returns
     -------
     str
         The transcript fields' descriptions ("Assistant turns in the
-        transcript"); else the writer's ``<l measure>`` label for it; else
-        "Per-episode" and the field's words, e.g. "Per-episode accuracy".
+        transcript"); for rows, the writer's ``<l measure>`` label; else
+        "Per-episode" and the field's words, e.g. "Per-episode accuracy",
+        marked as the scorer's when a graded measure shares the name.
     """
     from _report_blocks import _label
 
     if field in TRANSCRIPT_FIELDS:
         text = TRANSCRIPT_FIELDS[field]
         return text[:1].upper() + text[1:]
-    return _label("measure", field) or "Per-episode " + " ".join(field.replace("_", " ").split())
+    words = " ".join(field.replace("_", " ").split())
+    if source == "rows":
+        return _label("measure", field) or "Per-episode " + words
+    return f"Per-episode {words} (the eval's scorer)" if _label("measure", field) else f"Per-episode {words}"
+
 
 def clear_cache() -> None:
     """Forget cached logs and episodes (tests, and a build of a second run)."""

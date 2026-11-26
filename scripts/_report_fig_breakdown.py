@@ -285,9 +285,9 @@ def render(block, run) -> str:
     str
         The figure with its caption.
     """
-    from _report_blocks import _list, _need, chart_conds, cond_about, figure_html, measure_label, shown_names
-    from _report_episodes import TRANSCRIPT_FIELDS, episodes
-    from _report_episodes import available_fields, field_list, field_values
+    from _report_blocks import _list, _need, chart_conds, cond_about, figure_html, shown_names
+    from _report_episodes import episodes
+    from _report_episodes import available_fields, field_list, field_source, field_title, field_values
 
     title, alt, by = _need(block, "title", "alt", "by")
     cids = chart_conds(block, run, 1, MAX_ROWS)
@@ -309,7 +309,9 @@ def render(block, run) -> str:
             raise ReportDataError(f"{exc}: {hint}") from None
     else:
         values = field_values(run, cids, by)
-        lead = (TRANSCRIPT_FIELDS[by][:1].upper() + TRANSCRIPT_FIELDS[by][1:]) if by in TRANSCRIPT_FIELDS else measure_label(by)
+        # The legend's lead is short: "Accuracy", not "Per-episode accuracy".
+        lead = field_title(by, field_source(run, cids, by)).removeprefix("Per-episode ")
+        lead = lead[:1].upper() + lead[1:]
         cats, counts = value_categories(values, by, lead)
     order = _list(block, "order")
     if order:

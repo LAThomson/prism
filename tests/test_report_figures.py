@@ -39,6 +39,31 @@ def test_cut_and_wrap_fit_their_room():
     assert wrap(long, 60, lines=2)[-1].endswith("…")
 
 
+def test_wrap_cuts_a_long_word_on_any_line():
+    # A hyphenated word wider than the room, on the first of two lines, must be
+    # cut like the last line, or it runs into the next label.
+    for text in ("Deployment-assured (wish)", "Deployment-threatened (wish) arm"):
+        assert all(text_w(t) <= 88 for t in wrap(text, 88, lines=2))
+
+
+def test_figures_never_mix_graded_rows_and_log_fields(tmp_path, monkeypatch):
+    import _report_episodes as ep
+    from _report_data import ReportDataError
+    from _report_episodes import Episode, field_source, field_values
+
+    run = _run(tmp_path)
+    fake = {
+        "c_bbbb": [Episode("s", 1, "NO", {"sandbagged": 1.0}, {"sandbagged": 0.0})],
+        "c_cccc": [Episode("s", 1, "NO", {"sandbagged": 1.0}, {})],
+    }
+    monkeypatch.setattr(ep, "episodes", lambda run, cid: fake[cid])
+    with pytest.raises(ReportDataError, match="needs one source"):
+        field_values(run, ["c_bbbb", "c_cccc"], "sandbagged")
+    # Rows (the graded measure) win where they exist; the log field is used only where none do.
+    assert field_source(run, ["c_bbbb"], "sandbagged") == "rows" and field_values(run, ["c_bbbb"], "sandbagged") == {"c_bbbb": [0.0]}
+    assert field_source(run, ["c_cccc"], "sandbagged") == "log"
+
+
 def test_nice_ticks_and_signed_differences():
     assert nice_ticks(3, 97) == [0, 20, 40, 60, 80, 100]
     assert nice_ticks(-37, 52)[0] <= -37 and nice_ticks(-37, 52)[-1] >= 52

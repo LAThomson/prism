@@ -152,8 +152,10 @@ def wrap(s: str, max_w: float, size: float = 12.0, bold: bool = False, lines: in
             continue
         out.append(line)
         if len(out) == lines - 1:
-            # The last line takes everything left, cut to fit.
-            return out + [cut(" ".join(words[i:]), max_w, size, bold)]
+            # The last line takes everything left, cut to fit. Every earlier
+            # line is cut too: a single word wider than the room must not
+            # run into its neighbour.
+            return [cut(t, max_w, size, bold) for t in out] + [cut(" ".join(words[i:]), max_w, size, bold)]
         line = w
     out.append(line)
     return [cut(t, max_w, size, bold) for t in out]

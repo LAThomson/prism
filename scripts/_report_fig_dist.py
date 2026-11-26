@@ -21,7 +21,7 @@ from __future__ import annotations
 import math
 
 from _report_data import ReportDataError
-from _report_episodes import field_title, field_values
+from _report_episodes import field_source, field_title, field_values
 from _report_figkit import (
     FIG_W, LEGEND_ROW, Key, Linear, cut, esc, figure, hit, legend, nice_ticks, num, pct, text_w,
     tick_text, tipped, x_axis,
@@ -97,7 +97,7 @@ def render(block, run) -> str:
 
     names = shown_names(run, cids)
     rows = [{"name": names[c], "kind": role_of(run, c), "about": cond_about(c), "values": values[c]} for c in cids]
-    return figure_html(dist_svg(rows, alt, field_title(field), unit, log=scale == "log"), title)
+    return figure_html(dist_svg(rows, alt, field_title(field, field_source(run, cids, field)), unit, log=scale == "log"), title)
 
 
 # --- layout constants -------------------------------------------------------------------
