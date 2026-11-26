@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, LEGEND_SIZE, ROLES, Key, Linear, cut, diff_ci, esc, figure, hit, hwhisker, legend,
+    FIG_W, LEGEND_ROW, ROLES, Key, Linear, cut, diff_ci, esc, figure, hit, hwhisker, legend,
     label, marker, nice_ticks, num, role_key, signed, text_w, tick_text, tipped, x_axis,
 )  # fmt: skip
 from _report_fig_lines import rate_text

@@ -22,10 +22,9 @@ import math
 
 from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, LEGEND_SIZE, Key, Linear, cut, esc, figure, hit, nice_ticks, num, pct, text_w,
+    FIG_W, LEGEND_ROW, Key, Linear, cut, esc, figure, hit, legend, nice_ticks, num, pct, text_w,
     tick_text, tipped, x_axis,
 )  # fmt: skip
-from _report_figkit import _swatch as _kit_swatch
 
 # --- reading a per-episode field -----------------------------------------------------
 
@@ -411,58 +410,27 @@ def _thin(ticks: list[float], sc, fmt, room: float = 8.0, keep=None) -> list[flo
 # --- drawing -------------------------------------------------------------------------------
 
 
-def _legend(keys: list[Key], x: float, y: float, max_w: float) -> tuple[str, float]:
-    """A legend row like the kit's, plus swatches of this figure's own.
-
-    The extra swatches are ``bar`` / ``bar-ctl`` (a histogram bar in an
-    edit's or the control's colour), ``dot`` / ``dot-ctl`` (translucent
-    episode dots), ``box`` (a box with its median tick), ``whisker`` and
-    ``height`` (a capped vertical bar: the histogram rows' height scale).
-
-    Parameters
-    ----------
-    keys : list[Key]
-        Entries in order.
-    x, y : float
-        Left edge and the first row's centre line.
-    max_w : float
-        Room per row.
-
-    Returns
-    -------
-    tuple[str, float]
-        ``(svg, height)``, as `_report_figkit.legend`.
-    """
-    def swatch(kind: str, lx: float, ly: float) -> str:
-        if kind in ("bar", "bar-ctl"):
-            cls = "dot ctl" if kind == "bar-ctl" else "dot"
-            return f'<rect class="{cls}" x="{num(lx + 2)}" y="{num(ly - 6)}" width="8" height="12" rx="1"/>'
-        if kind in ("dot", "dot-ctl"):
-            cls = "dot ctl" if kind == "dot-ctl" else "dot"
-            return "".join(
-                f'<circle class="{cls}" cx="{num(lx + dx)}" cy="{num(ly + dy)}" r="{_DOT_R}"/>'
-                for dx, dy in ((2.5, 2), (6, -2.5), (9.5, 1.5))
-            )
-        if kind == "box":
-            return (
-                f'<rect class="box" x="{num(lx)}" y="{num(ly - 5)}" width="12" height="10"/>'
-                f'<line class="med" x1="{num(lx + 5)}" x2="{num(lx + 5)}" y1="{num(ly - 7)}" y2="{num(ly + 7)}"/>'
-            )
-        if kind == "height":
-            return f'<path class="box" d="M{num(lx + 6)} {num(ly - 7)}V{num(ly + 7)}M{num(lx + 3)} {num(ly - 7)}H{num(lx + 9)}M{num(lx + 3)} {num(ly + 7)}H{num(lx + 9)}"/>'
-        if kind == "whisker":
-            return f'<path class="box" d="M{num(lx)} {num(ly)}H{num(lx + 12)}M{num(lx)} {num(ly - 4)}V{num(ly + 4)}M{num(lx + 12)} {num(ly - 4)}V{num(ly + 4)}"/>'
-        return _kit_swatch(kind, lx, ly)
-
-    out, lx, ly, rows = [], x, y, 1
-    for k in keys:
-        w = 18 + text_w(k.text, LEGEND_SIZE)
-        if lx + w > x + max_w and lx > x:
-            lx, ly, rows = x, ly + LEGEND_ROW, rows + 1
-        inner = swatch(k.swatch, lx, ly) + f'<text x="{num(lx + 18)}" y="{num(ly + 4)}">{esc(k.text)}</text>'
-        out.append(f'<g class="lg" tabindex="0"><title>{esc(k.tip)}</title>{inner}</g>')
-        lx += w + 16
-    return f'<g class="lgd">{"".join(out)}</g>', rows * LEGEND_ROW
+def _swatch_extra(kind: str, lx: float, ly: float) -> str | None:
+    """The distribution's own legend swatches (bars, dots, box, height scale, whisker); None for the kit's."""
+    if kind in ("bar", "bar-ctl"):
+        cls = "dot ctl" if kind == "bar-ctl" else "dot"
+        return f'<rect class="{cls}" x="{num(lx + 2)}" y="{num(ly - 6)}" width="8" height="12" rx="1"/>'
+    if kind in ("dot", "dot-ctl"):
+        cls = "dot ctl" if kind == "dot-ctl" else "dot"
+        return "".join(
+            f'<circle class="{cls}" cx="{num(lx + dx)}" cy="{num(ly + dy)}" r="{_DOT_R}"/>'
+            for dx, dy in ((2.5, 2), (6, -2.5), (9.5, 1.5))
+        )
+    if kind == "box":
+        return (
+            f'<rect class="box" x="{num(lx)}" y="{num(ly - 5)}" width="12" height="10"/>'
+            f'<line class="med" x1="{num(lx + 5)}" x2="{num(lx + 5)}" y1="{num(ly - 7)}" y2="{num(ly + 7)}"/>'
+        )
+    if kind == "height":
+        return f'<path class="box" d="M{num(lx + 6)} {num(ly - 7)}V{num(ly + 7)}M{num(lx + 3)} {num(ly - 7)}H{num(lx + 9)}M{num(lx + 3)} {num(ly + 7)}H{num(lx + 9)}"/>'
+    if kind == "whisker":
+        return f'<path class="box" d="M{num(lx)} {num(ly)}H{num(lx + 12)}M{num(lx)} {num(ly - 4)}V{num(ly + 4)}M{num(lx + 12)} {num(ly - 4)}V{num(ly + 4)}"/>'
+    return None
 
 
 def _row_name(name: str, about: str | None, stats: str, n: int, x: float, y: float, max_w: float) -> str:
@@ -610,7 +578,7 @@ def dist_svg(rows: list[dict], title: str, axis_title: str, unit: dict, log: boo
             keys.append(Key("dot", "Edit", "One dot per episode of an edited condition"))
         keys.append(Key("box", "Median and middle half", "Bold tick: the median episode; box: the middle half of episodes (25th to 75th percentile)"))
         keys.append(Key("whisker", "5th–95th percentile", "Whiskers reach the 5th and 95th percentiles, not the extremes, so a few outliers don't set their length"))
-    lgd, lgd_h = _legend(keys, 8, 14, FIG_W - 16)
+    lgd, lgd_h = legend(keys, 8, 14, FIG_W - 16, swatch=_swatch_extra)
     top = 14 + lgd_h - LEGEND_ROW + 24
     bottom = top + _ROW * len(rows)
 

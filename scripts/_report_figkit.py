@@ -594,7 +594,7 @@ LEGEND_SIZE = 11.5
 LEGEND_ROW = 20
 
 
-def legend(keys: list[Key], x: float, y: float, max_w: float) -> tuple[str, float]:
+def legend(keys: list[Key], x: float, y: float, max_w: float, swatch=None) -> tuple[str, float]:
     """A row of legend keys, wrapping onto more rows when they don't fit.
 
     Parameters
@@ -605,6 +605,9 @@ def legend(keys: list[Key], x: float, y: float, max_w: float) -> tuple[str, floa
         Left edge and the first row's centre line.
     max_w : float
         Room per row.
+    swatch : callable or None
+        A figure kind's own swatches: ``swatch(kind, x, y)`` returns the SVG
+        for a swatch the kit doesn't draw, or None to use the kit's.
 
     Returns
     -------
@@ -617,7 +620,8 @@ def legend(keys: list[Key], x: float, y: float, max_w: float) -> tuple[str, floa
         w = 18 + text_w(k.text, LEGEND_SIZE)
         if lx + w > x + max_w and lx > x:
             lx, ly, rows = x, ly + LEGEND_ROW, rows + 1
-        inner = _swatch(k.swatch, lx, ly) + f'<text x="{num(lx + 18)}" y="{num(ly + 4)}">{esc(k.text)}</text>'
+        sw = (swatch(k.swatch, lx, ly) if swatch else None) or _swatch(k.swatch, lx, ly)
+        inner = sw + f'<text x="{num(lx + 18)}" y="{num(ly + 4)}">{esc(k.text)}</text>'
         out.append(f'<g class="lg" tabindex="0"><title>{esc(k.tip)}</title>{inner}</g>')
         lx += w + 16
     return f'<g class="lgd">{"".join(out)}</g>', rows * LEGEND_ROW
