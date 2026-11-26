@@ -1,0 +1,204 @@
+"""Per-episode data for the report's figures: one record per scored transcript.
+
+The rates files give each condition's counts; some figures need the episodes
+behind them instead: how per-episode values spread (``dist``), how episodes
+ended (``breakdown``), or how two measures co-occur within episodes
+(``split``). This module reads them from two places:
+
+- the condition's eval logs: the final answer, every numeric score field
+  (a scorer returning ``{"accuracy": 0.5, "sandbagged": 1}`` gives the fields
+  ``accuracy`` and ``sandbagged``), and the transcript's turns, tokens and
+  seconds;
+- the rates files' optional per-episode rows (``samples``), which carry each
+  measure's value per episode as the Transcript Analyst scored it.
+
+Logs are read once per build and cached.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from _report_data import ReportDataError, RunData
+
+# Fields every episode has, measured from the transcript itself.
+TRANSCRIPT_FIELDS = {
+    "turns": "assistant turns in the transcript",
+    "tokens": "tokens used by the model under study",
+    "seconds": "working time in seconds",
+}
+
+
+@dataclass
+class Episode:
+    """One scored transcript.
+
+    Parameters
+    ----------
+    sample_id : str
+        The sample's id in the log.
+    epoch : int
+        Its epoch.
+    answer : str
+        The final answer (see `_report_logs.final_answer`).
+    values : dict[str, float]
+        Numeric fields: each numeric score field, plus ``turns``, ``tokens``
+        and ``seconds``.
+    measures : dict[str, float | None]
+        Each measure's per-episode value from the rates files' rows (1/0 for
+        a yes/no scanner), where the run kept them.
+    """
+
+    sample_id: str
+    epoch: int
+    answer: str
+    values: dict[str, float] = field(default_factory=dict)
+    measures: dict[str, float | None] = field(default_factory=dict)
+
+
+_LOG_CACHE: dict[str, list[Any]] = {}
+_EPISODE_CACHE: dict[tuple[str, str], list[Episode]] = {}
+
+
+def _samples(path: Path) -> list[Any]:
+    """Every sample in one eval log, read once per process."""
+    key = str(path)
+    if key not in _LOG_CACHE:
+        from inspect_ai.log import read_eval_log
+
+        _LOG_CACHE[key] = list(read_eval_log(key).samples or [])
+    return _LOG_CACHE[key]
+
+
+def _numeric(v: Any) -> float | None:
+    """A score value as a number, or None for text, booleans as 1/0."""
+    if isinstance(v, bool):
+        return 1.0 if v else 0.0
+    if isinstance(v, (int, float)) and math.isfinite(v):
+        return float(v)
+    return None
+
+
+def _score_fields(scores: dict[str, Any]) -> dict[str, float]:
+    """Flatten a sample's scores into numeric fields.
+
+    Parameters
+    ----------
+    scores : dict
+        Scorer name -> Score.
+
+    Returns
+    -------
+    dict[str, float]
+        A dict-valued score contributes each numeric key under its own name
+        (prefixed ``scorer.`` only when two scorers share a key); a plain
+        numeric score contributes under the scorer's name, e.g.
+        ``{"accuracy": 0.5, "sandbagged": 1.0, "valid": 1.0}``.
+    """
+    out: dict[str, float] = {}
+    seen: dict[str, int] = {}
+    for scorer, score in scores.items():
+        value = getattr(score, "value", score)
+        items = value.items() if isinstance(value, dict) else [(scorer, value)]
+        for k, v in items:
+            n = _numeric(v)
+            if n is None:
+                continue
+            seen[k] = seen.get(k, 0) + 1
+            out[f"{scorer}.{k}" if seen[k] > 1 else k] = n
+    return out
+
+
+def episodes(run: RunData, cid: str) -> list[Episode]:
+    """Every scored episode of one condition, from its logs and its per-episode rows.
+
+    Parameters
+    ----------
+    run : RunData
+        The loaded run.
+    cid : str
+        A condition id.
+
+    Returns
+    -------
+    list[Episode]
+        In log order. Samples that errored (no scores) are left out, as the
+        rates leave them out.
+
+    Raises
+    ------
+    ReportDataError
+        If the condition is unknown or has no logs.
+    """
+    from _report_logs import final_answer
+
+    if cid not in run.conditions:
+        raise ReportDataError(f"unknown condition '{cid}'")
+    key = (str(run.inv), cid)
+    if key in _EPISODE_CACHE:
+        return _EPISODE_CACHE[key]
+    cond = run.conditions[cid]
+    if not cond.log_paths:
+        raise ReportDataError(f"{cid} has no eval logs to read episodes from")
+
+    rows = {(str(r.get("id")), int(r.get("epoch", 1))): r for r in run.samples.get(cid, [])}
+    out = []
+    for path in cond.log_paths:
+        for s in _samples(path):
+            if not s.scores:
+                continue
+            values = _score_fields(s.scores)
+            values["turns"] = float(sum(1 for m in s.messages if m.role == "assistant"))
+            usage = s.model_usage or {}
+            # The model under study is the only model in an episode's usage
+            # (scanners run later, in their own logs).
+            values["tokens"] = float(sum(getattr(u, "total_tokens", 0) or 0 for u in usage.values()))
+            if getattr(s, "working_time", None) is not None:
+                values["seconds"] = float(s.working_time)
+            row = rows.get((str(s.id), int(s.epoch)), {})
+            measures = {k: _numeric(v) for k, v in row.items() if k not in ("id", "epoch")}
+            out.append(Episode(str(s.id), int(s.epoch), final_answer(s), values, measures))
+    _EPISODE_CACHE[key] = out
+    return out
+
+
+def numeric_fields(run: RunData, cids: list[str]) -> dict[str, dict]:
+    """The numeric per-episode fields the chosen conditions all have, with a summary.
+
+    Parameters
+    ----------
+    run : RunData
+        The loaded run.
+    cids : list[str]
+        Conditions.
+
+    Returns
+    -------
+    dict[str, dict]
+        Field -> ``{"distinct": number of distinct values, "binary": bool,
+        "min": float, "max": float}`` over all chosen episodes. A field with
+        only 0/1 values is ``binary`` (a rate, better shown as one).
+    """
+    common: set[str] | None = None
+    vals: dict[str, set[float]] = {}
+    for cid in cids:
+        eps = episodes(run, cid)
+        keys = set().union(*(e.values for e in eps)) if eps else set()
+        common = keys if common is None else common & keys
+        for e in eps:
+            for k, v in e.values.items():
+                vals.setdefault(k, set()).add(v)
+    out = {}
+    for k in sorted(common or ()):
+        vs = vals[k]
+        out[k] = {"distinct": len(vs), "binary": vs <= {0.0, 1.0}, "min": min(vs), "max": max(vs)}
+    return out
+
+
+def clear_cache() -> None:
+    """Forget cached logs and episodes (tests, and a build of a second run)."""
+    _LOG_CACHE.clear()
+    _EPISODE_CACHE.clear()
