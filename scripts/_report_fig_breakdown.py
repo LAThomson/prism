@@ -287,7 +287,7 @@ def render(block, run) -> str:
     """
     from _report_blocks import _list, _need, chart_conds, cond_about, figure_html, measure_label, shown_names
     from _report_episodes import TRANSCRIPT_FIELDS, episodes
-    from _report_fig_dist import available_fields, field_list, field_values
+    from _report_episodes import available_fields, field_list, field_values
 
     title, alt, by = _need(block, "title", "alt", "by")
     cids = chart_conds(block, run, 1, MAX_ROWS)
