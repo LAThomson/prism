@@ -3,7 +3,12 @@
 from typing import Any
 
 from subagents.report_writer.system_prompt import SYSTEM_PROMPT
-from subagents.runner import INVESTIGATION_REQUESTS, contract_section, reask_section, run_agent
+from subagents.runner import INVESTIGATION_REQUESTS, contract_section, reask_section, run_agent, scaffold_doc
+
+# The figure menu and how to use it, embedded in every prompt: a Writer told
+# to read it only "before adding a chart" never learns what the menu offers,
+# so it never adds one.
+FIGURE_GUIDE = ".claude/docs/references/report_figure_guide.md"
 
 ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
 DISALLOWED_TOOLS = ["Edit", "Write", "Bash", "WebSearch", "WebFetch"]
@@ -95,6 +100,7 @@ async def run_report_writer(cwd: str | None = None, **data: Any) -> str:
     # example is the markup it copies the shape of.
     digest = read_embedded(data["digest_path"], "digest_path")
     example = read_embedded(data["example_path"], "example_path")
+    guide = read_embedded(scaffold_doc(FIGURE_GUIDE), "figure guide")
 
     prompt = f"""\
 ## Investigation
@@ -121,6 +127,13 @@ markup for cards, folds and next steps, not its content.
 ```html
 {example}
 ```
+
+## Figure Guide
+
+The figures you can add with `<chart>`, when each earns its place, each
+kind's attributes and limits, and how to caption it.
+
+{guide}
 """
 
     # The revision pass: the builder re-launches the Writer once with the cold

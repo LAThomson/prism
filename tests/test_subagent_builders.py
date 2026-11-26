@@ -574,6 +574,8 @@ def test_writer_prompt_embeds_digest_and_example(tmp_path, monkeypatch):
     assert '"c_cccc"' in got["prompt"]
     assert Path(data["example_path"]).read_text()[:40] in got["prompt"]
     assert "Revision pass" not in got["prompt"]  # the first pass has no reader notes
+    # The figure guide is embedded too, so a Writer knows the figure menu before deciding on figures.
+    assert "## Figure Guide" in got["prompt"] and 'kind="profile"' in got["prompt"]
 
 
 def test_writer_revision_pass_names_the_reader_notes(tmp_path, monkeypatch):
