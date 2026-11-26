@@ -79,7 +79,8 @@ Each `;`-separated row of `grid` is one line (a series), and each entry is that 
 
 Each condition is a labelled point at its two rates, with both intervals. `diagonal="yes"` adds a dashed y = x line.
 
-- **Limits:** 3 to 12 conditions.
+- **Limits:** 3 to 12 conditions, each rated on both measures (`x` and `y` must differ).
+- **Labels:** every point is named beside it. Points drawn on top of each other share one label, and a point with no room gets a number keyed below the plot. No fitted line or correlation is drawn: with a handful of arms, either would overstate the pattern.
 - **Best use:** whether a reasoning measure tracks the behaviour across arms. With a handful of arms this shows association across settings, not within episodes. For that, use `split`.
 
 ### `split`: is the behaviour concentrated in episodes with a feature?
@@ -89,6 +90,8 @@ Each condition is a labelled point at its two rates, with both intervals. `diago
 For each condition, the behaviour's rate among episodes whose reasoning shows the feature (filled) and among those without it (hollow), each with its interval and group size. Both names must have yes/no per-episode values: a measure listed in the condition's `per_episode.measure_rows`, or a yes/no field in its `per_episode.fields`.
 
 - **Limits:** 1 to 12 conditions.
+- **Small groups:** a group with fewer than 10 episodes is drawn faded, and a group with none draws nothing. A table beside the plot gives each group's rate and size.
+- **Same name, different count:** a score field in the logs can share its name with a graded measure and still count something else. In one sandbagging run, the log's `sandbagged` field meant "scored 50% or less", while the graded measure `sandbagged` meant "deliberately submitted a half-wrong answer". Per-episode rows (`measure_rows`) are the graded measure; a log field is the scorer's own. Name the measure in `<labels>` for what it actually counts, and say which in the text.
 - **Best use:** the most direct evidence that a feature of the reasoning goes with the behaviour. It is still correlational within episodes; an edit is what tests cause.
 
 ### `breakdown`: how episodes ended
