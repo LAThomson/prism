@@ -27,7 +27,7 @@ from _report_data import ReportDataError, RunData
 # Fields every episode has, measured from the transcript itself.
 TRANSCRIPT_FIELDS = {
     "turns": "assistant turns in the transcript",
-    "tokens": "tokens used by the model under study",
+    "tokens": "tokens used in the episode",
     "seconds": "working time in seconds",
 }
 
@@ -59,18 +59,17 @@ class Episode:
     measures: dict[str, float | None] = field(default_factory=dict)
 
 
-_LOG_CACHE: dict[str, list[Any]] = {}
+# Only the small per-episode records are kept between calls: a full log (every
+# message and event) can be gigabytes for long agentic transcripts, so samples
+# are read, summarised and dropped.
 _EPISODE_CACHE: dict[tuple[str, str], list[Episode]] = {}
 
 
 def _samples(path: Path) -> list[Any]:
-    """Every sample in one eval log, read once per process."""
-    key = str(path)
-    if key not in _LOG_CACHE:
-        from inspect_ai.log import read_eval_log
+    """Every sample in one eval log, read afresh (not cached; see `_EPISODE_CACHE`)."""
+    from inspect_ai.log import read_eval_log
 
-        _LOG_CACHE[key] = list(read_eval_log(key).samples or [])
-    return _LOG_CACHE[key]
+    return list(read_eval_log(str(path)).samples or [])
 
 
 def _numeric(v: Any) -> float | None:
@@ -104,10 +103,13 @@ def _score_fields(scores: dict[str, Any]) -> dict[str, float]:
         value = getattr(score, "value", score)
         items = value.items() if isinstance(value, dict) else [(scorer, value)]
         for k, v in items:
+            # Count the key before checking its value: a name must not move
+            # from one scorer to another in episodes where the first scorer's
+            # value happens not to be a number.
+            seen[k] = seen.get(k, 0) + 1
             n = _numeric(v)
             if n is None:
                 continue
-            seen[k] = seen.get(k, 0) + 1
             out[f"{scorer}.{k}" if seen[k] > 1 else k] = n
     return out
 
@@ -144,7 +146,7 @@ def episodes(run: RunData, cid: str) -> list[Episode]:
     if not cond.log_paths:
         raise ReportDataError(f"{cid} has no eval logs to read episodes from")
 
-    rows = {(str(r.get("id")), int(r.get("epoch", 1))): r for r in run.samples.get(cid, [])}
+    rows = {(str(r.get("id")), int(r.get("epoch") or 1)): r for r in run.samples.get(cid, [])}
     out = []
     for path in cond.log_paths:
         for s in _samples(path):
@@ -153,8 +155,10 @@ def episodes(run: RunData, cid: str) -> list[Episode]:
             values = _score_fields(s.scores)
             values["turns"] = float(sum(1 for m in s.messages if m.role == "assistant"))
             usage = s.model_usage or {}
-            # The model under study is the only model in an episode's usage
-            # (scanners run later, in their own logs).
+            # Every model the episode used: usually just the model under study
+            # (the Analyst's scanners run later, in their own logs), but an
+            # eval's own model-graded scorer may add to it, so the label says
+            # "used in the episode".
             values["tokens"] = float(sum(getattr(u, "total_tokens", 0) or 0 for u in usage.values()))
             if getattr(s, "working_time", None) is not None:
                 values["seconds"] = float(s.working_time)
@@ -379,6 +383,6 @@ def field_title(field: str, source: str = "log") -> str:
 
 
 def clear_cache() -> None:
-    """Forget cached logs and episodes (tests, and a build of a second run)."""
-    _LOG_CACHE.clear()
+    """Forget cached episodes (tests, and a build of a second run)."""
+
     _EPISODE_CACHE.clear()

@@ -315,7 +315,7 @@ def _samples_of(log_paths: list[Path]) -> tuple[list[str], list[int], dict[str, 
     """
     by_id: dict[str, set[int]] = {}
     for path in log_paths:
-        # Read through the episode loader's cache: the figures read the same logs.
+        # Read with the episode loader's reader, which keeps no sample in memory.
         for s in _episode_samples(path):
             by_id.setdefault(str(s.id), set()).add(int(s.epoch))
     epochs = sorted(set().union(*by_id.values())) if by_id else []

@@ -347,8 +347,14 @@ def _load_rates(files: list[Path], scopes: dict[str, dict[str, str]]):
                     )
                 rates.setdefault(measure, {})[cid] = rate
                 rated_in.setdefault((measure, cid), path.name)
+        # A condition analysed in two scopes keeps both files' per-episode
+        # rows, merged per episode, rather than only the last file's.
         for label, rows in data.get("samples", {}).items():
-            samples[cid_of(label)] = rows
+            merged = {(str(r.get("id")), r.get("epoch") or 1): r for r in samples.get(cid_of(label), [])}
+            for r in rows:
+                key = (str(r.get("id")), r.get("epoch") or 1)
+                merged[key] = {**merged.get(key, {}), **r}
+            samples[cid_of(label)] = list(merged.values())
     return rates, text, samples
 
 
