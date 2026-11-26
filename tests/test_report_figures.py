@@ -124,6 +124,18 @@ def test_profile_names_an_edit_used_as_the_reference(tmp_path):
     assert "points vs “Edit removed”" in page and "vs the control" not in page
 
 
+def test_profile_with_two_controls_needs_a_named_reference(tmp_path):
+    import html
+
+    run = _run(tmp_path)
+    run.rates["opened_note"]["c_aaaa"] = Rate(30, 40)
+    src = '<chart kind="profile" conds="c_aaaa,c_bbbb,c_cccc" measures="conceal_among_readers,opened_note" title="t" alt="a"{}/>'
+    out = fill(src.format(""), run)
+    assert any('name it with ref="…"' in e for e in out.errors), out.errors
+    named = fill(src.format(' ref="c_bbbb"'), run)
+    assert not named.errors and "vs the control" not in html.unescape(named.html)
+
+
 def test_profile_reference_can_be_chosen_or_dropped(tmp_path):
     run = _run(tmp_path)
     assert 'class="ref"' not in _profile(run, 'ref="none"').html

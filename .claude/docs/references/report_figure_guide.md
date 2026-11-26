@@ -49,6 +49,7 @@ Horizontal bars with 95% intervals and each rate printed, with the measure's noi
 A row per condition and a panel per measure, each panel a 0–100% axis with every rate as a dot, its 95% interval and its value. In each panel, a dashed line marks the reference control's rate inside that measure's noise band, so a reader scans down a panel to see which arms moved, and across a row to see one arm's whole profile. `ref` defaults to the first unmodified control in `conds`; `ref="none"` draws no line.
 
 - **Limits:** 2 to 14 conditions; 2 to 5 measures (4 reads best). For one measure use `bars`.
+- **One reference:** every arm is read against the reference, not its own control. List one round's arms with their control, or arms built on one edit with `ref` set to that edit. With controls from several rounds listed, `ref` is required. To compare each edit with its own control, use `effects`.
 - **Best use:** the behaviour's measure first, then the reasoning or manipulation-check measures that might explain it. The caption says which panels move together.
 
 ### `effects`: each edit's effect, with its uncertainty

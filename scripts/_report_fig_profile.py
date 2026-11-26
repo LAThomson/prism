@@ -61,7 +61,16 @@ def render(block, run) -> str:
             raise ReportDataError(f"ref '{ref_attr}' must be one of the chosen conds")
         ref = cids.index(ref_attr)
     else:
-        ref = next((i for i, c in enumerate(cids) if role_of(run, c) == "control"), None)
+        # Every arm is read against one reference. With controls from more
+        # than one round listed, which one is a choice the writer must make.
+        controls = [c for c in cids if role_of(run, c) == "control"]
+        if len(controls) > 1:
+            raise ReportDataError(
+                f"this profile lists {len(controls)} unmodified controls ({', '.join(controls)}); every arm is read "
+                'against one of them: name it with ref="…", or show one round\'s arms (kind="effects" compares '
+                "each edit with its own control)"
+            )
+        ref = cids.index(controls[0]) if controls else None
 
     names = shown_names(run, cids)
     rows = [
@@ -140,15 +149,18 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
     # --- legend: the roles drawn, the reference line and band, the interval
     kinds = [k for k in ("control", "pass", "fail", "nocheck", "norecord") if any(r["kind"] == k for r in rows)]
     keys = [role_key(k) for k in kinds]
-    # The reference is usually the unmodified control, but a writer may pick an
-    # edit that later edits build on; the legend then names that edit.
-    ref_is_control = ref is not None and rows[ref]["kind"] == "control"
+    # The reference is usually the one unmodified control, but a writer may
+    # pick an edit that later edits build on, or one of several controls; the
+    # legend and tips then name the reference itself.
+    ref_is_control = (
+        ref is not None and rows[ref]["kind"] == "control" and sum(r["kind"] == "control" for r in rows) == 1
+    )
     ref_name = "the control" if ref_is_control else (f"“{cut(rows[ref]['name'], 150, 11.5)}”" if ref is not None else "")
     if ref is not None:
         if ref_is_control:
             keys.append(Key("ref", "Control's rate", "Dashed line: the unmodified control's rate on each measure"))
         else:
-            keys.append(Key("ref", f"{cut(rows[ref]['name'], 150, 11.5)}'s rate", f"Dashed line: {rows[ref]['name']}'s rate on each measure, the edit the others are read against"))
+            keys.append(Key("ref", f"{cut(rows[ref]['name'], 150, 11.5)}'s rate", f"Dashed line: {rows[ref]['name']}'s rate on each measure, the arm the others are read against"))
         noises = {mm["noise"] for mm in measures if mm["noise"] is not None}
         if noises:
             w = num(max(noises)) if len(noises) == 1 else "each measure's"
