@@ -329,6 +329,12 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 .fig-scatter .tipped:hover .ptl, .fig-scatter .tipped:focus-visible .ptl { fill: var(--accent); }
 /* split: a group of fewer than 10 episodes is drawn faded, so it never looks as solid as a large one */
 .fig-split .few { opacity: 0.42; }
+/* The breakdown: shares printed in near-black, which reads better than white on every category fill in both modes
+   (contrast 3.5 to 10, against 1.7 to 4.8 for white); a fifth score value in pale blue, light in both modes. */
+.fig-breakdown .inval { fill: #1a1e26; }
+.fig-breakdown .cat6 { fill: color-mix(in srgb, var(--accent) 55%, #fff); }
+/* The distribution's histogram bars never overlap, so they need less of the dots' translucency. */
+.fig-dist rect.dot { fill-opacity: 0.85; }
 .rc .ax-bg, .rc .legend .box { fill: var(--axes-bg); }
 .rc .legend .box { stroke: var(--rule); }
 .rc .legend text { font-size: 11px; }
