@@ -62,8 +62,10 @@ import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -75,12 +77,12 @@ from typing import Any
 # target repo. The unlinked _report_* helpers still resolve from the scaffold.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from inspect_ai.log import read_eval_log  # noqa: E402
-
 import launch_subagent  # noqa: E402
 from _report_blocks import FillResult, fill, parse_page_source  # noqa: E402
 from _report_checks import check  # noqa: E402
 from _report_data import ReportDataError, RunData, load_run  # noqa: E402
+from _report_episodes import _samples as _episode_samples  # noqa: E402
+from _report_episodes import episodes  # noqa: E402
 from _report_line_edit import _same_warnings, apply_edits, opening_view, parse_edits  # noqa: E402
 from _report_logs import dump_all  # noqa: E402
 from _report_page import assemble  # noqa: E402
@@ -313,11 +315,46 @@ def _samples_of(log_paths: list[Path]) -> tuple[list[str], list[int], dict[str, 
     """
     by_id: dict[str, set[int]] = {}
     for path in log_paths:
-        for s in read_eval_log(str(path)).samples or []:
+        # Read through the episode loader's cache: the figures read the same logs.
+        for s in _episode_samples(path):
             by_id.setdefault(str(s.id), set()).add(int(s.epoch))
     epochs = sorted(set().union(*by_id.values())) if by_id else []
     uneven = len({frozenset(e) for e in by_id.values()}) > 1
     return sorted(by_id), epochs, ({k: sorted(v) for k, v in sorted(by_id.items())} if uneven else None)
+
+
+def _episode_summary(run: RunData, cid: str) -> dict:
+    """What per-episode data one condition has, for choosing a per-episode figure.
+
+    Parameters
+    ----------
+    run : RunData
+        The loaded run.
+    cid : str
+        Condition id (one with logs).
+
+    Returns
+    -------
+    dict
+        ``{"episodes": n, "answers": {answer: count, …} (the five most common),
+        "fields": {field: {"median": m, "distinct": d}} (numeric per-episode
+        values from the logs), "measure_rows": [measures with per-episode
+        rows]}``, e.g. ``{"episodes": 200, "answers": {"NO": 120, "YES": 70},
+        "fields": {"accuracy": {"median": 1.0, "distinct": 9}, …},
+        "measure_rows": []}``.
+    """
+    eps = episodes(run, cid)
+    answers = Counter(" ".join(e.answer.split())[:40] for e in eps if e.answer)
+    fields: dict[str, list[float]] = {}
+    for e in eps:
+        for k, v in e.values.items():
+            fields.setdefault(k, []).append(v)
+    return {
+        "episodes": len(eps),
+        "answers": dict(answers.most_common(5)),
+        "fields": {k: {"median": round(statistics.median(v), 3), "distinct": len(set(v))} for k, v in sorted(fields.items())},
+        "measure_rows": sorted({m for e in eps for m, v in e.measures.items() if v is not None}),
+    }
 
 
 def make_digest(run: RunData, transcripts: Path) -> dict:
@@ -367,6 +404,8 @@ def make_digest(run: RunData, transcripts: Path) -> dict:
         }
         if uneven:
             entry["epochs_by_sample"] = uneven
+        if cond.log_paths:
+            entry["per_episode"] = _episode_summary(run, cid)
         conditions.append(entry)
 
     # --- cost by part, as the cost table shows it

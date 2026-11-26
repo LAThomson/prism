@@ -181,6 +181,10 @@ def test_digest_is_deblinded_and_complete(tmp_path, example):
     assert len(rate["wilson95"]) == 2 and rate["wilson95"][0] < 5.3 < rate["wilson95"][1]
     assert c["verdict"]["check"] == "passed" and c["verdict"]["kappa"] == 0.9
     assert c["sample_ids"] == ["s1", "s2"] and c["epochs"] == [1, 2]
+    # Per-episode data the figures can use: episode count, answers, numeric fields.
+    pe = c["per_episode"]
+    assert pe["episodes"] == 4 and sum(pe["answers"].values()) <= 4
+    assert {"turns", "tokens"} <= set(pe["fields"]) and "measure_rows" in pe
     assert Path(digest["transcripts_dir"]).is_dir()
     # The digest replaces the label map: no opaque analyst label leaks into it.
     assert "condition_X" not in json.dumps(digest)
