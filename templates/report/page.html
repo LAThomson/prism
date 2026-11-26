@@ -327,6 +327,8 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 .fig-scatter .ptl, .fig-scatter .keyn { font-size: 11.5px; paint-order: stroke; stroke: var(--axes-bg); stroke-width: 3px; stroke-linejoin: round; }
 .fig-scatter .keyn { font-weight: 600; fill: var(--ink-2); }
 .fig-scatter .tipped:hover .ptl, .fig-scatter .tipped:focus-visible .ptl { fill: var(--accent); }
+/* split: a group of fewer than 10 episodes is drawn faded, so it never looks as solid as a large one */
+.fig-split .few { opacity: 0.42; }
 .rc .ax-bg, .rc .legend .box { fill: var(--axes-bg); }
 .rc .legend .box { stroke: var(--rule); }
 .rc .legend text { font-size: 11px; }
