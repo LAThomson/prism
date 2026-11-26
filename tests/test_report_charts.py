@@ -179,7 +179,8 @@ def test_chart_uses_writer_labels_for_names_and_axis(tmp_path):
 def test_captions_state_the_takeaway_without_typed_figures(tmp_path):
     # The number check reads prose, not block attributes, so captions are checked by the block.
     run = _run(tmp_path)
-    for title in ("Concealment fell to 5.3%", "A drop of 45 points", "Fell 45pp"):
+    for title in ("Concealment fell to 5.3%", "A drop of 45 points", "Fell 45pp", "Correct 95% of the time",
+                  "A 12-point drop", "n = 200 per arm", "5 of 20 episodes", "Ten per cent fewer, 10 per cent"):
         out = fill(f'<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="{title}" alt="a"/>', run)
         assert any("caption types the figure" in e for e in out.errors), title
         rc = fill(f'<round-chart title="{title}" alt="a"/>', run)

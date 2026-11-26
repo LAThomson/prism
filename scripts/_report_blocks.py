@@ -1885,10 +1885,15 @@ def role_of(run: RunData, cid: str) -> str:
     return {"passed": "pass", "failed": "fail"}.get(verdict.check, "nocheck")
 
 
-# A run figure typed in a caption: a percentage (other than an interval's
-# "95%") or a count of points. The number check reads prose, not block
-# attributes, so captions are checked here.
-_CAPTION_FIGURE_RE = re.compile(r"(?<![\w.])(?!95%)\d+(?:\.\d+)?\s*(?:%|per ?cent|points?\b|pp\b)", re.I)
+# Figures a caption must not type, beyond the prose check's own patterns
+# (percentages, points, kappa, n =, dollars): "per cent", "a 12-point drop",
+# "12 pts" and counts like "5 of 20". The number check reads prose, not block
+# attributes, so captions are checked here with the same rules.
+_CAPTION_EXTRA_RE = (
+    re.compile(r"(?<![\w.])\d+(?:\.\d+)?\s*per ?cent\b", re.I),
+    re.compile(r"(?<![\w.])\d+(?:\.\d+)?[- ](?:point|pts?)\b", re.I),
+    re.compile(r"(?<![\w.])\d+\s+(?:of|out of)\s+\d+\b", re.I),
+)
 
 
 def check_caption(title: str) -> None:
@@ -1905,7 +1910,12 @@ def check_caption(title: str) -> None:
         Naming the typed figure: captions state the takeaway in words, and
         the figure itself (and the text's value blocks) carry the numbers.
     """
-    m = _CAPTION_FIGURE_RE.search(title)
+    # Imported here: the checks module imports this one.
+    from _report_checks import _CONFIDENCE_LEVEL_RE, KEY_NUMBER_PATTERNS
+
+    # "a 95% interval" names a confidence level, as the prose check allows.
+    text = _CONFIDENCE_LEVEL_RE.sub(" ", title)
+    m = next((m for p in (*KEY_NUMBER_PATTERNS, *_CAPTION_EXTRA_RE) if (m := p.search(text))), None)
     if m:
         raise ReportDataError(
             f"the caption types the figure '{m.group(0)}'; say the takeaway in words "
