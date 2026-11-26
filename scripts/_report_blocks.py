@@ -2061,6 +2061,10 @@ def render_chart(block: Block, run: RunData) -> str:
         try:
             module = importlib.import_module(f"_report_fig_{kind}")
         except ModuleNotFoundError as exc:
+            # Only the kind's own module missing means "not available"; a
+            # broken import inside it is a real error and is reported as one.
+            if exc.name != f"_report_fig_{kind}":
+                raise
             raise ReportDataError(f"kind=\"{kind}\" is not available yet") from exc
         return module.render(block, run)
     if kind != "bars":

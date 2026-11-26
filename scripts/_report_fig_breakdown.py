@@ -51,6 +51,7 @@ _OTHER = "cat5"
 # explanation varies every time. A hyphen counts only with a space before it,
 # so "e-mail" stays whole; a full stop only with a space after it, so "3.5" does.
 _LEAD = re.compile(r"^\s*([\w'’]{1,24})(?:[.,:;!?]\s|\s+[-–—]|[–—]|\s*\(|\s*\n)\s*\S", re.S)
+_VERDICTS = {"yes", "no", "y", "n", "true", "false", "correct", "incorrect", "agree", "disagree", "approve", "reject"}
 
 
 def answer_key(answer: str) -> tuple[str, str, bool]:
@@ -71,6 +72,10 @@ def answer_key(answer: str) -> tuple[str, str, bool]:
         and ``" no. "`` -> ``("no", "no", False)``.
     """
     m = _LEAD.match(answer)
+    # Only a real verdict word leads a group: "A, C" and "Not sure, but YES"
+    # are whole answers, not "A" and "Not" with an explanation.
+    if m and m.group(1).casefold() not in _VERDICTS:
+        m = None
     shown = (m.group(1) if m else answer).strip().rstrip(".,;:!?").strip()
     return shown.casefold(), shown, bool(m)
 

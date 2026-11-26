@@ -247,7 +247,8 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
         keys.append(Key("plus", "Built on an earlier edit", "Rows marked + keep an earlier edit's changes, add their own, and are compared with that edit"))
     if noise is not None:
         keys.append(role_key("band", noise))
-    keys.append(role_key("interval"))
+    # The whiskers here are intervals for a difference, not for a rate.
+    keys.append(Key("interval", "95% interval", "95% interval for the change: the plausible range for the true difference (Newcombe)"))
     lgd, lgd_h = legend(keys, 8, 14, FIG_W - 16)
 
     # --- vertical layout: a heading row per labelled group, then its rows

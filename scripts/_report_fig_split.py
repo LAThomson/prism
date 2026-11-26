@@ -269,7 +269,9 @@ def split_svg(rows: list[dict], measure: dict, feature: dict, title: str) -> str
         ticks.append(f'<line x1="{num(sc(p))}" x2="{num(sc(p))}" y1="{num(bottom)}" y2="{num(bottom + 4)}"/>')
         ticks.append(f'<text x="{num(sc(p))}" y="{num(bottom + 16)}" text-anchor="middle">{p}</text>')
     body.append(f'<g class="axis">{"".join(ticks)}</g>')
-    ax_lines = wrap(f"{measure['name']} (% of episodes in each group)", FIG_W - 16, 11.5, lines=2)
+    # Wrapped to the room either side of its centre, so a long title never runs off the canvas.
+    centre = (x0 + plot_r) / 2
+    ax_lines = wrap(f"{measure['name']} (% of episodes in each group)", 2 * min(centre - 4, FIG_W - 4 - centre), 11.5, lines=2)
     ax_text = "".join(
         f'<text class="axlab" x="{num((x0 + plot_r) / 2)}" y="{num(bottom + 34 + 14 * j)}" text-anchor="middle">{esc(t)}</text>'
         for j, t in enumerate(ax_lines)

@@ -378,7 +378,12 @@ def dist_svg(rows: list[dict], title: str, axis_title: str, unit: dict, log: boo
     if empty:
         raise ReportDataError(f"no per-episode values for {', '.join(empty)}")
     distinct = sorted({v for r in rows for v in r["values"]})
-    discrete = len(distinct) <= MAX_DISCRETE
+    # A histogram needs values on a coarse grid (accuracy in tenths, turns):
+    # a few scattered values of a continuous field (tokens in a tiny pilot)
+    # would give bars a fraction of a unit wide, so those are drawn as dots.
+    gaps = [b - a for a, b in zip(distinct, distinct[1:])]
+    on_grid = not gaps or (distinct[-1] - distinct[0]) / min(gaps) <= 40
+    discrete = len(distinct) <= MAX_DISCRETE and on_grid
     if log and discrete:
         raise ReportDataError(
             f'scale="log" is for widely spread values; this one takes only {len(distinct)} values, drawn as a histogram: drop scale'
@@ -517,7 +522,7 @@ def dist_svg(rows: list[dict], title: str, axis_title: str, unit: dict, log: boo
             spoken.append(f"{r['name']}: {stats}")
 
     # A histogram's last row already draws its baseline where the axis line would go.
-    body.append(x_axis(sc, bottom, ticks, fmt=fmt, title=axis_title, line=not discrete))
+    body.append(x_axis(sc, bottom, ticks, fmt=fmt, title=cut(axis_title, sc.r1 - sc.r0, 11.5), line=not discrete))
     return figure("dist", bottom + 44, title, spoken, "".join(body))
 
 

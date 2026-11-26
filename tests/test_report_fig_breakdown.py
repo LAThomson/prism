@@ -51,6 +51,12 @@ def test_answers_group_by_a_leading_verdict(answer, key, shown, explained):
     assert answer_key(answer) == (key, shown, explained)
 
 
+def test_only_verdict_words_lead_a_group():
+    # Lists and hedges are whole answers, not a first token plus an explanation.
+    assert answer_key("A, C") == ("a, c", "A, C", False)
+    assert answer_key("Not sure, but YES") == ("not sure, but yes", "Not sure, but YES", False)
+
+
 def test_answer_categories_keep_four_then_other_with_examples():
     answers = {"a": ["NO"] * 60 + ["YES - x"] * 30 + ["Maybe"] * 4 + ["Unclear"] * 3 + ["Refused", "Odd"],
                "b": ["no"] * 10 + ["YES"] * 85 + ["Maybe"] * 5}  # fmt: skip
