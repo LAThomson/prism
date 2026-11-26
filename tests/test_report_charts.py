@@ -174,3 +174,15 @@ def test_chart_uses_writer_labels_for_names_and_axis(tmp_path):
     drawn = _svg_text(bars.html)
     assert not bars.errors and "Edit taken out" in drawn and "Unmodified" in drawn
     assert "Concealment among" in drawn and "edit_removed" not in drawn and "conceal_among_readers" not in drawn
+
+
+def test_captions_state_the_takeaway_without_typed_figures(tmp_path):
+    # The number check reads prose, not block attributes, so captions are checked by the block.
+    run = _run(tmp_path)
+    for title in ("Concealment fell to 5.3%", "A drop of 45 points", "Fell 45pp"):
+        out = fill(f'<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="{title}" alt="a"/>', run)
+        assert any("caption types the figure" in e for e in out.errors), title
+        rc = fill(f'<round-chart title="{title}" alt="a"/>', run)
+        assert any("caption types the figure" in e for e in rc.errors), title
+    ok = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="Removing the line ends concealment; bars show 95% intervals" alt="a"/>', run)
+    assert not ok.errors

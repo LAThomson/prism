@@ -1885,6 +1885,34 @@ def role_of(run: RunData, cid: str) -> str:
     return {"passed": "pass", "failed": "fail"}.get(verdict.check, "nocheck")
 
 
+# A run figure typed in a caption: a percentage (other than an interval's
+# "95%") or a count of points. The number check reads prose, not block
+# attributes, so captions are checked here.
+_CAPTION_FIGURE_RE = re.compile(r"(?<![\w.])(?!95%)\d+(?:\.\d+)?\s*(?:%|per ?cent|points?\b|pp\b)", re.I)
+
+
+def check_caption(title: str) -> None:
+    """Refuse a caption that types a figure from the run.
+
+    Parameters
+    ----------
+    title : str
+        The block's ``title``.
+
+    Raises
+    ------
+    ReportDataError
+        Naming the typed figure: captions state the takeaway in words, and
+        the figure itself (and the text's value blocks) carry the numbers.
+    """
+    m = _CAPTION_FIGURE_RE.search(title)
+    if m:
+        raise ReportDataError(
+            f"the caption types the figure '{m.group(0)}'; say the takeaway in words "
+            "(the figure shows the numbers, and the text can cite them with value blocks)"
+        )
+
+
 def figure_html(svg: str, title: str) -> str:
     """Wrap a figure's SVG with its caption, in a box a phone can scroll sideways.
 
@@ -2014,6 +2042,7 @@ def render_chart(block: Block, run: RunData) -> str:
         ``<figure class="chart">`` with the SVG and a caption from ``title``.
     """
     kind, title, alt = _need(block, "kind", "title", "alt")
+    check_caption(title)
     if kind in RETIRED_KINDS:
         raise ReportDataError(f"kind=\"{kind}\" is no longer offered: use {RETIRED_KINDS[kind]}")
     if kind in FIGURE_KINDS:
@@ -2071,6 +2100,7 @@ def render_round_chart(block: Block, run: RunData) -> str:
         then its edits; a round with no rates on the measure is left out.
     """
     title, alt = _need(block, "title", "alt")
+    check_caption(title)
     measure = block.attrs.get("measure") or run.primary_measure
     if not measure or measure not in run.rates:
         raise ReportDataError(f"unknown measure '{measure}'")
