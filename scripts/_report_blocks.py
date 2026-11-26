@@ -20,7 +20,6 @@ from typing import Callable
 
 from _report_data import CHECKS, Condition, Rate, ReportDataError, RunData, is_edit
 from _report_logs import get_sample
-from _report_charts import KINDS, chart_svg
 from _report_svg import bar_chart_svg, dot_plot_svg, predict_svg, round_chart_svg
 
 # The blocks of spec 5.3, plus the named-value block ``v`` and the page's
@@ -1847,19 +1846,165 @@ def _list(block: Block, name: str) -> list[str]:
     return [x.strip() for x in block.attrs.get(name, "").split(",") if x.strip()]
 
 
-def render_chart(block: Block, run: RunData) -> str:
-    """A matplotlib chart drawn from the run's rates or per-episode rows.
+# --- the figure menu ----------------------------------------------------------
+# Figure kinds drawn by their own module, ``_report_fig_<kind>.py``, each with
+# ``render(block, run) -> str``. The helpers below are what those modules share.
+
+FIGURE_KINDS = ("profile", "effects", "lines", "scatter", "breakdown", "dist", "split")
+
+# Kinds the menu no longer offers, with what to use instead.
+RETIRED_KINDS = {
+    "heatmap": 'kind="profile" (several measures side by side, with intervals)',
+    "hist": 'kind="dist" (per-episode values as dots with their quartiles)',
+    "line": 'kind="lines" (ordered levels or two crossed edits), or a <round-chart> for the whole run',
+}
+
+
+def role_of(run: RunData, cid: str) -> str:
+    """A condition's role as the figures draw it.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cid : str
+        Condition id.
+
+    Returns
+    -------
+    str
+        ``control`` (unmodified), ``pass`` / ``fail`` (an edit whose check
+        passed or failed), ``nocheck`` (an edit run without a check) or
+        ``norecord`` (an edit with no verdict on record).
+    """
+    if not is_edit(run.conditions[cid]):
+        return "control"
+    verdict = run.verdicts.get(cid)
+    if verdict is None:
+        return "norecord"
+    return {"passed": "pass", "failed": "fail"}.get(verdict.check, "nocheck")
+
+
+def figure_html(svg: str, title: str) -> str:
+    """Wrap a figure's SVG with its caption, in a box a phone can scroll sideways.
+
+    Parameters
+    ----------
+    svg : str
+        The drawing.
+    title : str
+        The block's ``title``: the caption.
+
+    Returns
+    -------
+    str
+        ``<figure class="chart">``.
+    """
+    return f'<figure class="chart"><div class="rc-scroll">{svg}</div><figcaption>{html.escape(title)}</figcaption></figure>'
+
+
+def chart_conds(block: Block, run: RunData, lo: int, hi: int, attr: str = "conds") -> list[str]:
+    """The block's condition list, checked: known ids, no repeats, a count the kind can draw.
 
     Parameters
     ----------
     block : Block
-        ``<chart kind="line|hist|heatmap|bars" measure="m" conds="c_a,c_b" |
-        rounds="all" [measures="m1,m2"] title="..." alt="..."/>``. ``line``
-        with ``rounds="all"`` plots each round's control (joined, purple, with
-        the charted measure's grey noise band when it has one) and each edit
-        as its own point (blue, hollow when its check failed, filled when it
-        had none; grey when the run has no verdict record for it);
-        ``heatmap`` takes ``measures`` instead of ``measure``.
+        The block.
+    run : RunData
+        The run.
+    lo, hi : int
+        Fewest and most conditions the kind draws well.
+    attr : str
+        Attribute holding the comma-separated ids.
+
+    Returns
+    -------
+    list[str]
+        The ids, in the writer's order (the order they are drawn).
+    """
+    cids = _list(block, attr)
+    if not cids:
+        raise ReportDataError(f"missing attribute {attr}")
+    for cid in cids:
+        _condition(run, cid)
+    dup = sorted({c for c in cids if cids.count(c) > 1})
+    if dup:
+        raise ReportDataError(f"{attr} lists {', '.join(dup)} twice")
+    if not lo <= len(cids) <= hi:
+        raise ReportDataError(f"this kind draws {lo} to {hi} conditions, not {len(cids)}")
+    return cids
+
+
+def chart_measure(run: RunData, m: str) -> str:
+    """Check a measure name exists in the run's rates.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    m : str
+        Measure name.
+
+    Returns
+    -------
+    str
+        ``m``.
+    """
+    if m not in run.rates:
+        raise ReportDataError(f"unknown measure '{m}' (the run has: {', '.join(sorted(run.rates))})")
+    return m
+
+
+def measure_desc(run: RunData, m: str) -> str:
+    """What a measure counts, for axis titles and hover tips.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    m : str
+        Measure name.
+
+    Returns
+    -------
+    str
+        The Analyst's description, else the writer's name for it, else the
+        cleaned key, without a trailing full stop.
+    """
+    return (run.measure_text.get(m) or _label("measure", m) or _clean_name(m)).strip().rstrip(".")
+
+
+def shown_names(run: RunData, cids: list[str]) -> dict[str, str]:
+    """Display names for the chosen conditions, made unique.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cids : list[str]
+        Conditions to be drawn together.
+
+    Returns
+    -------
+    dict[str, str]
+        cid -> name; a name two chosen conditions share gets its id appended.
+    """
+    names = {c: cond_label(run, c) for c in cids}
+    taken = list(names.values())
+    return {c: (f"{n} ({c})" if taken.count(n) > 1 else n) for c, n in names.items()}
+
+
+def render_chart(block: Block, run: RunData) -> str:
+    """A figure from the menu, drawn from the run's rates or per-episode data.
+
+    Parameters
+    ----------
+    block : Block
+        ``<chart kind="…" title="…" alt="…" …/>``. ``bars`` takes ``measure``
+        and ``conds`` (horizontal bars with 95% intervals, drawn here); every
+        other kind in `FIGURE_KINDS` is drawn by its own module, which
+        documents its attributes. A retired kind (``heatmap``, ``hist``,
+        ``line``) is refused with what to use instead.
     run : RunData
         The run.
 
@@ -1869,138 +2014,41 @@ def render_chart(block: Block, run: RunData) -> str:
         ``<figure class="chart">`` with the SVG and a caption from ``title``.
     """
     kind, title, alt = _need(block, "kind", "title", "alt")
-    if kind not in KINDS:
-        raise ReportDataError(f"unknown chart kind '{kind}' (use {', '.join(KINDS)})")
-    measures = _list(block, "measures") if kind == "heatmap" else _need(block, "measure")[:1]
-    if not measures:
-        raise ReportDataError("missing attribute measures")
-    for m in measures:
-        if m not in run.rates:
-            raise ReportDataError(f"unknown measure '{m}'")
-    measure = measures[0]
+    if kind in RETIRED_KINDS:
+        raise ReportDataError(f"kind=\"{kind}\" is no longer offered: use {RETIRED_KINDS[kind]}")
+    if kind in FIGURE_KINDS:
+        import importlib
+
+        try:
+            module = importlib.import_module(f"_report_fig_{kind}")
+        except ModuleNotFoundError as exc:
+            raise ReportDataError(f"kind=\"{kind}\" is not available yet") from exc
+        return module.render(block, run)
+    if kind != "bars":
+        menu = ", ".join(("bars",) + FIGURE_KINDS)
+        raise ReportDataError(f"unknown chart kind '{kind}' (use one of: {menu})")
+
+    # --- bars: one measure, a few conditions, each with its interval
+    (measure,) = _need(block, "measure")
+    chart_measure(run, measure)
     rates = run.rates[measure]
-    all_rounds = block.attrs.get("rounds") == "all"
-    cids = _list(block, "conds")
-    if not cids and not all_rounds:
-        raise ReportDataError('missing attribute conds (or rounds="all")')
-    for cid in cids:
-        _condition(run, cid)
-
-    # Display names (the writer's labels, else cleaned names) are keyed by cid
-    # internally; a name shared by two conditions gets its id appended so
-    # neither silently overwrites the other.
-    names = {c: cond_label(run, c) for c in run.conditions}
-    taken = [n for c, n in names.items() if c in cids or all_rounds]
-    shown = {c: (f"{n} ({c})" if taken.count(n) > 1 else n) for c, n in names.items()}
-
-    def style(cid: str) -> str:
-        """Plot role: control, edit (check passed), failed, nocheck, or norecord (no verdict, so no claim either way)."""
-        if not is_edit(run.conditions[cid]):
-            return "control"
-        verdict = run.verdicts.get(cid)
-        if verdict is None:
-            return "norecord"
-        return {"failed": "failed", "none": "nocheck"}.get(verdict.check, "edit")
-
-    # The band is the charted measure's own spread over unmodified draws.
-    noise = noise_for(run, measure)
-
-    # The axis label says what the measure is, with its unit: the writer's
-    # name for it, else the Analyst's description, else the cleaned key.
-    desc = _label("measure", measure) or run.measure_text.get(measure) or _clean_name(measure)
-    unit_label = desc.strip().rstrip(".") + " (%)"
-
-    # --- gather the series for this kind
-    intervals: dict | None = None
-    styles: dict | None = None
-    bands: list | None = None
-    x_label, y_label = "", unit_label
-    series: dict[str, list[tuple[str, float]]] = {}
-    rate_axis = True
-    if kind == "hist":
-        # Per-episode values only exist when the run kept sample rows.
-        raw: dict[str, list[float]] = {}
-        for cid in cids:
-            values = [row[measure] for row in run.samples.get(cid, []) if row.get(measure) is not None]
-            if values:
-                raw[shown[cid]] = [float(v) for v in values]
-        if not raw:
-            raise ReportDataError(f"no per-episode samples for measure '{measure}'")
-        # 0/1-scaled values are shown as percentages, matching the rate axis.
-        rate_axis = all(0.0 <= v <= 1.0 for vs in raw.values() for v in vs)
-        scale = 100.0 if rate_axis else 1.0
-        series = {n: [("", v * scale) for v in vs] for n, vs in raw.items()}
-        x_label, y_label = (unit_label if rate_axis else desc), "episodes"
-    elif kind == "heatmap":
-        for cid in cids:
-            pts = [(measure_label(m), run.rates[m][cid].pct) for m in measures if cid in run.rates[m]]
-            if pts:
-                series[shown[cid]] = pts
-        y_label = ""
-    elif all_rounds:
-        if kind != "line":
-            raise ReportDataError('rounds="all" is only for line charts')
-        # Controls form a joined line; every edit is its own point with its own interval.
-        ctl, ctl_iv, edits, edit_iv, edit_st, bands = [], [], [], [], [], []
-        for rnd in run.rounds:
-            label = round_label(rnd.index)
-            in_round = [c for c in rnd.cids if c in rates]
-            # The round's control is its edits' comparator (a second
-            # unmodified draw in the same round is not); a round without
-            # edits shows its unmodified draw.
-            edited = [c for c in in_round if is_edit(run.conditions[c])]
-            own = _control_for(run, run.conditions[edited[0]]) if edited else None
-            ctls = ([own.cid] if own is not None and own.cid in rates else []) or [
-                c for c in in_round if run.conditions[c].role == "control"
-            ] or [c for c in in_round if not is_edit(run.conditions[c])]
-            if ctls:
-                ctl.append((label, rates[ctls[0]].pct))
-                ctl_iv.append(rates[ctls[0]].wilson95)
-                if noise is not None:
-                    bands.append((label, rates[ctls[0]].pct - noise, rates[ctls[0]].pct + noise))
-            for c in in_round:
-                if is_edit(run.conditions[c]):
-                    edits.append((label, rates[c].pct))
-                    edit_iv.append(rates[c].wilson95)
-                    edit_st.append(style(c))
-        series = {n: p for n, p in (("Control", ctl), ("Edits", edits)) if p}
-        intervals = {"Control": ctl_iv, "Edits": edit_iv}
-        styles = {"Control": ["control"] * len(ctl), "Edits": edit_st}
-        bands = bands or None
-    elif kind == "bars":
-        # Bars are drawn by hand in the page's own style (horizontal, thin,
-        # each with its interval and rate), not by matplotlib.
-        have = [c for c in cids if c in rates]
-        if not have:
-            raise ReportDataError(f"no rates for measure '{measure}' in the chosen conditions")
-        kinds = {"control": "control", "edit": "pass", "failed": "fail", "nocheck": "nocheck", "norecord": "norecord"}
-        rows = []
-        for c in have:
-            lo, hi = rates[c].wilson95
-            rows.append({"name": shown[c], "pct": rates[c].pct, "lo": lo, "hi": hi, "kind": kinds[style(c)], "k": rates[c].k, "n": rates[c].n, "about": cond_about(c)})
-        svg = bar_chart_svg(rows, noise, alt, unit_label)
-        return f'<figure class="chart"><div class="rc-scroll">{svg}</div><figcaption>{html.escape(title)}</figcaption></figure>'
-    else:
-        have = [c for c in cids if c in rates]
-        if have:
-            name = measure_label(measure)
-            series = {name: [(shown[c], rates[c].pct) for c in have]}
-            intervals = {name: [rates[c].wilson95 for c in have]}
-            styles = {name: [style(c) for c in have]}
-            if noise is not None:
-                bands = [(shown[c], rates[c].pct - noise, rates[c].pct + noise) for c in have if style(c) == "control"] or None
-    if not series:
+    cids = chart_conds(block, run, 1, 14)
+    have = [c for c in cids if c in rates]
+    if not have:
         raise ReportDataError(f"no rates for measure '{measure}' in the chosen conditions")
-
-    # --- draw (matplotlib is imported lazily, so a missing install is a writer-facing error, not an import crash)
-    try:
-        svg = chart_svg(
-            kind, series, title=alt, x_label=x_label, y_label=y_label,
-            intervals=intervals, styles=styles, bands=bands, rate_axis=rate_axis,
-        )
-    except ImportError as exc:
-        raise ReportDataError(f"charts need matplotlib, which is not installed ({exc})") from exc
-    return f'<figure class="chart">{svg}<figcaption>{html.escape(title)}</figcaption></figure>'
+    shown = shown_names(run, cids)
+    rows = []
+    for c in have:
+        lo, hi = rates[c].wilson95
+        rows.append({
+            "name": shown[c], "pct": rates[c].pct, "lo": lo, "hi": hi, "kind": role_of(run, c),
+            "k": rates[c].k, "n": rates[c].n, "about": cond_about(c),
+        })  # fmt: skip
+    # The axis says what the measure is, with its unit: the writer's name for
+    # it, else the Analyst's description, else the cleaned key.
+    desc = _label("measure", measure) or run.measure_text.get(measure) or _clean_name(measure)
+    svg = bar_chart_svg(rows, noise_for(run, measure), alt, desc.strip().rstrip(".") + " (%)")
+    return figure_html(svg, title)
 
 
 def render_round_chart(block: Block, run: RunData) -> str:

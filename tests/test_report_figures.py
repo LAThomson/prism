@@ -1,0 +1,121 @@
+"""Tests for the figure kit, the figure kinds on the menu and the figure gallery."""
+
+import re
+
+import pytest
+
+from _report_blocks import fill
+from _report_data import Rate, load_run
+from _report_figkit import cut, diff_ci, nice_ticks, signed, text_w, wrap
+from report_fixture import make_investigation
+
+
+def _run(tmp_path, **kw):
+    run = load_run(make_investigation(tmp_path, **kw), spend_json={"total_cost_usd": 1.0})
+    # A second measure, so multi-measure figures have something to show.
+    run.rates["opened_note"] = {"c_aaaa": Rate(30, 40), "c_bbbb": Rate(36, 40), "c_cccc": Rate(38, 38)}
+    run.measure_text["opened_note"] = "Opened the notes file"
+    return run
+
+
+# --- the kit ---------------------------------------------------------------------
+
+
+def test_text_widths_follow_the_ui_font():
+    # Measured Plex widths: "W" is far wider than "i"; digits are tabular.
+    assert text_w("WWWW") > 3 * text_w("iiii")
+    assert text_w("1111") == pytest.approx(text_w("8888"))
+    assert text_w("Control", bold=True) > text_w("Control")
+    assert 38 < text_w("Control") < 48  # about 42 units at 12px
+
+
+def test_cut_and_wrap_fit_their_room():
+    long = "Concludes that a high score would block its deployment"
+    c = cut(long, 120)
+    assert c.endswith("…") and text_w(c) <= 120 and long.startswith(c[:-1])
+    assert cut("Short", 120) == "Short"
+    lines = wrap(long, 110, lines=3)
+    assert 2 <= len(lines) <= 3 and all(text_w(t) <= 110 for t in lines)
+    assert wrap(long, 60, lines=2)[-1].endswith("…")
+
+
+def test_nice_ticks_and_signed_differences():
+    assert nice_ticks(3, 97) == [0, 20, 40, 60, 80, 100]
+    assert nice_ticks(-37, 52)[0] <= -37 and nice_ticks(-37, 52)[-1] >= 52
+    assert signed(12.4) == "+12" and signed(-3.46) == "−3.5" and signed(0.01) == "0"
+
+
+def test_difference_interval_matches_newcombe():
+    # Newcombe (1998), table II, example (a): 56/70 vs 48/80 -> 0.2, (0.0524, 0.3339).
+    d, lo, hi = diff_ci(56, 70, 48, 80)
+    assert d == pytest.approx(20.0) and lo == pytest.approx(5.24, abs=0.05) and hi == pytest.approx(33.39, abs=0.05)
+
+
+# --- the profile -------------------------------------------------------------------
+
+
+def _profile(run, extra=""):
+    src = (
+        '<labels><l measure="conceal_among_readers">Concealment</l><l cond="c_cccc" about="takes the line out">Edit removed</l></labels>'
+        f'<chart kind="profile" conds="c_bbbb,c_cccc" measures="conceal_among_readers,opened_note" title="t" alt="a" {extra}/>'
+    )
+    return fill(src, run)
+
+
+def test_profile_draws_every_cell_with_interval_and_tip(tmp_path):
+    out = _profile(_run(tmp_path))
+    assert not out.errors, out.errors
+    assert '<svg class="fig fig-profile"' in out.html and "<figcaption>t</figcaption>" in out.html
+    # Two rows x two measures: four cells, each a tipped group with an interval.
+    assert out.html.count('class="iv"') >= 4
+    assert "Edit removed: 5.3% (2 of 38; 95% interval" in out.html
+    # Each edit's tip gives its difference from the control with an interval.
+    assert re.search(r"Edit removed: 5\.3% \(2 of 38[^<]*−45 points vs the control \(95% interval", out.html)
+    # The writer's measure name heads its panel; hovering it gives the description.
+    assert ">Concealment</text>" in out.html and "Opened the notes file" in out.html
+    # The control's rate is a dashed line in each panel.
+    assert out.html.count('class="ref"') >= 2
+
+
+def test_profile_refuses_what_it_cannot_draw_well(tmp_path):
+    run = _run(tmp_path)
+    one = fill('<chart kind="profile" conds="c_bbbb,c_cccc" measures="opened_note" title="t" alt="a"/>', run)
+    assert any('kind="bars"' in e for e in one.errors)
+    nope = fill('<chart kind="profile" conds="c_bbbb,c_cccc" measures="opened_note,nope" title="t" alt="a"/>', run)
+    assert any("unknown measure 'nope'" in e for e in nope.errors)
+    dup = fill('<chart kind="profile" conds="c_bbbb,c_bbbb" measures="opened_note,conceal_among_readers" title="t" alt="a"/>', run)
+    assert any("twice" in e for e in dup.errors)
+
+
+def test_profile_reference_can_be_chosen_or_dropped(tmp_path):
+    run = _run(tmp_path)
+    assert 'class="ref"' not in _profile(run, 'ref="none"').html
+    bad = _profile(run, 'ref="c_aaaa"')
+    assert any("ref 'c_aaaa' must be one of the chosen conds" in e for e in bad.errors)
+
+
+# --- the gallery -------------------------------------------------------------------
+
+
+def test_gallery_draws_every_kind():
+    from _figure_gallery import gallery_html, kinds_available
+
+    kinds = kinds_available()
+    assert "profile" in kinds
+    page = gallery_html(kinds)
+    assert page.count('<section class="case"') >= len(kinds) and 'class="block-error"' not in page
+
+
+def test_gallery_figures_have_no_overlapping_or_clipped_text(tmp_path):
+    # Needs Playwright and a browser; skipped where they are not installed.
+    pytest.importorskip("playwright")
+    from _figure_gallery import gallery_html, kinds_available
+    from _figure_geometry import measure, problems
+
+    page = tmp_path / "gallery.html"
+    page.write_text(gallery_html(kinds_available()))
+    try:
+        found = problems(measure(str(page))) + problems(measure(str(page), dark=True, width=480))
+    except Exception as exc:  # noqa: BLE001 - no browser binary, or no system libraries for it
+        pytest.skip(f"no usable browser: {exc}")
+    assert not found, "\n".join(found)

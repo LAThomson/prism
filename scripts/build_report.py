@@ -2,7 +2,7 @@
 
 Run by the lead as the last step of a run, or by hand on any finished run::
 
-    uv run --with matplotlib==3.9.2 python scripts/build_report.py investigations/<name> [--source PAGE_SOURCE] [--overlay DIR] [--no-reader]
+    uv run python scripts/build_report.py investigations/<name> [--source PAGE_SOURCE] [--overlay DIR] [--no-reader]
 
 The sequence (spec section 5.1):
 

@@ -57,7 +57,7 @@ All rate figures use the run's existing rates (k of n per condition per measure)
 
 - **Shared kit** (`scripts/_report_figkit.py`): text widths measured from the page's UI font (IBM Plex Sans) rather than one flat constant, cutting and wrapping by width with the full text on hover, scales and ticks, axes, legend rows whose keys carry tips, interval whiskers, value labels placed clear of marks, the hover-tip wrapper, and the SVG shell with its accessible description. Every kind is built from these, so a fix lands everywhere.
 - **Refusals with directions:** each kind checks its inputs and raises a writer-facing error naming the limit and the alternative ("dist needs a numeric per-episode value; 'sandbagged' is yes/no — use bars").
-- **A gallery** (`scripts/figure_gallery.py`): renders every kind on real runs and stress inputs into one page, in light and dark.
+- **A gallery** (`scripts/_figure_gallery.py`): renders every kind on real runs and stress inputs into one page, in light and dark.
 - **A geometry check** run on the gallery in a headless browser: no two text boxes overlap, no text leaves the figure, no text sits over a mark it isn't labelling. Tests run it when the browser is installed.
 - **Writer instructions:** a figure guide (`.claude/docs/references/report_figure_guide.md`) the writer reads, with a "to show X, use Y" table, each kind's syntax and limits, caption rules (state the takeaway, not the chart type) and a good and a bad example. The contract and system prompt point to it, and the digest tells the writer which per-episode data the run has.
 

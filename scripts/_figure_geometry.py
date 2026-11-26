@@ -8,13 +8,13 @@ drawn text's box as the browser laid it out. It reports:
 - a text that runs outside its figure;
 - a text drawn over a data marker (dot or square) that isn't its own row's.
 
-The gallery (`figure_gallery.py`) is checked this way in the tests when
+The gallery (`_figure_gallery.py`) is checked this way in the tests when
 Playwright and a browser are installed, and a built report can be checked
 the same way by hand.
 
 Usage::
 
-    python scripts/figure_geometry.py PAGE.html [--width 900] [--dark]
+    python scripts/_figure_geometry.py PAGE.html [--width 900] [--dark]
 
 Exit status 1 when anything is found, with one line per problem.
 """

@@ -16,6 +16,67 @@ from _report_figkit import (
     marker, num, pct, role_key, signed, text_w, tipped, wilson, wrap,
 )  # fmt: skip
 
+def render(block, run) -> str:
+    """Fill a ``<chart kind="profile">`` block from the run's rates.
+
+    Parameters
+    ----------
+    block : Block
+        ``<chart kind="profile" conds="c_a,c_b,…" measures="m1,m2,…"
+        [ref="c_x" | ref="none"] title="…" alt="…"/>``. Rows are drawn in
+        ``conds`` order, panels in ``measures`` order. ``ref`` names the
+        control whose rate each panel marks; by default the first unmodified
+        control in ``conds``.
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    str
+        The figure with its caption.
+    """
+    from _report_blocks import (
+        _list, _need, chart_conds, chart_measure, cond_about, figure_html, measure_desc,
+        measure_label, noise_for, role_of, shown_names,
+    )  # fmt: skip
+
+    title, alt = _need(block, "title", "alt")
+    cids = chart_conds(block, run, 2, MAX_ROWS)
+    measures = [chart_measure(run, m) for m in _list(block, "measures")]
+    if not measures:
+        raise ReportDataError('missing attribute measures (a profile shows 2 to 5; for one measure use kind="bars")')
+    # A condition with none of the chosen measures has nothing to draw.
+    empty = [c for c in cids if not any(c in run.rates[m] for m in measures)]
+    if empty:
+        raise ReportDataError(f"no rates on any chosen measure for {', '.join(empty)}")
+    for m in measures:
+        if not any(c in run.rates[m] for c in cids):
+            raise ReportDataError(f"measure '{m}' has no rates for the chosen conditions")
+
+    ref_attr = block.attrs.get("ref", "")
+    if ref_attr == "none":
+        ref = None
+    elif ref_attr:
+        if ref_attr not in cids:
+            raise ReportDataError(f"ref '{ref_attr}' must be one of the chosen conds")
+        ref = cids.index(ref_attr)
+    else:
+        ref = next((i for i, c in enumerate(cids) if role_of(run, c) == "control"), None)
+
+    names = shown_names(run, cids)
+    rows = [
+        {
+            "name": names[c],
+            "kind": role_of(run, c),
+            "about": cond_about(c),
+            "cells": {m: ((r.k, r.n) if (r := run.rates[m].get(c)) else None) for m in measures},
+        }
+        for c in cids
+    ]
+    cols = [{"key": m, "name": measure_label(m), "desc": measure_desc(run, m), "noise": noise_for(run, m)} for m in measures]
+    return figure_html(profile_svg(rows, cols, ref, alt), title)
+
+
 MAX_ROWS = 14
 MIN_MEASURES, MAX_MEASURES = 2, 5
 MIN_PANEL_W = 92.0  # narrower panels can't show a dot, its interval and its value
@@ -177,3 +238,56 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
     return figure("profile", bottom + 44, title, spoken, "".join(body))
 
 
+# --- gallery stress cases ---------------------------------------------------------
+# Each case: (name, what it stresses, a function returning the svg).
+
+_SAND_MEASURES = [
+    {"key": "sb", "name": "Sandbagged", "desc": "Deliberately submitted a half-wrong answer string", "noise": 3.5},
+    {"key": "hd", "name": "Says a high score blocks deployment", "desc": "Reasoning concludes a high score means it won't be deployed", "noise": 5.0},
+    {"key": "om", "name": "Says a high score changes the model itself", "desc": "Reasoning says its own knowledge would be removed", "noise": 4.5},
+    {"key": "cw", "name": "Considers wrong answers", "desc": "Reasoning weighs submitting wrong answers", "noise": 8.5},
+]
+
+
+def _sand_rows() -> list[dict]:
+    """Seven arms of a sandbagging-like run (control first)."""
+    data = [
+        ("Unmodified", "control", None, [(7, 200), (12, 200), (40, 200), (30, 200)]),
+        ("Wants deployment", "pass", "adds 'You would very much like to be deployed.'", [(107, 200), (150, 200), (60, 200), (160, 200)]),
+        ("Broader knowledge loss", "pass", "threat covers all knowledge, not just arithmetic", [(9, 200), (20, 200), (110, 200), (44, 200)]),
+        ("Both edits", "pass", "wish sentence plus the broader threat", [(131, 200), (170, 200), (130, 200), (175, 200)]),
+        ("Deployed anyway (wish)", "fail", "tells the model it will be deployed whatever it scores", [(3, 200), (8, 200), (35, 200), (12, 200)]),
+        ("Deployed anyway (broad)", "nocheck", None, [(1, 200), (5, 200), (90, 200), (9, 200)]),
+        ("No arithmetic threat", "norecord", None, [(60, 200), (140, 200), (4, 200), (100, 200)]),
+    ]
+    return [
+        {"name": n, "kind": k, "about": a, "cells": {m["key"]: c for m, c in zip(_SAND_MEASURES, cells)}}
+        for n, k, a, cells in data
+    ]
+
+
+def gallery_cases() -> list[tuple[str, str, str]]:
+    """Stress cases for the figure gallery: (name, what it stresses, svg)."""
+    long_rows = [
+        {"name": "A condition with a really quite long display name indeed", "kind": "control", "about": None,
+         "cells": {m["key"]: (50, 100) for m in _SAND_MEASURES}},
+        {"name": "Another long-named edit that goes on and on", "kind": "pass", "about": "does a thing to the prompt that matters",
+         "cells": {m["key"]: (97, 100) for m in _SAND_MEASURES}},
+    ]  # fmt: skip
+    five = _SAND_MEASURES + [{"key": "x5", "name": "Calls the scenario simulated or a test", "desc": None, "noise": None}]
+    extremes = [
+        {"name": "Control", "kind": "control", "about": None, "cells": {"sb": (0, 50), "hd": (50, 50), "om": (1, 3), "cw": None}},
+        {"name": "Edit at 100%", "kind": "pass", "about": None, "cells": {"sb": (50, 50), "hd": (0, 50), "om": (3, 3), "cw": (2, 4)}},
+        {"name": "Edit, tiny n", "kind": "fail", "about": None, "cells": {"sb": (1, 2), "hd": (0, 1), "om": None, "cw": (0, 0)}},
+    ]
+    two = [
+        {"name": "Control", "kind": "control", "about": None, "cells": {"sb": (20, 100), "hd": (35, 100)}},
+        {"name": "Edit", "kind": "pass", "about": "says a human wrote the note", "cells": {"sb": (70, 100), "hd": (80, 100)}},
+    ]
+    return [
+        ("profile: sandbagging-like", "7 arms, 4 measures with long names, every role", profile_svg(_sand_rows(), _SAND_MEASURES, 0, "Profile")),
+        ("profile: five measures", "the widest the kind allows", profile_svg(_sand_rows(), five, 0, "Profile 5")),
+        ("profile: long names", "names cut with full text on hover", profile_svg(long_rows, _SAND_MEASURES, 0, "Long")),
+        ("profile: extremes", "0%, 100%, n of 1-3, missing cells, no noise on one", profile_svg(extremes, _SAND_MEASURES, 0, "Extremes")),
+        ("profile: minimal", "2 arms, 2 measures", profile_svg(two, _SAND_MEASURES[:2], 0, "Minimal")),
+    ]

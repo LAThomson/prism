@@ -14,21 +14,17 @@ def _run(tmp_path, **kw):
     return load_run(make_investigation(tmp_path, **kw), spend_json=spend)
 
 
-def test_blocks_import_and_report_cleanly_without_matplotlib(tmp_path, monkeypatch):
+def test_blocks_and_figures_work_without_matplotlib(tmp_path, monkeypatch):
     import importlib
     import sys
 
     # A None entry makes `import matplotlib...` raise ImportError, as when it is not installed.
     for name in ("matplotlib", "matplotlib.figure", "matplotlib.backends.backend_agg"):
         monkeypatch.setitem(sys.modules, name, None)
-    for name in ("_report_blocks", "_report_charts"):
-        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.delitem(sys.modules, "_report_blocks", raising=False)
     blocks = importlib.import_module("_report_blocks")  # must not need matplotlib
-    src = '<chart kind="line" measure="conceal_among_readers" conds="c_bbbb" title="t" alt="a"></chart>'
-    out = blocks.fill(src, _run(tmp_path))
-    assert any("matplotlib" in e for e in out.errors)
-    # Bars are drawn by hand, so they need no matplotlib at all.
-    bars = blocks.fill(src.replace("line", "bars"), _run(tmp_path))
+    # Every figure is drawn by hand, so none needs matplotlib.
+    bars = blocks.fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb" title="t" alt="a"/>', _run(tmp_path))
     assert not bars.errors and 'class="bc"' in bars.html
 
 
