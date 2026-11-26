@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, Key, Linear, diff_ci, esc, figure, hit, hwhisker, label, legend,
+    FIG_W, LEGEND_ROW, Key, Linear, cut, diff_ci, esc, figure, hit, hwhisker, label, legend,
     marker, num, pct, role_key, signed, text_w, tipped, wilson, wrap,
 )  # fmt: skip
 
@@ -140,12 +140,19 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
     # --- legend: the roles drawn, the reference line and band, the interval
     kinds = [k for k in ("control", "pass", "fail", "nocheck", "norecord") if any(r["kind"] == k for r in rows)]
     keys = [role_key(k) for k in kinds]
+    # The reference is usually the unmodified control, but a writer may pick an
+    # edit that later edits build on; the legend then names that edit.
+    ref_is_control = ref is not None and rows[ref]["kind"] == "control"
+    ref_name = "the control" if ref_is_control else (f"“{cut(rows[ref]['name'], 150, 11.5)}”" if ref is not None else "")
     if ref is not None:
-        keys.append(Key("ref", "Control's rate", "Dashed line: the unmodified control's rate on each measure"))
+        if ref_is_control:
+            keys.append(Key("ref", "Control's rate", "Dashed line: the unmodified control's rate on each measure"))
+        else:
+            keys.append(Key("ref", f"{cut(rows[ref]['name'], 150, 11.5)}'s rate", f"Dashed line: {rows[ref]['name']}'s rate on each measure, the edit the others are read against"))
         noises = {mm["noise"] for mm in measures if mm["noise"] is not None}
         if noises:
             w = num(max(noises)) if len(noises) == 1 else "each measure's"
-            keys.append(Key("band", "Noise band", f"Largest gap between repeat runs of the unmodified environment ({w} points), around the control"))
+            keys.append(Key("band", "Noise band", f"Largest gap between repeat runs of the unmodified environment ({w} points), drawn around {ref_name}'s rate; a difference inside it could be chance"))
     keys.append(role_key("interval"))
     lgd, lgd_h = legend(keys, 8, 14, FIG_W - 16)
 
@@ -220,7 +227,7 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
             ref_cell = ref_rate.get(mm["key"])
             if ref_cell is not None and i != ref:
                 d, dlo, dhi = diff_ci(k, n, *ref_cell)
-                tip += f"; {signed(d)} points vs the control (95% interval {signed(dlo)} to {signed(dhi)})"
+                tip += f"; {signed(d)} points vs {ref_name} (95% interval {signed(dlo)} to {signed(dhi)})"
             body.append(tipped(tip, "".join(parts)))
             spoken.append(f"{r['name']}, {mm['name']}: {pct(p)} ({k} of {n})")
 

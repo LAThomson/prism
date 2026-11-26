@@ -87,6 +87,18 @@ def test_profile_refuses_what_it_cannot_draw_well(tmp_path):
     assert any("twice" in e for e in dup.errors)
 
 
+def test_profile_names_an_edit_used_as_the_reference(tmp_path):
+    # A writer may read the arms against an edit that later edits build on;
+    # the legend and tips must then name that edit, not "the control".
+    import html
+
+    out = _profile(_run(tmp_path), 'ref="c_cccc"')
+    assert not out.errors, out.errors
+    page = html.unescape(out.html)
+    assert "Control's rate" not in page and "Edit removed's rate" in page
+    assert "points vs “Edit removed”" in page and "vs the control" not in page
+
+
 def test_profile_reference_can_be_chosen_or_dropped(tmp_path):
     run = _run(tmp_path)
     assert 'class="ref"' not in _profile(run, 'ref="none"').html
