@@ -321,6 +321,12 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 /* lines: a failed-check point is a ring in its series' colour; a series' name at its right end is quieter ink */
 .fig-lines .pt.hollow { fill: var(--axes-bg); stroke-width: 1.6; }
 .fig-lines .slab { font-size: 11.5px; fill: var(--ink-2); }
+/* scatter: lighter whiskers so a dozen points stay readable; point names keep a halo where they cross a line */
+.fig-scatter .iv .wh { stroke: var(--ink-3); stroke-width: 1.1; } .fig-scatter .iv .halo { stroke-width: 3; }
+.fig-scatter .diag { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+.fig-scatter .ptl, .fig-scatter .keyn { font-size: 11.5px; paint-order: stroke; stroke: var(--axes-bg); stroke-width: 3px; stroke-linejoin: round; }
+.fig-scatter .keyn { font-weight: 600; fill: var(--ink-2); }
+.fig-scatter .tipped:hover .ptl, .fig-scatter .tipped:focus-visible .ptl { fill: var(--accent); }
 .rc .ax-bg, .rc .legend .box { fill: var(--axes-bg); }
 .rc .legend .box { stroke: var(--rule); }
 .rc .legend text { font-size: 11px; }
