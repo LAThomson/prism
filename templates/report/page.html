@@ -441,11 +441,13 @@ document.querySelectorAll(".claim-body, .test-body").forEach(body => {
         el.append(cue);
       });
     }
-    const show = () => {
+    const show = ev => {
       tip.textContent = text;
       tip.hidden = false;
       const r = el.getBoundingClientRect();
-      const left = Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - tip.offsetWidth - 8);
+      // A wide target (a whole row) shows its tip near the pointer, not at the row's far left.
+      const x = r.width > 240 && ev && ev.clientX ? ev.clientX - 24 : r.left;
+      const left = Math.min(x + window.scrollX, window.scrollX + document.documentElement.clientWidth - tip.offsetWidth - 8);
       tip.style.left = `${Math.max(8, left)}px`;
       tip.style.top = `${r.bottom + window.scrollY + 6}px`;
     };
