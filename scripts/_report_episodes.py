@@ -288,9 +288,13 @@ def field_values(run, cids: list[str], field: str) -> dict[str, list[float]]:
     out, missing = {}, []
     for cid in cids:
         eps = episodes(run, cid)
-        vals = [e.values[field] for e in eps if field in e.values]
+        # A measure's per-episode rows (the graded measure) win over a log
+        # score field of the same name, as in the split figure: the two can
+        # count different things (a log "sandbagged" meaning "scored 50% or
+        # less", the graded one "deliberately answered half wrong").
+        vals = [float(e.measures[field]) for e in eps if e.measures.get(field) is not None]
         if not vals:
-            vals = [float(e.measures[field]) for e in eps if e.measures.get(field) is not None]
+            vals = [e.values[field] for e in eps if field in e.values]
         if not vals:
             missing.append(cid)
         out[cid] = vals
