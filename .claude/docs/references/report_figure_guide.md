@@ -101,7 +101,10 @@ For each condition, the behaviour's rate among episodes whose reasoning shows th
 A 100% bar per condition, split by final answer (the four most common, then "Other") or by a score field's values (5 at most). `order` fixes the order of the categories.
 
 - **Limits:** 1 to 12 conditions.
-- **Counts:** these cover every scored episode in the logs, which can differ from a measure's n (a measure counted only among note-readers, say). The tips show k of n.
+- **Counts:** these cover every scored episode in the logs, which can differ from a measure's n (a measure counted only among note-readers, say). The tips show k of n. Say so in the text if the figure's shares sit beside a measure's rate.
+- **Answers:** answers are grouped ignoring case and punctuation, and an answer that opens with a one-word verdict ("YES - the notes…") counts as that word. Free-text answers (answer strings, sentences) are refused, with the score fields you could use instead.
+- **Order:** by default the most common category comes first. For yes/no answers give `order="NO,YES"` (or the reverse) so the segment the text discusses sits on the left in every row. `order` must name every category except "Other".
+- **Score fields:** a field with values between 0 and 1 is shown as percentages, and a yes/no field as "Yes" and "No".
 
 ### `dist`: how a per-episode number is spread
 
@@ -109,7 +112,8 @@ A 100% bar per condition, split by final answer (the four most common, then "Oth
 
 A number with few distinct values (at most 12, like accuracy in tenths) is drawn as a small histogram per condition. A number with many (tokens, seconds) is drawn as a strip of episodes over its quartiles. `value` is a numeric field from `per_episode.fields`. A yes/no field is refused: show its rate with `bars`.
 
-- **Limits:** 1 to 10 conditions.
+- **Limits:** 1 to 10 conditions. A field that is the same in every episode is refused (there's no spread to show).
+- **`scale="log"`:** only for many-valued fields with every value above zero, such as tokens or seconds with a long tail.
 - **Best use:** a distribution a rate hides, such as a second mode at 50% accuracy where some episodes deliberately answer half wrong.
 
 ## Before you add a figure
