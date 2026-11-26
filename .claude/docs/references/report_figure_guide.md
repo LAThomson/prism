@@ -58,6 +58,9 @@ A row per condition and a panel per measure, each panel a 0–100% axis with eve
 A forest plot. One row per edit shows the change in points from its comparator (its round's control, or the earlier edit it was built on), with a 95% interval for the difference. A zero line runs down the plot, with the noise band around zero. `conds` lists edits only; `measure` defaults to the primary measure.
 
 - **Limits:** 1 to 14 edits.
+- **Stacked edits:** an edit built on an earlier edit is marked "+" and measured against that edit, so its row shows only what it added.
+- **Rounds:** rows spanning several rounds are grouped under round headings, in your order within each round.
+- **Measure:** pick a measure every listed edit and its comparator were rated on, and the one the text discusses. Where a measure was re-graded in a later round, use the later grade for that round's edits.
 - **Best use:** comparing the size of several edits' effects on one scale, especially when they had different controls. The caption names the largest effect and whether the others are inside the band.
 
 ### `lines`: ordered levels, or two crossed edits
@@ -66,8 +69,8 @@ A forest plot. One row per edit shows the change in points from its comparator (
 
 Each `;`-separated row of `grid` is one line (a series), and each entry is that series' condition at each level, in order. `-` marks a missing cell. `levels` names the x positions and `series` names the lines (required with more than one).
 
-- **Limits:** 1 to 3 series; 2 to 6 levels.
-- **For a 2×2 interaction:** `levels` names the first edit absent or present, `series` names the second edit absent or present, and the cells are the control, each edit alone, and both together. Parallel lines mean the edits add up independently. Lines that diverge or cross mean one edit's effect depends on the other. Say which in the caption.
+- **Limits:** 1 to 3 series; 2 to 6 levels; every row the same length. Names are separated by commas, so a level or series name can't contain one.
+- **For a 2×2 interaction:** `levels` names the first edit absent or present, `series` names the second edit absent or present, and the cells are the control, each edit alone, and both together. The four cells must differ only in those two edits: where the crossed edits were built on an earlier edit, all four cells are arms built on it, and the "neither" cell is that earlier edit or its copy, not the unmodified control. Parallel lines mean the edits add up independently. Lines that diverge or cross mean one edit's effect depends on the other. Say which in the caption.
 - **For a dose-response:** one series, with the edit's strengths as levels.
 
 ### `scatter`: do two measures move together across arms?
