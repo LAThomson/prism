@@ -96,7 +96,8 @@ def test_label_placement_never_overlaps_on_random_layouts():
         groups = [{"anchor": (x, y, x, y), "own": {i}, "names": [f"Condition number {i}"]} for i, (x, y) in enumerate(pts)]
         ctx = {"region": region, "frame": (48, 30, 348, 330), "marks": marks, "whiskers": [], "diag": None}
         labels = place_labels(groups, ctx)
-        boxes = [lab["box"] for lab in labels if lab["box"]]
+        assert all(lab["box"] is not None for lab in labels)  # every group, named or numbered, is drawn
+        boxes = [lab["box"] for lab in labels]
         for i, b in enumerate(boxes):
             assert region[0] <= b[0] and b[2] <= region[2] and region[1] <= b[1] and b[3] <= region[3]
             assert not any(_area(b, o) for o in boxes[i + 1 :])
@@ -113,3 +114,21 @@ def test_gallery_cases_draw():
 
     cases = gallery_cases()
     assert len(cases) >= 8 and all(svg.startswith('<svg class="fig fig-scatter"') for _, _, svg in cases)
+
+
+def _expand(tag: str) -> set[int]:
+    """An in-plot number tag as the numbers it covers: "3" -> {3}, "3,4" -> {3, 4}, "3–5" -> {3, 4, 5}."""
+    out: set[int] = set()
+    for part in tag.split(","):
+        a, _, b = part.strip().partition("–")
+        out |= set(range(int(a), int(b or a) + 1))
+    return out
+
+
+def test_every_number_in_the_key_is_drawn_at_its_point():
+    from _report_fig_scatter import gallery_cases
+
+    for name, _, svg in gallery_cases():
+        key = {int(n) for n in re.findall(r'class="keyn key"[^>]*>(\d+)<', svg)}
+        drawn = set().union(*[_expand(t) for t in re.findall(r'class="keyn"[^>]*>([^<]+)<', svg)] or [set()])
+        assert key <= drawn, f"{name}: numbers {sorted(key - drawn)} are in the key but not on the plot"

@@ -311,6 +311,55 @@ def _free_places(g: dict, lines: list[str], ctx: dict) -> int:
     return n
 
 
+def _place_anywhere(g: dict, lines: list[str], ctx: dict) -> tuple | None:
+    """The free spot nearest a group for a short label on a leader, searched over the whole region.
+
+    The last resort for a number the rings couldn't place (a point buried in
+    a tight cluster): every spot on a 4-unit grid is tried, and the box may
+    touch neither a label nor any marker. Its leader may cross markers and
+    whiskers (costly, but allowed), so a free spot is found unless the region
+    is full of labels.
+
+    Parameters
+    ----------
+    g : dict
+        The group (see `_place_one`).
+    lines : list[str]
+        The label's lines.
+    ctx : dict
+        As for `_place_one`.
+
+    Returns
+    -------
+    tuple or None
+        ``(cost, place, box, leader)``, ``place`` being ``e`` or ``w`` by the
+        side the box lies on; None only when no spot is free.
+    """
+    w, h = _label_size(lines)
+    rx0, ry0, rx1, ry1 = ctx["region"]
+    ax, ay = (g["anchor"][0] + g["anchor"][2]) / 2, (g["anchor"][1] + g["anchor"][3]) / 2
+    others = [m for i, m in enumerate(ctx["marks"]) if i not in g["own"]]
+    best = None
+    y = ry0
+    while y + h <= ry1:
+        x = rx0
+        while x + w <= rx1:
+            b = (x, y, x + w, y + h)
+            x += 4
+            if any(_area(b, o, 2.0) for o in ctx["placed"]) or any(_area(b, m, 1.5) for m in ctx["marks"]):
+                continue
+            if any(_seg_hits(s, b) for s in ctx["leaders"]):
+                continue
+            lead = _leader(g["anchor"], b)
+            # Nearest first; a leader through another label is a last resort, through a marker a lesser one.
+            cost = (((b[0] + b[2]) / 2 - ax) ** 2 + ((b[1] + b[3]) / 2 - ay) ** 2) ** 0.5
+            cost += 400 * sum(_seg_hits(lead, o) for o in ctx["placed"]) + 25 * sum(_seg_hits(lead, m) for m in others)
+            if best is None or cost < best[0]:
+                best = (cost, "w" if (b[0] + b[2]) / 2 < ax else "e", b, lead)
+        y += 4
+    return best
+
+
 def _numbers(nums: list[int]) -> str:
     """A group's numbers as drawn beside it: ``3``, ``3,4`` or ``3–6``."""
     return f"{nums[0]}–{nums[-1]}" if len(nums) > 2 else ",".join(str(n) for n in nums)
@@ -333,8 +382,12 @@ def place_labels(groups: list[dict], ctx: dict) -> list[dict]:
         Per group, in order: ``{"lines": [str], "place": str, "box": tuple,
         "leader": tuple | None, "nums": [int]}``. ``nums`` is empty unless
         the group is labelled by number; the numbers run 1, 2, … over the
-        numbered groups in order. ``place`` is None only when not even a
-        number found room (the key still lists the names).
+        numbered groups in order. Every group gets a place.
+
+    Raises
+    ------
+    ReportDataError
+        When the plot is so full of labels that not even a number fits.
     """
 
     def full(g: dict) -> list[str]:
@@ -390,11 +443,16 @@ def place_labels(groups: list[dict], ctx: dict) -> list[dict]:
         nums = list(range(count + 1, count + 1 + len(g["names"])))
         count += len(nums)
         lines = [_numbers(nums)]
-        r = _place_one(g, lines, state, _RINGS + _FAR_RINGS)
-        if r is not None:
-            keep(state, r)
-        out.append({"lines": lines, "place": r[1] if r else None, "box": r[2] if r else None,
-                    "leader": r[3] if r else None, "nums": nums})  # fmt: skip
+        # A number listed in the key must also be drawn at its point: rings
+        # first, then the nearest free spot anywhere, on a leader.
+        r = _place_one(g, lines, state, _RINGS + _FAR_RINGS) or _place_anywhere(g, lines, state)
+        if r is None:
+            raise ReportDataError(
+                f"the scatter is too crowded to label every point ({len(groups)} groups); "
+                "split the conditions across two figures"
+            )
+        keep(state, r)
+        out.append({"lines": lines, "place": r[1], "box": r[2], "leader": r[3], "nums": nums})
     return out
 
 
@@ -640,7 +698,7 @@ def scatter_svg(points: list[dict], xm: dict, ym: dict, diagonal: bool, title: s
     if keyed:
         col_y += 8
         for n, i in sorted(keyed):
-            body.append(f'<text class="keyn" x="{num(col_x + 12)}" y="{num(col_y + 4)}" text-anchor="end">{n}</text>')
+            body.append(f'<text class="keyn key" x="{num(col_x + 12)}" y="{num(col_y + 4)}" text-anchor="end">{n}</text>')
             body.append(label(points[i]["name"], col_x + 18, col_y + 4, col_w - 18, anchor="start", size=_LABEL_SIZE,
                               about=points[i].get("about"), cls="ptl"))  # fmt: skip
             col_y += 18
