@@ -745,6 +745,10 @@ def test_stacked_edit_is_compared_with_what_it_was_built_on(tmp_path):
     assert not out.errors
     # The background's 35%, not the round's control's 50%, in the card and the table.
     assert "35.0%" in out.html and "50.0%" not in out.html and "35.0% → 5.3%" in out.html
+    # The table's row says which edit it was built on; an unstacked run's rows don't.
+    assert re.search(r'<td><span class="on">\+ on [^<]+:</span> ', out.html)
+    plain = fill("<edits-table/>", load_run(make_investigation(tmp_path / "plain"), spend_json={}))
+    assert 'class="on"' not in plain.html
 
 
 def test_stacked_edits_background_quoted_in_its_card_reads_the_cards_measure(tmp_path):

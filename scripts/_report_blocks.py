@@ -1786,7 +1786,9 @@ def render_edits_table(block: Block, run: RunData) -> str:
     str
         A ``table.edits`` in a ``div.tablewrap``; rows carry ``passed``,
         ``failed`` or ``none`` (no check). Wording comes from the environment
-        trees.
+        trees. An edit stacked on an earlier edit is diffed against that edit
+        and its rate starts from that edit's, so its row opens with
+        ``span.on`` "+ on <earlier edit's name>:".
     """
     # The writer's picks: which change each row shows.
     picks: dict[str, str] = {}
@@ -1814,7 +1816,11 @@ def render_edits_table(block: Block, run: RunData) -> str:
         else:
             check = "–"
         cls = f' class="{fig.check}"' if fig and fig.check else ""
-        rows.append(f"<tr{cls}><td>{html.escape(was)}</td><td>{html.escape(now)}</td><td>{rate}</td><td>{check}</td></tr>")
+        # An edit stacked on an earlier edit shows only what it adds, and its
+        # rate starts from that edit's, so the row says which edit it built on.
+        base = run.conditions[v.compared_with] if (v := run.verdicts.get(cond.cid)) and v.compared_with else None
+        on = f'<span class="on">+ on {html.escape(cond_label(run, base.cid))}:</span> ' if base is not None else ""
+        rows.append(f"<tr{cls}><td>{on}{html.escape(was)}</td><td>{html.escape(now)}</td><td>{rate}</td><td>{check}</td></tr>")
     if not rows:
         raise ReportDataError("the run has no edited conditions")
     table = (
