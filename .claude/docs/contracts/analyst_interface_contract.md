@@ -85,7 +85,7 @@ These are **non-directional execution facts only** — retries, attrition, prefl
 
 Sent as `long_transcripts`: `"auto"` (the default when absent), `"on"` or `"off"`. It governs whether the analyst breaks long episodes into windows of turns with Transect and points its scanners at them (`.claude/docs/references/transect_reference.md`).
 
-- **`auto`:** the analyst measures episode length from the logs and switches on when episodes are too long for a scanner to read comfortably in one call (as guidance, a median over about 50 assistant turns or about 100k tokens of messages to read, never the logs' cumulative token usage).
+- **`auto`:** the analyst measures episode length from the logs and switches on when episodes are too long for a scanner to read comfortably in one call (as guidance, a median over about 100k tokens of messages to read, or over about 50 assistant turns once episodes are also past about 50k tokens; never the logs' cumulative token usage). Many short turns alone do not switch it on.
 - **`on` / `off`:** the orchestrator forces the choice. `on` suits an eval where a minority of long episodes matter; `off` saves time on an eval known to be short.
 
 Any other value is rejected as an agent error. With handling off, nothing below about windows, narrowing or miss rates applies, and the report carries only the `#### Long-transcript handling` line saying so.

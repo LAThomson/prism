@@ -42,10 +42,25 @@ def test_episode_size_measures_what_a_scanner_reads():
 
 
 def test_should_enable_uses_medians():
-    assert should_enable([60, 70, 10], [1_000] * 3)[0] is True  # median turns 60
+    assert should_enable([60, 70, 10], [60_000] * 3)[0] is True  # median turns 60
     assert should_enable([10, 20, 30], [150_000] * 3)[0] is True  # median tokens
     on, reason = should_enable([10, 20, 30], [5_000] * 3)
     assert on is False and "median" in reason
+
+
+def test_many_short_turns_alone_do_not_switch_it_on():
+    # The rule-breaking run: 100 turns but about 11k tokens (Gemini about 45k)
+    # per episode, which a scanner reads whole in one call.
+    on, reason = should_enable([100] * 5, [11_000] * 5)
+    assert on is False
+    assert "100 turns" in reason and "11000 tokens" in reason
+    assert should_enable([100] * 5, [45_000] * 5)[0] is False
+
+
+def test_many_turns_switch_it_on_once_past_the_token_floor():
+    on, reason = should_enable([100] * 5, [60_000] * 5)
+    assert on is True
+    assert reason == "median 100 turns > 50 and 60000 tokens > 50000"
 
 
 # --- Windows ------------------------------------------------------------------
