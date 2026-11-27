@@ -50,7 +50,7 @@ Example output::
     OPENAI_API_KEY      present (.env)
       SDK: openai not installed
     warning: OPENAI_API_KEY looks like an OpenRouter key; models on that route will fail
-    warning: the openai SDK is not installed in the eval repo's environment, so the eval runner will add it to each direct openai/ run (OPENAI_API_KEY)
+    warning: the openai SDK is not installed in the eval repo's environment, so the eval runner will add it to every run, for the target or a helper model (OPENAI_API_KEY)
     warning: the OpenRouter key has $0.09 of $25.00 left (key limit); runs on it will stop when it runs out
 
 Exit status is always 0: a missing key is information for the lead, not an
@@ -492,7 +492,7 @@ def main(argv: list[str] | None = None) -> int:
         if sdk["version"] is None:
             warnings.append(
                 f"the {sdk['package']} SDK is not installed in the eval repo's environment, "
-                f"so the eval runner will add it to each direct {KEY_PROVIDERS[name]}/ run ({name})"
+                f"so the eval runner will add it to every run, for the target or a helper model ({name})"
             )
 
     # The OpenRouter key's own spending limit.

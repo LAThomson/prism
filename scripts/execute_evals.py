@@ -138,11 +138,14 @@ DEFAULT_PREFLIGHT_TIMEOUT = 15 * 60
 TIMED_OUT = "Process timed out after"
 
 # `openai` floor Inspect's OpenRouter provider needs; see the contract.
-OPENROUTER_OPENAI_PIN = "openai>=2.45.0"
+OPENROUTER_OPENAI_FLOOR = "2.45.0"
+OPENROUTER_OPENAI_PIN = f"openai>={OPENROUTER_OPENAI_FLOOR}"
 
-# The SDK each direct route needs in the eval repo's environment. When the
-# environment lacks it, the runner adds it to that pair's `uv run` (see
-# `missing_sdk_requirement`), as it always does for OpenRouter's `openai`.
+# The SDK each direct route needs in the eval repo's environment. Every one
+# the environment lacks is added to every pair's `uv run` (see
+# `missing_sdk_requirements`), not only the target's: a task's helper models
+# (simulated users, judges) are often fixed inside the task file, where the
+# runner cannot see their provider.
 DIRECT_ROUTE_SDKS: dict[str, str] = {
     "anthropic/": "anthropic",
     "openai/": "openai",
@@ -1985,9 +1988,10 @@ class PairPlan:
     # pins sample ids, one per id and three per id
     probe_samples: int = 1
     retest_samples: int = 3
-    # The provider SDK the runner added to this pair's `uv run` because the
-    # eval repo's environment lacks it (e.g. "openai==3.35.1"); None otherwise.
-    added_sdk: str | None = None
+    # The provider SDKs the runner added to this pair's `uv run` because the
+    # eval repo's environment lacks them (e.g. ["openai==3.35.1"]); an
+    # `openrouter/` target's own openai pin is policy and not listed.
+    added_sdks: list[str] = field(default_factory=list)
 
 
 def locked_version(lock_path: str, package: str) -> str | None:
@@ -2015,38 +2019,69 @@ def locked_version(lock_path: str, package: str) -> str | None:
     return m.group(1) if m else None
 
 
-def missing_sdk_requirement(model: str, cwd: str) -> str | None:
-    """The SDK requirement to add to a direct-route pair whose environment lacks it.
-
-    Leads may not install packages into the eval repo's environment, so a
-    repo that keeps the provider SDKs out of its default dependencies (as
-    inspect_evals does) would otherwise fail every direct-route pair at
-    preflight. Declaring the SDK per run leaves the environment untouched.
-    The lockfile's version is used when it names one, so the run gets the
-    version the repo itself would install.
+def _version_tuple(version: str) -> tuple[int, ...]:
+    """The release numbers at the start of a version, for ordering.
 
     Parameters
     ----------
-    model : str
-        The Inspect model id, e.g. ``"openai/gpt-5"``.
+    version : str
+        e.g. ``"3.35.1rc1"``.
+
+    Returns
+    -------
+    tuple[int, ...]
+        e.g. ``(3, 35, 1)``; pre-release tags are ignored, which is close
+        enough for comparing against a floor.
+    """
+    m = re.match(r"\d+(?:\.\d+)*", version)
+    return tuple(int(part) for part in m.group(0).split(".")) if m else ()
+
+
+def missing_sdk_requirements(cwd: str) -> list[str]:
+    """The provider SDK requirements to add to every pair whose environment lacks them.
+
+    Leads may not install packages into the eval repo's environment, so a
+    repo that keeps the provider SDKs out of its default dependencies (as
+    inspect_evals does) would otherwise fail at preflight. Every SDK Prism
+    knows is added when missing, not only the target's, because a task's
+    helper models (simulated users, judges) may use another provider and are
+    often fixed inside the task file. Declaring them per run leaves the
+    environment untouched.
+
+    The lockfile's version is used when it names one, so the run gets the
+    version the repo itself would install. `openai` is the exception when
+    the lock is older than (or lacks) the floor Inspect's OpenRouter
+    provider needs: then the floor pin is used, so an OpenRouter helper works.
+
+    Parameters
+    ----------
     cwd : str
         Where the pair's commands run (inside the eval repo).
 
     Returns
     -------
-    str | None
-        ``"openai==3.35.1"`` (locked), ``"openai"`` (not in the lock), or
-        None: not a direct route Prism knows, no ``.venv`` to read (nothing is
-        guessed), or the SDK is already installed.
+    list[str]
+        In `DIRECT_ROUTE_SDKS` order, e.g. ``["anthropic", "openai==3.35.1"]``;
+        empty when there is no ``.venv`` to read (nothing is guessed) or every
+        SDK is installed.
     """
-    package = next((pkg for prefix, pkg in DIRECT_ROUTE_SDKS.items() if model.startswith(prefix)), None)
-    if package is None:
-        return None
     venv = find_venv(cwd)
-    if venv is None or normalise_name(package) in installed_packages(venv):
-        return None
-    version = locked_version(os.path.join(os.path.dirname(venv), "uv.lock"), package)
-    return f"{package}=={version}" if version else package
+    if venv is None:
+        return []
+    installed = installed_packages(venv)
+    lock = os.path.join(os.path.dirname(venv), "uv.lock")
+    reqs: list[str] = []
+    for package in DIRECT_ROUTE_SDKS.values():
+        if normalise_name(package) in installed:
+            continue
+        version = locked_version(lock, package)
+        if package == "openai" and (
+            version is None or _version_tuple(version) < _version_tuple(OPENROUTER_OPENAI_FLOOR)
+        ):
+            reqs.append(OPENROUTER_OPENAI_PIN)
+        else:
+            reqs.append(f"{package}=={version}" if version else package)
+    return reqs
 
 
 def sdk_notes(pairs: list[PairPlan]) -> list[str]:
@@ -2065,11 +2100,13 @@ def sdk_notes(pairs: list[PairPlan]) -> list[str]:
     """
     models_by_req: dict[str, list[str]] = {}
     for p in pairs:
-        if p.added_sdk and p.model not in models_by_req.setdefault(p.added_sdk, []):
-            models_by_req[p.added_sdk].append(p.model)
+        for req in p.added_sdks:
+            if p.model not in models_by_req.setdefault(req, []):
+                models_by_req[req].append(p.model)
     return [
         f"Added `{req}` to every command for {', '.join(models)} with `uv run --with`: "
-        "the eval repo's environment lacks it, and the environment itself was left unchanged."
+        "the eval repo's environment lacks it, and the target or a helper model the task "
+        "calls may need it. The environment itself was left unchanged."
         for req, models in models_by_req.items()
     ]
 
@@ -2117,9 +2154,9 @@ def build_pairs(
     namespaced ``--tags``, ``--metadata condition/model/route``,
     ``--no-fail-on-error``, ``--retry-on-error 3``, ``--max-connections``.
     Routing ``model_args`` become ``-M key=<json>``; ``openrouter/`` models get
-    the ``openai`` pin on the ``uv run`` prefix, and a direct-route model whose
-    SDK the eval repo's environment lacks gets that SDK there
-    (`missing_sdk_requirement`). ``overrides.no_score`` adds ``--no-score``
+    the ``openai`` pin on the ``uv run`` prefix, and every provider SDK the
+    eval repo's environment lacks is added there for every pair, for the
+    target or a helper model (`missing_sdk_requirements`). ``overrides.no_score`` adds ``--no-score``
     to every command, so an edit pilot's episodes never carry the main
     measure. Every command of a pair runs from its task file's directory (``PairPlan.cwd``, see `task_location`), so
     the task argument is the file's name; log directories stay absolute.
@@ -2170,12 +2207,15 @@ def build_pairs(
                 log_dir = os.path.join(log_dir, _sanitise(model))
             preflight_log_dir = os.path.join(exp_dir, "logs", PREFLIGHT_DIRNAME, pid)
 
+            # An OpenRouter target always carries its openai pin, which then
+            # stands in for any openai the environment lacks: never both.
             prefix = ["uv", "run"]
-            added_sdk = missing_sdk_requirement(model, cwd)
+            added_sdks = missing_sdk_requirements(cwd)
             if model.startswith("openrouter/"):
                 prefix += ["--with", OPENROUTER_OPENAI_PIN]
-            elif added_sdk:
-                prefix += ["--with", added_sdk]
+                added_sdks = [r for r in added_sdks if not r.startswith("openai")]
+            for req in added_sdks:
+                prefix += ["--with", req]
 
             def render(log_directory: str, *, limit: int | None, sample_id: Any, epochs: int | None) -> str:
                 parts = prefix + ["inspect", "eval", task, "--model", model, "--display", "plain"]
@@ -2235,7 +2275,7 @@ def build_pairs(
                     cwd=cwd,
                     probe_samples=n_ids,
                     retest_samples=3 * n_ids,
-                    added_sdk=added_sdk,
+                    added_sdks=added_sdks,
                 )
             )
     return pairs
