@@ -506,7 +506,7 @@ def _sentinel(key: str, tmp_path) -> tuple[object, str]:
         "warnings": [s],
     }
     # The report roles embed these files' content, so the sentinel is the content.
-    if key in ("digest_path", "example_path", "opening_path"):
+    if key in ("digest_path", "example_path", "opening_path", "setting_path", "reader_notes_path", "page_source_path", "page_text_path"):
         path = tmp_path / f"{s}.txt"
         path.write_text(s)
         return str(path), s
@@ -558,6 +558,11 @@ def test_every_documented_key_reaches_the_agent(role, key, tmp_path, monkeypatch
         # A forensic-only field: rejected without the mode switch
         data = {**data, "behaviour_spec": {"description": "b", "grader_dir": "/g"}}
     value, token = _sentinel(key, tmp_path)
+    if role == "report_writer" and key == "page_source_path":
+        # Documented as sent with the reader's notes: the revision's draft.
+        notes = tmp_path / "notes.md"
+        notes.write_text("### Factual errors\nNone.\n")
+        data = {**data, "reader_notes_path": str(notes)}
     got = _capture(monkeypatch, module)
     asyncio.run(run_fn(cwd=None, **{**data, key: value}))
     kwargs = repr({k: v for k, v in got.items() if k != "prompt"})

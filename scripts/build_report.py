@@ -86,6 +86,7 @@ from _report_episodes import episodes  # noqa: E402
 from _report_line_edit import _same_warnings, apply_edits, opening_view, parse_edits  # noqa: E402
 from _report_logs import dump_all  # noqa: E402
 from _report_page import assemble  # noqa: E402
+from _report_views import page_text, setting_view  # noqa: E402
 
 # Resolved through the real path so a symlinked scripts/ (a live install) and a
 # pinned copy both find the scaffold's own files, as subagents/runner.py does.
@@ -500,6 +501,10 @@ def fill_only(inv: Path, source: Path, overlay: Path | None = None) -> FillResul
 
 # --- the build ------------------------------------------------------------------
 
+# Request fields only the revision's first launch gets: a re-ask fixes the
+# reply it names, so it never sees the reader's notes or the draft again.
+_REVISION_ONLY = ("reader_notes_path", "page_source_path")
+
 
 class _Build:
     """One build's state: the run, the launcher and the log being written.
@@ -606,7 +611,7 @@ class _Build:
             # --- re-ask: the builder's errors at specific blocks, plus the reply
             # they were found in; the revision's reader notes are already in it
             request = {
-                **{k: v for k, v in base.items() if k != "reader_notes_path"},
+                **{k: v for k, v in base.items() if k not in _REVISION_ONLY},
                 "conformance_defects": result.errors,
                 "previous_report": receipt["report"],
             }
@@ -648,7 +653,7 @@ class _Build:
         if not over or self.writer_report is None:
             return source, result
         request = {
-            **{k: v for k, v in base.items() if k != "reader_notes_path"},
+            **{k: v for k, v in base.items() if k not in _REVISION_ONLY},
             "conformance_defects": over,
             "previous_report": self.writer_report,
         }
@@ -839,12 +844,22 @@ def build(
         # Nor the last build's drafts: page_source_3.html left over from a
         # longer build reads as this build's latest page. (The sub-agents'
         # own folders keep every launch, numbered across builds.)
-        for stale in [*out.glob("page_source_*.html"), out / "draft.html", out / "reader_notes.md", out / "opening.md"]:
+        stale_views = [out / "draft.txt", out / "setting.md"]
+        for stale in [*out.glob("page_source_*.html"), out / "draft.html", out / "reader_notes.md", out / "opening.md", *stale_views]:
             stale.unlink(missing_ok=True)
         log["transcripts"] = dump_all(run, transcripts)
         digest = out / "digest.json"
         _write_json(digest, make_digest(run, transcripts))
-        base = {"investigation_path": str(inv), "digest_path": str(digest), "example_path": EXAMPLE_PATH}
+        # The environment and every edit's change, which each Writer launch
+        # otherwise opens file by file (a turn each).
+        setting = out / "setting.md"
+        setting.write_text(setting_view(run), encoding="utf-8")
+        base = {
+            "investigation_path": str(inv),
+            "digest_path": str(digest),
+            "example_path": EXAMPLE_PATH,
+            "setting_path": str(setting),
+        }
         b = _Build(inv, run, launcher, max_fix_rounds, log)
 
         # --- draft, then the cold reader and one revision
@@ -853,10 +868,15 @@ def build(
         if reader:
             draft = out / "draft.html"
             draft.write_text(assemble(result.html, run, _page_title(result.html, inv)), encoding="utf-8")
+            # The draft as plain text goes into the reader's request: the page
+            # itself is mostly CSS and SVG, which took the reader seven reads.
+            draft_text = out / "draft.txt"
+            draft_text.write_text(page_text(result.html), encoding="utf-8")
             reader_request = {
                 "investigation_path": str(inv),
                 "digest_path": str(digest),
                 "page_path": str(draft),
+                "page_text_path": str(draft_text),
                 "warnings": result.warnings,
             }
             # The draft already passed every check, so if the reader or the
@@ -867,7 +887,11 @@ def build(
                 notes = out / "reader_notes.md"
                 notes.write_text(notes_text, encoding="utf-8")
                 log["reader_notes"] = str(notes)
-                source, result = b.write_pass("revision", {**base, "reader_notes_path": str(notes)})
+                # The revision gets its own draft's source with the notes, rather than finding it.
+                draft_source = out / f"page_source_{b.sources}.html"
+                source, result = b.write_pass(
+                    "revision", {**base, "reader_notes_path": str(notes), "page_source_path": str(draft_source)}
+                )
                 log["page_from"] = "revision"
             except BuildError as exc:
                 log["revision_error"] = _one_line(str(exc))

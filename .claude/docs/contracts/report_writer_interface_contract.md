@@ -10,7 +10,11 @@ The Writer runs **at the end of a finished investigation, launched by `scripts/b
 
 ### Investigation path (required)
 
-An absolute path to the investigation directory (`investigations/<name>`). Must exist. The Writer reads its `FINDINGS-REPORT.md`, `INVESTIGATION-LOG.md` and the dumped transcripts under `artefacts/report/transcripts/`.
+An absolute path to the investigation directory (`investigations/<name>`). Must exist. Its `FINDINGS-REPORT.md` is **embedded in the prompt** when present; the Writer reads `INVESTIGATION-LOG.md` and the dumped transcripts under `artefacts/report/transcripts/` itself.
+
+### Setting path (optional)
+
+An absolute path to `artefacts/report/setting.md`, which the builder writes: the unmodified environment's small text files, then each edit's change as a unified diff against what it was compared with (its round's unmodified environment, or the earlier edit it was built on), cut to 80 lines per edit. **The agent embeds its content in the prompt**, so the Writer need not open the environment folders to quote them.
 
 ### Digest path (required)
 
@@ -22,7 +26,7 @@ An absolute path to a worked example of a page source in the block form (install
 
 ### Reader notes path (optional)
 
-An absolute path to the Report Reader's report on the first draft. Its presence makes the invocation the **revision pass**: the Writer reads the notes, checks each point against the run's files, and emits the whole page source again with the points it agrees with fixed, without growing the page: each addition is paid for by a cut, and every part the builder flagged as long comes back within its size.
+An absolute path to the Report Reader's report on the first draft. **The agent embeds its content in the prompt**, with the draft's own page source when `page_source_path` (optional, the clean draft's `artefacts/report/page_source_<n>.html`) is given. Its presence makes the invocation the **revision pass**: the Writer reads the notes, checks each point against the run's files, and emits the whole page source again with the points it agrees with fixed, without growing the page: each addition is paid for by a cut, and every part the builder flagged as long comes back within its size.
 
 ### Re-ask fields (optional; sent only together)
 

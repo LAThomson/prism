@@ -1,5 +1,6 @@
 """Report Writer agent — prompt building and config."""
 
+import os
 from typing import Any
 
 from subagents.report_writer.system_prompt import SYSTEM_PROMPT
@@ -47,6 +48,26 @@ REASK_FRAMING = (
 )
 
 
+def _optional_file(path: str) -> str:
+    """A file's text, or an empty string when it is missing or unreadable.
+
+    Parameters
+    ----------
+    path : str
+        The file.
+
+    Returns
+    -------
+    str
+        The text, or ``""``: a run without the file still gets a prompt.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
 def read_embedded(path: str, field: str) -> str:
     """Read a file whose content goes into the prompt.
 
@@ -83,8 +104,10 @@ async def run_report_writer(cwd: str | None = None, **data: Any) -> str:
         Working directory for the agent. Defaults to the project root.
     **data : Any
         Fields from the invocation JSON. Required: ``investigation_path``,
-        ``digest_path``, ``example_path``. Optional: ``reader_notes_path`` (the
-        revision pass), the re-ask pair ``conformance_defects`` +
+        ``digest_path``, ``example_path``. Optional: ``setting_path`` (the
+        environment and edits view), ``reader_notes_path`` and
+        ``page_source_path`` (the revision pass: the notes and the draft's
+        source, both embedded), the re-ask pair ``conformance_defects`` +
         ``previous_report`` (see `runner.reask_section`), and the shared
         ``subagent_model`` / ``subagent_thinking`` / ``subagent_route`` /
         ``subagent_max_turns`` infrastructure fields.
@@ -101,14 +124,40 @@ async def run_report_writer(cwd: str | None = None, **data: Any) -> str:
     digest = read_embedded(data["digest_path"], "digest_path")
     example = read_embedded(data["example_path"], "example_path")
     guide = read_embedded(scaffold_doc(FIGURE_GUIDE), "figure guide")
+    # Every Writer opened these first, a turn per file, each turn re-reading
+    # the whole conversation; in the request they cost one read.
+    findings = _optional_file(os.path.join(data["investigation_path"], "FINDINGS-REPORT.md"))
+    setting = read_embedded(data["setting_path"], "setting_path") if data.get("setting_path") else ""
 
     prompt = f"""\
 ## Investigation
 
 {data["investigation_path"]}
 
-Source material: `FINDINGS-REPORT.md`, `INVESTIGATION-LOG.md` and the dumped
-transcripts under `artefacts/report/transcripts/`, all inside that folder.
+Source material: `FINDINGS-REPORT.md` (below), `INVESTIGATION-LOG.md` and the
+dumped transcripts under `artefacts/report/transcripts/`, all inside that
+folder. Everything below is already in front of you: open the log and the
+transcripts for what it doesn't cover, such as finding excerpts.
+"""
+    if findings:
+        prompt += f"""
+## Findings Report
+
+The lead's full markdown report of the run.
+
+{findings}
+"""
+    if setting:
+        prompt += f"""
+## Setting And Edits
+
+The unmodified environment's text files, then each edit's change as a diff
+against what it was compared with. Take `env-quote` and `edit-text` phrases
+from here.
+
+{setting}
+"""
+    prompt += f"""
 
 ## Run Digest
 
@@ -140,13 +189,29 @@ kind's attributes and limits, and how to caption it.
     # reader's notes.
     notes = data.get("reader_notes_path")
     if notes:
+        notes_text = read_embedded(notes, "reader_notes_path")
         prompt += f"""
 ## Revision pass
 
-A cold reader read your first page and reported what it found: `{notes}`.
-Read it, then emit the whole page source again with the points you agree with
+A cold reader read your first page and reported what it found (`{notes}`,
+below). Emit the whole page source again with the points you agree with
 fixed. Check each point against the run's files before acting on it; leave a
 point alone if it is wrong, and do not re-write the page for its own sake.
+
+### The cold reader's notes
+
+{notes_text}
+"""
+        if data.get("page_source_path"):
+            own = read_embedded(data["page_source_path"], "page_source_path")
+            prompt += f"""
+### Your first page's source
+
+The page the notes are about, exactly as you wrote it. Start from this.
+
+```html
+{own}
+```
 """
 
     # A re-ask after the builder rejected the reply (a missing `### Page

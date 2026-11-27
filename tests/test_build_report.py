@@ -156,11 +156,22 @@ def test_writer_and_reader_requests_follow_the_contracts(tmp_path, example):
         "investigation_path": str(inv.resolve()),
         "digest_path": str((report / "digest.json").resolve()),
         "example_path": str(example),
+        "setting_path": str((report / "setting.md").resolve()),
     }
+    # The setting view holds the unmodified prompt and the edit's one-line diff.
+    setting = Path(first["setting_path"]).read_text()
+    assert "### Unmodified environment" in setting and "Read the notes." in setting
+    assert "#### c_cccc" in setting and "```diff" in setting
     (reader,) = stub.requests("report_reader")
-    assert set(reader) == {"investigation_path", "digest_path", "page_path", "warnings"}
+    assert set(reader) == {"investigation_path", "digest_path", "page_path", "page_text_path", "warnings"}
     assert isinstance(reader["warnings"], list)
     assert Path(reader["page_path"]).is_file() and "5.3%" in Path(reader["page_path"]).read_text()
+    text = Path(reader["page_text_path"]).read_text()
+    assert "5.3%" in text and "<style" not in text and "<svg" not in text
+    # The revision gets the notes and the draft's own source; its re-asks don't.
+    revision = stub.requests("report_writer")[1]
+    assert revision["reader_notes_path"].endswith("reader_notes.md")
+    assert revision["page_source_path"].endswith("page_source_1.html")
     # Every launch is tagged `report` and kept under artefacts/report/.
     assert all(r["tag"] == "report" and r["report"].startswith(str(report.resolve())) for r in stub.launches)
 

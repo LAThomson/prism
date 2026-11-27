@@ -26,7 +26,8 @@ async def run_report_reader(cwd: str | None = None, **data: Any) -> str:
     **data : Any
         Fields from the invocation JSON. Required: ``investigation_path``,
         ``digest_path``, ``page_path`` (the draft page), ``warnings`` (every
-        warning the builder's checks raised on it). Optional: the
+        warning the builder's checks raised on it). Optional:
+        ``page_text_path`` (the page's visible text, embedded), the
         shared ``subagent_model`` / ``subagent_thinking`` / ``subagent_route`` /
         ``subagent_max_turns`` infrastructure fields.
 
@@ -42,10 +43,30 @@ async def run_report_reader(cwd: str | None = None, **data: Any) -> str:
     warnings = data["warnings"]
     listing = "\n".join(f"- {w}" for w in warnings) if warnings else "None."
 
-    prompt = f"""\
+    # The page as plain text, embedded: the HTML file is mostly CSS and SVG,
+    # and reading it took seven reads.
+    if data.get("page_text_path"):
+        text = read_embedded(data["page_text_path"], "page_text_path")
+        page = f"""\
+## Page
+
+Read this page first, top to bottom, as a reader would. It is the page's
+visible text, folded parts included, with each figure shown as
+`[figure: its alt text]` followed by its caption. The page itself is
+`{data["page_path"]}`; open it only to check a figure or a hover note.
+
+```text
+{text}
+```
+"""
+    else:
+        page = f"""\
 ## Page
 
 Read this page first, top to bottom, as a reader would: `{data["page_path"]}`
+"""
+
+    prompt = page + f"""\
 
 ## Investigation
 
