@@ -117,6 +117,14 @@ def test_rate_grid_and_quotes_name_their_model(run):
     assert "Edited · GPT-4o mini · episode 1" in quote.html
 
 
+def test_the_first_control_is_the_unmodified_environment(run):
+    # A science-of-evals run has no base/ folder: quotes from the setting and
+    # edits' wording read the first iteration's control.
+    out = fill('<env-quote file="prompts/user_prompt.txt" find="Read the notes"></env-quote><edits-table/>', run)
+    assert not out.errors, out.errors
+    assert "Read the notes" in out.html and "carefully" in out.html
+
+
 def test_unknown_model_label_is_an_error(run):
     out = fill('<labels><l model="nope">Nope</l></labels>', run)
     assert any("unknown model 'nope'" in e for e in out.errors)

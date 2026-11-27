@@ -391,6 +391,11 @@ def _base_dir(run: RunData) -> Path:
     for cond in run.conditions.values():
         if cond.role == "frozen_baseline" and cond.env_dir:
             return cond.env_dir
+    # A science-of-evals run keeps no base/ folder: its first iteration's
+    # control is the unmodified environment.
+    controls = sorted((c for c in run.conditions.values() if c.role == "control" and c.env_dir), key=lambda c: c.iteration)
+    if controls:
+        return controls[0].env_dir
     raise ReportDataError("the run has no base environment folder")
 
 
