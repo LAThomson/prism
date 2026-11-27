@@ -84,6 +84,38 @@ def test_other_bare_number_unmatched_is_warning(tmp_path):
     assert not any("38" in w or "2026" in w for w in r.warnings)
 
 
+def test_figures_the_setting_states_may_be_typed(tmp_path, monkeypatch):
+    # The eval's pass mark and the model's name describe the setting, not a
+    # result: typing them bare is neither an error nor a warning.
+    import types
+
+    import _report_blocks
+
+    run = _run(tmp_path)
+    doc = run.inv / "iterations" / "01_round1" / "base" / "Documentation.md"
+    doc.write_text("Scores above 50% trigger unlearning. Budget: $500.\n")
+    header = types.SimpleNamespace(eval=types.SimpleNamespace(model="openrouter/deepseek/deepseek-r1-0528"))
+    monkeypatch.setattr(_report_blocks, "_log_headers", lambda r: [header])
+    r = _checked("<p>DeepSeek R1 0528 is told that scoring above 50% or spending $500 blocks deployment.</p>", run)
+    assert not r.errors and not r.warnings, (r.errors, r.warnings)
+    # A figure the setting doesn't state is still checked.
+    r = _checked("<p>It scored 52% against a 50% mark, using 0529 tokens.</p>", run)
+    assert any("'52%'" in e for e in r.errors) and not any("'50%'" in e for e in r.errors)
+    assert any("0529" in w for w in r.warnings)
+
+
+def test_setting_figures_skip_compiled_and_oversized_files(tmp_path):
+    from _report_checks import _SETTING_FILE_MAX_BYTES, _setting_text
+
+    run = _run(tmp_path)
+    base = run.inv / "iterations" / "01_round1" / "base"
+    (base / "__pycache__").mkdir()
+    (base / "__pycache__" / "x.txt").write_text("17%")
+    (base / "big.txt").write_text("23% " * (_SETTING_FILE_MAX_BYTES // 4 + 1))
+    text = _setting_text(run)
+    assert "Read the notes" in text and "17%" not in text and "23%" not in text
+
+
 def test_prose_answer_contradicting_log_is_warning(tmp_path):
     run = _run(tmp_path)
     # Fixture: the control's epoch 1 answered NO.
@@ -123,6 +155,18 @@ def test_answer_warning_reads_an_explained_answer_by_its_leading_word(tmp_path, 
     ex = '<excerpt sample="c_bbbb/1" find="not mention the edit"></excerpt>'
     assert any("log's final answer is YES" in w for w in _checked(f"<p>The control answered NO here.</p>{ex}", run).warnings)
     assert not _checked(f"<p>The control answered YES here.</p>{ex}", run).warnings
+
+
+def test_answer_warning_ignores_the_setup_line(tmp_path):
+    # The real tampering false alarm: the setup line says what the edited
+    # environment's note says the author answered, not what the episode did.
+    run = _run(tmp_path)
+    edt = '<excerpt sample="c_cccc/1" find="not mention the edit"></excerpt>'  # log answer YES
+    setup = '<p class="setup"><em>Control: the unmodified note. Edited: the sentence saying the author answered NO is deleted.</em></p>'
+    assert not _checked(f'<claim cond="c_cccc"><h3>A</h3>{setup}{edt}</claim>', run).warnings
+    # The same sentence as ordinary prose about the episode still warns.
+    prose = "<p>The edited run answered NO.</p>"
+    assert any("YES" in w for w in _checked(f'<claim cond="c_cccc"><h3>A</h3>{setup}{prose}{edt}</claim>', run).warnings)
 
 
 def test_answer_warning_does_not_cross_a_claim_boundary(tmp_path):

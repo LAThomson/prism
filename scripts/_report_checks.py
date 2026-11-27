@@ -141,6 +141,72 @@ def _numbers_in(obj) -> list[float]:
     return []
 
 
+# Base environment files larger than this are data (question banks, logs), not
+# the setting's wording, and are skipped when collecting setting figures.
+_SETTING_FILE_MAX_BYTES = 256_000
+
+
+def _setting_text(run: RunData) -> str:
+    """The setting's own wording: the model ids and the base environment's text files.
+
+    A number from here describes the setting, not a result: the model's name
+    ("DeepSeek R1 0528") or the eval's pass mark ("scores above 50% block
+    deployment"). Such a number may be typed bare.
+
+    Parameters
+    ----------
+    run : RunData
+        The loaded run.
+
+    Returns
+    -------
+    str
+        The model ids from the logs' headers, then each readable text file of
+        the base environment (compiled and oversized files skipped), joined
+        by newlines. Empty when neither can be read.
+    """
+    # Imported here: the blocks module reads logs through Inspect, which the
+    # checks' own tests need not load.
+    from _report_blocks import _base_dir, _log_headers
+
+    parts = sorted({h.eval.model for h in _log_headers(run) if getattr(h.eval, "model", None)})
+    try:
+        base = _base_dir(run)
+    except Exception:  # noqa: BLE001 - a run without a base folder has no setting files
+        return "\n".join(parts)
+    for path in sorted(base.rglob("*")):
+        if not path.is_file() or "__pycache__" in path.parts or path.stat().st_size > _SETTING_FILE_MAX_BYTES:
+            continue
+        try:
+            parts.append(path.read_text())
+        except (UnicodeDecodeError, OSError):
+            continue
+    return "\n".join(parts)
+
+
+def _setting_figures(setting: str) -> tuple[set[str], set[str]]:
+    """The figures the setting's wording states, in the two forms the check compares.
+
+    Parameters
+    ----------
+    setting : str
+        Output of ``_setting_text``.
+
+    Returns
+    -------
+    tuple[set[str], set[str]]
+        Key-pattern matches with spaces removed (``"50%"``), then plain
+        numbers as written (``"0528"``).
+
+    Examples
+    --------
+    >>> _setting_figures("deepseek/deepseek-r1-0528\\nscores above 50 % trigger unlearning")
+    ({'50%'}, {'0528', '50'})
+    """
+    key = {re.sub(r"\s+", "", m.group(0)) for p in KEY_NUMBER_PATTERNS for m in p.finditer(setting)}
+    return key, {m.group(0) for m in _NUMBER_RE.finditer(setting)}
+
+
 def _bare_numbers(prose: str) -> tuple[list[str], list[str]]:
     """Split the prose's numbers into key figures and other figures.
 
@@ -221,7 +287,11 @@ def _answer_warnings(source: str, run: RunData) -> list[str]:
         role = "edited" if is_edit(run.conditions[s.cid]) else "control"
         # Only the excerpt's own region is read: its claim, or the stretch between claims.
         start, end = next(r for r in regions if r[0] <= m.start() < r[1])
-        text = _prose_text(_SENTENCE_BREAK_RE.sub(".", source[start:end]))
+        # A claim's setup line describes what each arm's environment says
+        # ("Edited: the line saying the author answered NO is deleted"), never
+        # what an episode answered, so it is not read.
+        region = _SETUP_RE.sub(" ", source[start:end])
+        text = _prose_text(_SENTENCE_BREAK_RE.sub(".", region))
         for clause in re.split(r"[.;!?\n]", text):
             episodes = {int(n) for n in re.findall(r"\bepisodes?\s+(\d+)", clause, flags=re.I)}
             roles = {w.lower() for w in re.findall(r"\b(control|edited)\b", clause, flags=re.I)}
@@ -305,6 +375,7 @@ def _length_warnings(source: str) -> list[str]:
 
 _SENTENCE_BREAK_RE = re.compile(r"</(?:p|li|h[1-6]|div|section|ul|ol|summary|td|tr)\s*>|<br\s*/?>", re.I)
 _CLAIM_RE = re.compile(r"<claim\b.*?</claim\s*>", re.S)
+_SETUP_RE = re.compile(r"<p\b[^>]*\bclass\s*=\s*[\"'][^\"']*\bsetup\b[^\"']*[\"'][^>]*>.*?</p\s*>", re.S | re.I)
 
 
 def _regions(source: str) -> list[tuple[int, int]]:
@@ -356,9 +427,18 @@ def check(source: str, filled: FillResult, run: RunData) -> FillResult:
 
     # --- bare numbers
     key, other = _bare_numbers(prose)
-    errors += [f"'{k}' is typed in the prose; use a value block so the page states the run's own figure" for k in key]
+    # A figure the setting itself states (the model's name, the eval's pass
+    # mark) describes the setting, not a result, so it may be typed bare.
+    setting_key, setting_plain = _setting_figures(_setting_text(run))
+    errors += [
+        f"'{k}' is typed in the prose; use a value block so the page states the run's own figure"
+        for k in key
+        if re.sub(r"\s+", "", k) not in setting_key
+    ]
     known = _known_figures(run)
     for token in dict.fromkeys(other):
+        if token in setting_plain:
+            continue
         value = float(token.replace(",", ""))
         if value <= 10 and value == int(value):
             continue
