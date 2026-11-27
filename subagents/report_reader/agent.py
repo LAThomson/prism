@@ -27,7 +27,9 @@ async def run_report_reader(cwd: str | None = None, **data: Any) -> str:
         Fields from the invocation JSON. Required: ``investigation_path``,
         ``digest_path``, ``page_path`` (the draft page), ``warnings`` (every
         warning the builder's checks raised on it). Optional:
-        ``page_text_path`` (the page's visible text, embedded), the
+        ``page_text_path`` (the page's visible text, embedded),
+        ``figure_images`` (``[{"path", "alt"}]``, pictures of each figure for
+        the Reader to open), the
         shared ``subagent_model`` / ``subagent_thinking`` / ``subagent_route`` /
         ``subagent_max_turns`` infrastructure fields.
 
@@ -64,6 +66,25 @@ visible text, folded parts included, with each figure shown as
 ## Page
 
 Read this page first, top to bottom, as a reader would: `{data["page_path"]}`
+"""
+
+    # Pictures of the figures, taken in a browser: the text view shows each
+    # figure only as its alt text, so this is the one place a figure's look
+    # (crowded labels, unreadable ticks, a chart that shows something other
+    # than its caption says) gets a reader's eye.
+    images = data.get("figure_images") or []
+    if images:
+        listing_imgs = "\n".join(f"- `{img['path']}`: {img.get('alt') or 'no alt text'}" for img in images)
+        page += f"""
+## Figure Pictures
+
+A picture of each figure on the page, as a reader sees it on a desktop
+screen. Open every one with Read (it shows you the image) and report on them
+under Figures: any figure whose labels you cannot read, whose marks or text
+crowd each other, or that does not show what its caption or the prose around
+it says it shows.
+
+{listing_imgs}
 """
 
     prompt = page + f"""\

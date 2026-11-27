@@ -24,6 +24,10 @@ An absolute path to the draft page the builder assembled from the Writer's first
 
 An absolute path to `artefacts/report/draft.txt`: the same page's visible text, one block per line, folded parts included and each figure as `[figure: its alt text]` before its caption. **The agent embeds its content in the prompt** as the page to read first; the Reader opens the HTML page only to check a figure or a hover note.
 
+### Figure images (optional)
+
+`figure_images`: an array of `{"path": ..., "alt": ...}`, one per figure on the draft, in page order: pictures the builder took in a headless browser at a desktop width, with every fold open, and each figure's alt text. Sent only when a browser was available. The Reader opens each picture and reports under Figures. The same browser check measures every figure's text for overlaps and clipping at a desktop and a phone width; each problem it finds arrives among the warnings, prefixed "figure:".
+
 ### Warnings (required)
 
 An array of strings: every warning the builder's checks raised on the draft. Possibly empty. Most are figures in the page's prose that match nothing in the run; the others are a part of the page longer than the worked example's (prefixed "length:"), a claim referred to by number, and prose stating a final answer that an excerpt's log contradicts. Some figures are legitimately outside the data (a date, a pass mark); the Reader checks each warning against the run's files.
@@ -57,6 +61,10 @@ A result the page needs but hides or omits; figures given vaguely where the exac
 ### Other questions a reader would ask
 
 Anything a competent reader would question that the page does not answer, and passages that could go. The page should be short and direct; contrast framing ("X rather than Y") and stilted sentences are flagged here.
+
+### Figures *(only if applicable)*
+
+Present when the request carries `figure_images` (figure pictures). Each figure with a problem, named by its caption: labels too small or cut to read, marks or text crowding each other, a figure that shows something other than its caption or the surrounding prose says, or one that makes no point the page needs. "None found." when every figure reads cleanly.
 
 ### Checks of transcribed figures *(only if applicable)*
 

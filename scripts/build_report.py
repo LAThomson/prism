@@ -103,6 +103,12 @@ WAIT_TIMEOUT_SECONDS = 2 * 3600.0
 POLL_SECONDS = 15.0
 # spend.py walks the run and may fetch a price list; it must not hang the build.
 SPEND_TIMEOUT_SECONDS = 300
+# The figure check runs in a headless browser through Playwright, pinned to the
+# release whose browser build `playwright install chromium` fetches for it.
+# PRISM_FIGURE_CHECK=0 turns it off (the test suite does, to stay offline).
+FIGCHECK_SCRIPT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "_report_figcheck.py")
+PLAYWRIGHT_PIN = "playwright==1.49.1"
+FIGCHECK_TIMEOUT_SECONDS = 300
 
 # The heading the Writer's report must start with.
 _HEADING_RE = re.compile(r"^#+\s*page source\s*$", re.I | re.M)
@@ -165,6 +171,38 @@ def _write_json(path: Path, obj: Any) -> None:
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, indent=2) + "\n")
+
+
+def figure_check(page: Path, out_dir: Path) -> dict:
+    """Check a built page's figures in a headless browser, and picture each one.
+
+    Parameters
+    ----------
+    page : Path
+        The assembled page (``draft.html`` or ``REPORT.html``).
+    out_dir : Path
+        Folder for the figure pictures.
+
+    Returns
+    -------
+    dict
+        ``_report_figcheck.py``'s result (``figures``, ``problems``,
+        ``images``), or ``{"skipped": why}`` when the check is turned off, no
+        browser is usable, or it fails: the page is never held up by it.
+    """
+    if os.environ.get("PRISM_FIGURE_CHECK") == "0":
+        return {"skipped": "turned off (PRISM_FIGURE_CHECK=0)"}
+    cmd = ["uv", "run", "--no-project", "--with", PLAYWRIGHT_PIN, "python", FIGCHECK_SCRIPT, str(page), str(out_dir)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=FIGCHECK_TIMEOUT_SECONDS)
+        result = json.loads(proc.stdout.strip().splitlines()[-1]) if proc.stdout.strip() else {}
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        return {"skipped": _one_line(f"the figure check could not run: {exc}")}
+    if proc.returncode == 3:
+        return {"skipped": _one_line(f"no usable browser ({result.get('error', 'unknown')}); install one with `uv run --with {PLAYWRIGHT_PIN} playwright install chromium`")}
+    if proc.returncode != 0 or "problems" not in result:
+        return {"skipped": _one_line(f"the figure check failed (exit {proc.returncode}): {proc.stderr[-300:]}")}
+    return result
 
 
 def spend_json(inv: Path) -> tuple[dict, str | None]:
@@ -810,6 +848,7 @@ def build(
         "spend_error": None,
         "transcripts": None,
         "reader_notes": None,
+        "figure_checks": {},
         "launches": [],
         "passes": [],
     }
@@ -872,13 +911,20 @@ def build(
             # itself is mostly CSS and SVG, which took the reader seven reads.
             draft_text = out / "draft.txt"
             draft_text.write_text(page_text(result.html), encoding="utf-8")
+            # The draft's figures in a browser: overlapping or clipped text
+            # becomes a warning, and a picture of each figure goes to the
+            # reader, who otherwise sees figures only as their alt text.
+            figs = figure_check(draft, out / "figures" / "draft")
+            log["figure_checks"]["draft"] = figs
             reader_request = {
                 "investigation_path": str(inv),
                 "digest_path": str(digest),
                 "page_path": str(draft),
                 "page_text_path": str(draft_text),
-                "warnings": result.warnings,
+                "warnings": result.warnings + [f"figure: {p}" for p in figs.get("problems", [])],
             }
+            if figs.get("images"):
+                reader_request["figure_images"] = figs["images"]
             # The draft already passed every check, so if the reader or the
             # revision fails (its fix rounds included), the draft is the page
             # rather than no page; the log says why.
@@ -911,6 +957,10 @@ def build(
                 log["line_edit_error"] = _one_line(str(exc))
 
         page = _write_page(inv, result.html, run)
+        # The finished page's figures, checked again after the revision and
+        # line edit; recorded, never a gate.
+        if reader:
+            log["figure_checks"]["final"] = figure_check(page, out / "figures" / "final")
         log.update(status="ok", page=str(page))
         return page
     except BuildError as exc:

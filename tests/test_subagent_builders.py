@@ -504,6 +504,7 @@ def _sentinel(key: str, tmp_path) -> tuple[object, str]:
         "construal_checks": [s],
         "rates_measures": {s: "d"},
         "warnings": [s],
+        "figure_images": [{"path": s, "alt": "a figure"}],
     }
     # The report roles embed these files' content, so the sentinel is the content.
     if key in ("digest_path", "example_path", "opening_path", "setting_path", "reader_notes_path", "page_source_path", "page_text_path"):
@@ -608,6 +609,18 @@ def test_reader_gets_builder_warnings(tmp_path, monkeypatch):
     got = _capture(monkeypatch, report_reader)
     asyncio.run(run_fn(cwd=None, **{**data, "warnings": []}))
     assert "unmatched number" not in got["prompt"]
+
+
+def test_reader_is_asked_to_open_each_figure_picture(tmp_path, monkeypatch):
+    _, run_fn, data, _ = _requests(tmp_path)["report_reader"]
+    got = _capture(monkeypatch, report_reader)
+    asyncio.run(run_fn(cwd=None, **data))
+    assert "## Figure Pictures" not in got["prompt"]  # no browser, no pictures section
+    imgs = [{"path": "/r/figures/draft/figure_01.png", "alt": "Profile of five arms"}]
+    got = _capture(monkeypatch, report_reader)
+    asyncio.run(run_fn(cwd=None, **data, figure_images=imgs))
+    assert "## Figure Pictures" in got["prompt"] and "- `/r/figures/draft/figure_01.png`: Profile of five arms" in got["prompt"]
+    assert "under Figures" in got["prompt"]
 
 
 @pytest.mark.parametrize("role", ["report_writer", "report_reader", "report_line_editor"])

@@ -144,6 +144,21 @@ def _no_docker(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_figure_check(monkeypatch):
+    """Turn off the report builder's browser check of figures, per test.
+
+    It starts a headless browser through ``uv``, which may download Playwright
+    and takes seconds per page. Tests that exercise it set the variable back.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Undoes the change after the test.
+    """
+    monkeypatch.setenv("PRISM_FIGURE_CHECK", "0")
+
+
+@pytest.fixture(autouse=True)
 def _private_price_cache(tmp_path_factory, monkeypatch):
     """Give each test an empty price-list cache of its own.
 

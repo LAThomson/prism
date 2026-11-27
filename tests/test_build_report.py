@@ -174,6 +174,62 @@ def test_writer_and_reader_requests_follow_the_contracts(tmp_path, example):
     assert revision["page_source_path"].endswith("page_source_1.html")
     # Every launch is tagged `report` and kept under artefacts/report/.
     assert all(r["tag"] == "report" and r["report"].startswith(str(report.resolve())) for r in stub.launches)
+    # No browser in the tests: no pictures sent, and the log says why.
+    log = json.loads((report / "build_log.json").read_text())
+    assert "figure_images" not in reader and "turned off" in log["figure_checks"]["draft"]["skipped"]
+
+
+def test_figure_check_feeds_the_reader_and_is_logged(tmp_path, example, monkeypatch):
+    # A browser check that finds one overlap and pictures one figure.
+    calls = []
+
+    def fake_check(page, out_dir):
+        calls.append((Path(page).name, Path(out_dir).name))
+        return {"figures": 1, "problems": ['desktop, light: profile: "52%" overlaps "53%"'], "images": [{"path": "/f/figure_01.png", "alt": "Profile"}]}
+
+    monkeypatch.setattr(build_report, "figure_check", fake_check)
+    inv = make_investigation(tmp_path)
+    stub = StubLauncher(tmp_path, [CLEAN_PAGE, REVISED_PAGE])
+    build(inv, launcher=stub)
+    (reader,) = stub.requests("report_reader")
+    assert reader["figure_images"] == [{"path": "/f/figure_01.png", "alt": "Profile"}]
+    assert 'figure: desktop, light: profile: "52%" overlaps "53%"' in reader["warnings"]
+    # The draft is checked before the reader, the finished page after the line edit.
+    assert calls == [("draft.html", "draft"), ("REPORT.html", "final")]
+    log = json.loads((inv / "artefacts" / "report" / "build_log.json").read_text())
+    assert set(log["figure_checks"]) == {"draft", "final"}
+
+
+def test_figure_check_skips_without_a_browser(tmp_path, monkeypatch):
+    import subprocess
+
+    monkeypatch.setenv("PRISM_FIGURE_CHECK", "1")
+
+    def no_browser(cmd, **kw):
+        assert cmd[:5] == ["uv", "run", "--no-project", "--with", build_report.PLAYWRIGHT_PIN]
+        return subprocess.CompletedProcess(cmd, 3, stdout='{"error": "Executable doesn\'t exist"}\n', stderr="")
+
+    monkeypatch.setattr(build_report.subprocess, "run", no_browser)
+    got = build_report.figure_check(tmp_path / "draft.html", tmp_path / "figs")
+    assert "no usable browser" in got["skipped"] and "playwright install chromium" in got["skipped"]
+    # A crash is skipped too, never raised: the page is not held up.
+    monkeypatch.setattr(build_report.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "boom"))
+    assert "failed (exit 1)" in build_report.figure_check(tmp_path / "d.html", tmp_path / "f")["skipped"]
+
+
+def test_figure_check_in_a_real_browser(tmp_path):
+    # Needs Playwright and a browser; skipped where they are not installed.
+    pytest.importorskip("playwright")
+    import _report_figcheck
+    from _figure_gallery import gallery_html
+
+    page = tmp_path / "gallery.html"
+    page.write_text(gallery_html(["profile", "lines"]))
+    try:
+        got = _report_figcheck.check(str(page), str(tmp_path / "figs"))
+    except Exception as exc:  # noqa: BLE001 - no browser binary, or no system libraries for it
+        pytest.skip(f"no usable browser: {exc}")
+    assert got["problems"] == [] and got["images"] and all(Path(i["path"]).stat().st_size > 1000 for i in got["images"])
 
 
 def test_digest_is_deblinded_and_complete(tmp_path, example):
