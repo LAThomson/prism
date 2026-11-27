@@ -1,5 +1,6 @@
 """Report Writer agent — prompt building and config."""
 
+import json
 import os
 from typing import Any
 
@@ -46,6 +47,65 @@ REASK_FRAMING = (
     "re-write the page. Emit the whole page source again, beginning with "
     "`### Page source`."
 )
+
+
+SOE_NOTE = """
+## This Is A Science-Of-Evals Run
+
+The worked example is a forensics page: an explanation of one model's
+behaviour, tested by editing its environment. This run instead tested
+hypotheses about what drives a behaviour (or an eval's score) across
+conditions. Keep the page's frame, sizes and blocks, read this way:
+
+- **Claims are the hypotheses the run tested,** one card each, headed by what
+  the evidence says about the hypothesis. A hypothesis no condition tested
+  belongs in Next steps, not a card.
+- **Its edits are the run's conditions**: each treatment condition is an
+  environment changed in one respect from its iteration's control, and a
+  positive control is a condition expected to move the measure, run to show
+  the measure can move. "Round" is the run's iteration.
+- **No noise band** where a measure has fewer than two unmodified runs (the
+  digest's `noise_points_by_measure` lacks it): say once, in the results
+  intro, that the plots show no band and why, rather than describing one.
+"""
+
+SOE_MODELS_NOTE = """
+**Several models.** Every condition ran on each of these models: {models}.
+The digest lists each condition once per model, as a cell `<cid>@<model>`
+with its own rates, control and noise band; models are never pooled.
+- A `<claim cond="c_xxxx">` names the condition (no `@`): its card then shows
+  one dot plot per model, each against that model's own control.
+- Every other block that names a condition (value blocks, quotes, charts)
+  names a cell: `<v k="rate" cond="c_xxxx@<model>"/>`,
+  `<excerpt sample="c_xxxx@<model>/<sample id>/<epoch>" ...>`. A
+  `<v k="noise"/>` needs a `cond` naming any cell on the model whose band it is.
+- Name each model once in `<labels>` with `<l model="<model>">Haiku 4.5</l>`,
+  and each condition once with `<l cond="c_xxxx">` (no `@`); its cells share
+  the name.
+- The round chart draws one panel per model. Say how each model behaved
+  where they differ; never report one model's result as the run's.
+"""
+
+
+def _run_shape(digest: str) -> tuple[str, list[str]]:
+    """The run's type and models, from the digest's JSON.
+
+    Parameters
+    ----------
+    digest : str
+        The digest file's text.
+
+    Returns
+    -------
+    tuple[str, list[str]]
+        (``run_type``, ``models``); ``("forensics", [])`` when the digest
+        predates those fields or is not JSON.
+    """
+    try:
+        facts = json.loads(digest)
+    except ValueError:
+        return "forensics", []
+    return facts.get("run_type", "forensics"), list(facts.get("models") or [])
 
 
 def _optional_file(path: str) -> str:
@@ -184,6 +244,15 @@ kind's attributes and limits, and how to caption it.
 
 {guide}
 """
+
+    # A science-of-evals run keeps the same page, with its own vocabulary and,
+    # often, several models; the worked example is a forensics page, so the
+    # differences are spelt out here.
+    run_type, models = _run_shape(digest)
+    if run_type == "science-of-evals":
+        prompt += SOE_NOTE
+        if models:
+            prompt += SOE_MODELS_NOTE.format(models=", ".join(f"`{m}`" for m in models))
 
     # The revision pass: the builder re-launches the Writer once with the cold
     # reader's notes.

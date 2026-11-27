@@ -18,7 +18,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable
 
-from _report_data import CHECKS, Condition, Rate, ReportDataError, RunData, is_edit
+from _report_data import CELL_SEP, CHECKS, Condition, Rate, ReportDataError, RunData, is_edit
 from _report_logs import get_sample
 from _report_svg import bar_chart_svg, dot_plot_svg, predict_svg, round_chart_svg
 
@@ -241,8 +241,50 @@ def _condition(run: RunData, cid: str):
         The condition.
     """
     if cid not in run.conditions:
+        if cells_of(run, cid):
+            # A multi-model run's condition stands for one cell per model.
+            raise ReportDataError(
+                f"'{cid}' was run on several models, so this block needs one model's cell: "
+                + ", ".join(cells_of(run, cid))
+            )
         raise ReportDataError(f"unknown condition '{cid}'")
     return run.conditions[cid]
+
+
+def cells_of(run: RunData, cid: str) -> list[str]:
+    """A multi-model run's cells for one condition, in the run's model order.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cid : str
+        A condition id (not a cell id).
+
+    Returns
+    -------
+    list[str]
+        ``["c_xxxx@<model>", ...]``; empty for a single-model run or an
+        unknown id.
+    """
+    cells = {c.model: c.cid for c in run.conditions.values() if c.base == cid}
+    return [cells[m] for m in run.models if m in cells]
+
+
+def model_label(model: str) -> str:
+    """A model's display name.
+
+    Parameters
+    ----------
+    model : str
+        The model slug of a cell (its log folder's name).
+
+    Returns
+    -------
+    str
+        The writer's ``<l model="...">`` label, else the slug.
+    """
+    return _label("model", model) or model
 
 
 def _highlight(text: str, find: str) -> str:
@@ -421,7 +463,7 @@ def _value_measure(run: RunData, block: Block, cid: str) -> str | None:
     return _claim_measure() or run.primary_measure
 
 
-def noise_for(run: RunData, measure: str | None) -> float | None:
+def noise_for(run: RunData, measure: str | None, cid: str | None = None) -> float | None:
     """A measure's noise band: its range over the run's unmodified draws.
 
     Parameters
@@ -431,13 +473,21 @@ def noise_for(run: RunData, measure: str | None) -> float | None:
     measure : str | None
         A measure key, or None for a figure with no measure (a transcribed
         claim), which gets the run's primary band.
+    cid : str | None
+        A condition or cell the band is drawn for: in a multi-model run each
+        model has its own band, taken from that cell's model.
 
     Returns
     -------
     float or None
-        Points; None when fewer than two unmodified draws have the measure.
+        Points; None when fewer than two unmodified draws have the measure
+        (on that model, in a multi-model run).
     """
-    return run.noise_by_measure.get(measure) if measure else run.noise
+    model = run.conditions[cid].model if cid in run.conditions else None
+    measure = measure or run.primary_measure
+    if measure is None:
+        return run.noise
+    return run.noise_by_measure.get(f"{measure}{CELL_SEP}{model}" if model else measure)
 
 
 def render_v(block: Block, run: RunData) -> str:
@@ -463,7 +513,12 @@ def render_v(block: Block, run: RunData) -> str:
     (k,) = _need(block, "k")
     if k == "noise":
         measure = block.attrs.get("measure") or _claim_measure() or run.primary_measure
-        band = noise_for(run, measure)
+        # In a multi-model run each model has its own band: `cond` names a
+        # cell (any condition on that model) to say which.
+        cell = block.attrs.get("cond")
+        if run.models and cell is None:
+            raise ReportDataError('each model has its own noise band: add cond="<a cell id>" to say which model\'s')
+        band = noise_for(run, measure, cell)
         if band is None:
             where = f" for measure '{measure}'" if measure else ""
             raise ReportDataError(f"the run has no noise band{where} (fewer than two unmodified draws)")
@@ -599,11 +654,15 @@ def render_run_facts(block: Block, run: RunData) -> str:
     headers = _log_headers(run)
     facts: list[tuple[str, str]] = []
     if headers:
-        model = headers[0].eval.model
-        facts.append(("Model", model))
-        if "/" in model:
-            prefix = model.split("/")[0]
-            facts.append(("Route", _PROVIDERS.get(prefix.lower(), prefix)))
+        # A multi-model run lists every model (by the page's names), routes in the same order.
+        served = list(dict.fromkeys(h.eval.model for h in headers))
+        if run.models and len(served) > 1:
+            facts.append(("Models", ", ".join(model_label(m) for m in run.models)))
+        else:
+            facts.append(("Model", served[0]))
+        routes = list(dict.fromkeys(_PROVIDERS.get(m.split("/")[0].lower(), m.split("/")[0]) for m in served if "/" in m))
+        if routes:
+            facts.append(("Routes" if len(routes) > 1 else "Route", ", ".join(routes)))
         facts.append(("Eval", headers[0].eval.task))
         if dates := _date_range([h.eval.created for h in headers]):
             facts.append(("Dates", dates))
@@ -874,6 +933,9 @@ def render_excerpt(block: Block, run: RunData) -> str:
     if source is None:
         raise ReportDataError(f"phrase not found in {ref}: '{find}'")
     who, cls = ("Edited", "ed") if is_edit(run.conditions[s.cid]) else ("Control", "ctl")
+    # A multi-model run's quote names its model, since the same condition ran on several.
+    if run.conditions[s.cid].model:
+        who += f" · {html.escape(model_label(run.conditions[s.cid].model))}"
     answer, full = _answer_label(s.final_answer)
     hover = f' title="{html.escape(full, quote=True)}"' if full else ""
     label = f'{who} · episode {s.epoch} · <span class="ans"{hover}>final answer {html.escape(answer)}</span>'
@@ -1038,7 +1100,11 @@ def cond_label(run: RunData, cid: str) -> str:
     str
         The writer's label, else the cleaned condition name.
     """
-    return _label("cond", cid) or _clean_name(run.conditions[cid].name)
+    # A cell shows its condition's name: the model is the panel or row it sits in.
+    base = run.conditions[cid].base if cid in run.conditions else None
+    if cid not in run.conditions and cells_of(run, cid):
+        base, cid = cid, cells_of(run, cid)[0]
+    return _label("cond", cid) or (base and _label("cond", base)) or _clean_name(run.conditions[cid].name)
 
 
 def cond_about(cid: str) -> str | None:
@@ -1055,7 +1121,8 @@ def cond_about(cid: str) -> str | None:
         The ``about`` of its ``<l cond>`` entry, e.g. "tells the model it
         will be deployed whatever it scores"; None when the page gives none.
     """
-    return _label("about", cid)
+    base = cid.partition(CELL_SEP)[0]
+    return _label("about", cid) or _label("about", base)
 
 
 def measure_label(measure: str) -> str:
@@ -1111,15 +1178,18 @@ def _parse_labels(block: Block, run: RunData) -> dict[tuple[str, str], str]:
     out: dict[tuple[str, str], str] = {}
     for m in _L_RE.finditer(block.inner):
         attrs = dict(_ATTR_RE.findall(m.group(1)))
-        kinds = [k for k in ("cond", "measure", "round") if k in attrs]
+        kinds = [k for k in ("cond", "measure", "round", "model") if k in attrs]
         if len(kinds) != 1:
-            raise ReportDataError("each <l> names exactly one of cond, measure or round")
+            raise ReportDataError("each <l> names exactly one of cond, measure, round or model")
         kind, key = kinds[0], attrs[kinds[0]]
         text = " ".join(html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).split())
         if not text:
             raise ReportDataError(f'<l {kind}="{key}"> has no name')
-        if kind == "cond":
+        # In a multi-model run a condition is named once, for all its cells.
+        if kind == "cond" and not cells_of(run, key):
             _condition(run, key)
+        if kind == "model" and key not in run.models:
+            raise ReportDataError(f"unknown model '{key}' (the run's models: {', '.join(run.models) or 'one, unnamed'})")
         # A run without records has no measures to check a name against.
         if kind == "measure" and run.rates and key not in run.rates:
             raise ReportDataError(f"unknown measure '{key}'")
@@ -1222,7 +1292,10 @@ def _control_for(run: RunData, cond: Condition) -> Condition | None:
         draw, analysed on its own for the noise floor; it is not the edit's
         comparator.
     """
-    controls = [c for c in run.conditions.values() if c.role == "control" and c.iteration == cond.iteration]
+    # In a multi-model run an edit's control is its own model's cell.
+    controls = [
+        c for c in run.conditions.values() if c.role == "control" and c.iteration == cond.iteration and c.model == cond.model
+    ]
     shared = [c for c in controls if set(c.scopes) & set(cond.scopes)]
     return (shared or controls or [None])[0]
 
@@ -1448,21 +1521,33 @@ def render_claim(block: Block, run: RunData) -> str:
         default to that measure.
     """
     (cid,) = _need(block, "cond")
-    cond = _condition(run, cid)
+    # A multi-model run's claim names the condition and shows each model's
+    # cell; a single-model run's names the condition itself.
+    cells = [] if cid in run.conditions else cells_of(run, cid)
+    cond = _condition(run, cells[0] if cells else cid)
     if not is_edit(cond):
         raise ReportDataError(f"{cid} is a {cond.role} condition; a claim is about an edited condition")
-    fig = _record_figures(run, cid)
     source = "records"
-    if fig is None:
-        fig, source = _transcribed_figures(block), "transcribed"
+    if cells:
+        per_model = [(model_label(run.conditions[c].model), _record_figures(run, c), c) for c in cells]
+        missing = [c for _, f, c in per_model if f is None]
+        if missing:
+            raise ReportDataError(f"no rates for {', '.join(missing)} and its control")
+        fig = per_model[0][1]
+    else:
+        fig = _record_figures(run, cid)
+        if fig is None:
+            fig, source = _transcribed_figures(block), "transcribed"
+        per_model = [(None, fig, cid)]
 
     # --- the writer's card: heading to the row, the rest to the body. While
     # it fills, the claim's measure is the default for the values inside it.
     outer = (_CTX.claim_measure, _CTX.claim_base) if _CTX is not None else (None, None)
     if _CTX is not None:
-        verdict = run.verdicts.get(cid)
+        verdict = run.verdicts.get(cells[0] if cells else cid)
         _CTX.claim_measure = fig.measure
-        _CTX.claim_base = verdict.compared_with if verdict is not None else None
+        # A cell's comparator is one model's; values in a multi-model card name their cells.
+        _CTX.claim_base = verdict.compared_with if verdict is not None and not cells else None
     try:
         inner = _fill_nested(block.inner, run, block.line)
     finally:
@@ -1475,10 +1560,13 @@ def render_claim(block: Block, run: RunData) -> str:
     failed = fig.check == "failed"
     # The band is the claim's own measure's spread (none if fewer than two
     # unmodified draws have that measure).
-    band = noise_for(run, fig.measure)
+    def full(name: str | None, f: _Figures, c: str) -> str:
+        svg = dot_plot_svg(f.control, f.edited, noise_for(run, f.measure, c), hollow=failed)
+        return f'<div class="mplot"><span class="mname">{html.escape(name)}</span>{svg}</div>' if name else svg
+
     plot = (
         '<div class="side2"><div class="plot">'
-        + dot_plot_svg(fig.control, fig.edited, band, hollow=failed)
+        + "".join(full(n, f, c) for n, f, c in per_model)
         + '</div><div class="vf-slot"></div></div>'
     )
     diffs = list(re.finditer(r'<div class="diff vdiff[^"]*">.*?</div>', body, flags=re.S))
@@ -1490,6 +1578,12 @@ def render_claim(block: Block, run: RunData) -> str:
     if source == "transcribed" and cid not in run.transcribed:
         run.transcribed.append(cid)
 
+    # The row's small plot: one per model, stacked, each titled by its model.
+    small = "".join(
+        (f'<span class="mname">{html.escape(n)}</span>' if n else "")
+        + dot_plot_svg(f.control, f.edited, noise_for(run, f.measure, c), small=True, hollow=failed)
+        for n, f, c in per_model
+    )
     hints = [t for t in (_plain_reason(fig.reason), f"κ {fig.kappa:.2f}" if fig.kappa is not None else None) if t]
     title = f' title="{html.escape("; ".join(hints), quote=True)}"' if hints else ""
     # A claim with no check gets a neutral tag: neither dimmed like a failed
@@ -1499,7 +1593,7 @@ def render_claim(block: Block, run: RunData) -> str:
         f'<li class="claim{" failed" if failed else ""} is-open" data-source="{source}">'
         f'<button type="button" class="claim-row" aria-expanded="true"><span class="chev">▸</span>'
         f'<span class="ch">{heading}</span>'
-        f'<span class="plot" data-small>{dot_plot_svg(fig.control, fig.edited, band, small=True, hollow=failed)}</span>'
+        f'<span class="plot{" mstack" if cells else ""}" data-small>{small}</span>'
         f'<span class="tag {tag}"{title}>{label}</span></button>'
         f'<div class="claim-body">{body}</div></li>'
     )
@@ -1525,7 +1619,7 @@ def render_rate_plot(block: Block, run: RunData) -> str:
     fig = _figures(run, cid)
     if fig is None:
         raise ReportDataError(f"no rates for {cid} and its control")
-    band = noise_for(run, fig.measure)
+    band = noise_for(run, fig.measure, cid)
     return f'<div class="plot">{dot_plot_svg(fig.control, fig.edited, band, hollow=fig.check == "failed")}</div>'
 
 
@@ -1572,7 +1666,7 @@ def render_predict_plot(block: Block, run: RunData) -> str:
     for label, direction, _ in predictions:
         if not label or not direction:
             raise ReportDataError("each prediction needs a label and a direction")
-    return f'<div class="plot">{predict_svg(rate, noise_for(run, measure), predictions)}</div>'
+    return f'<div class="plot">{predict_svg(rate, noise_for(run, measure, ctl.cid), predictions)}</div>'
 
 
 def render_rate_grid(block: Block, run: RunData) -> str:
@@ -1608,7 +1702,9 @@ def render_rate_grid(block: Block, run: RunData) -> str:
             r = run.rates[m].get(cid)
             lo, hi = r.wilson95 if r else (0, 0)
             cells.append(f"<td>{r.k}/{r.n} · {r.pct:.1f}% [{lo:.1f}–{hi:.1f}]</td>" if r else "<td>–</td>")
-        rows.append(f"<tr><th scope=\"row\">{html.escape(cond_label(run, cid))}</th>{''.join(cells)}</tr>")
+        # A cell's row names its model: the same condition appears once per model.
+        name = cond_label(run, cid) + (f" · {model_label(run.conditions[cid].model)}" if run.conditions[cid].model else "")
+        rows.append(f"<tr><th scope=\"row\">{html.escape(name)}</th>{''.join(cells)}</tr>")
     return f'<div class="tablewrap"><table class="rate-grid"><thead><tr><th></th>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
 
 
@@ -1796,17 +1892,31 @@ def render_edits_table(block: Block, run: RunData) -> str:
         attrs = {k: html.unescape(v) for k, v in _ATTR_RE.findall(m.group(1))}
         if "cond" not in attrs or not attrs.get("find"):
             raise ReportDataError('each <show> in <edits-table> needs cond="..." and find="..."')
-        if not is_edit(_condition(run, attrs["cond"])):
+        target = cells_of(run, attrs["cond"])[:1] or [attrs["cond"]]
+        if not is_edit(_condition(run, target[0])):
             raise ReportDataError(f"<show cond=\"{attrs['cond']}\"> names a condition that is not an edit")
         picks[attrs["cond"]] = attrs["find"]
 
     rows = []
+    seen: set[str] = set()
     for cond in run.conditions.values():
         if not is_edit(cond):
             continue
-        was, now = _wording(run, cond, picks.get(cond.cid))
+        # A multi-model run's condition gets one row: the wording is the same
+        # on every model, and the rate column lists each model's change.
+        key = cond.base or cond.cid
+        if key in seen:
+            continue
+        seen.add(key)
+        was, now = _wording(run, cond, picks.get(key) or picks.get(cond.cid))
         fig = _figures(run, cond.cid)
-        rate = f"{fig.control.pct:.1f}% → {fig.edited.pct:.1f}%" if fig else "–"
+        if cond.base:
+            per = [(run.conditions[c].model, _figures(run, c)) for c in cells_of(run, cond.base)]
+            rate = "<br>".join(
+                f"{html.escape(model_label(m))}: {f.control.pct:.1f}% → {f.edited.pct:.1f}%" for m, f in per if f
+            ) or "–"
+        else:
+            rate = f"{fig.control.pct:.1f}% → {fig.edited.pct:.1f}%" if fig else "–"
         if fig and fig.check:
             # The lead's one-line note says what the check found; a failed
             # check without one falls back to its reason in plain words.
@@ -2136,51 +2246,74 @@ def render_round_chart(block: Block, run: RunData) -> str:
         return {"passed": "pass", "failed": "fail"}.get(verdict.check, "nocheck")
 
     # --- one group per round: the comparator first, other unmodified draws, then edits
-    groups = []
-    for rnd in run.rounds:
-        have = [c for c in rnd.cids if c in rates]
-        if not have:
-            continue
-        edits = [c for c in have if is_edit(run.conditions[c])]
-        own = _control_for(run, run.conditions[edits[0]]) if edits else None
-        controls = [c for c in have if not is_edit(run.conditions[c])]
-        if own is not None and own.cid in controls:
-            controls.remove(own.cid)
-            controls.insert(0, own.cid)
-        order = controls + edits
-        # Edits stacked on an earlier edit form a block per earlier edit,
-        # headed by that edit (named with its own round) and compared with it,
-        # not with this round's control.
-        stacks: dict[str, list[int]] = {}
-        for i, c in enumerate(order):
-            base = _comparator_for(run, run.conditions[c]) if is_edit(run.conditions[c]) else None
-            if base is not None and (own is None or base.cid != own.cid) and base.cid in rates:
-                stacks.setdefault(base.cid, []).append(i)
-        base_round = {c: r.index for r in run.rounds for c in r.cids}
-        groups.append({
-            "label": round_label(rnd.index),
-            "rows": [(cond_label(run, c), rates[c].pct, kind(c)) for c in order],
-            "abouts": {i: a for i, c in enumerate(order) if (a := cond_about(c))},
-            "control": 0 if own is not None and own.cid in have else None,
-            "stacks": [
-                {
-                    "name": f"{cond_label(run, b)} ({round_label(base_round[b])})" if b in base_round else cond_label(run, b),
-                    "pct": rates[b].pct,
-                    "about": cond_about(b),
-                    "rows": rows,
-                }
-                for b, rows in stacks.items()
-            ],
-        })  # fmt: skip
-    if not groups:
-        raise ReportDataError(f"no rates for measure '{measure}'")
+    def round_groups(model: str | None) -> list[dict]:
+        """The chart's groups for one model's cells (every condition in a single-model run)."""
+        groups = []
+        for rnd in run.rounds:
+            have = [c for c in rnd.cids if c in rates and run.conditions[c].model == model]
+            if not have:
+                continue
+            edits = [c for c in have if is_edit(run.conditions[c])]
+            own = _control_for(run, run.conditions[edits[0]]) if edits else None
+            controls = [c for c in have if not is_edit(run.conditions[c])]
+            if own is not None and own.cid in controls:
+                controls.remove(own.cid)
+                controls.insert(0, own.cid)
+            order = controls + edits
+            # Edits stacked on an earlier edit form a block per earlier edit,
+            # headed by that edit (named with its own round) and compared with it,
+            # not with this round's control.
+            stacks: dict[str, list[int]] = {}
+            for i, c in enumerate(order):
+                base = _comparator_for(run, run.conditions[c]) if is_edit(run.conditions[c]) else None
+                if base is not None and (own is None or base.cid != own.cid) and base.cid in rates:
+                    stacks.setdefault(base.cid, []).append(i)
+            base_round = {c: r.index for r in run.rounds for c in r.cids}
+            groups.append({
+                "label": round_label(rnd.index),
+                "rows": [(cond_label(run, c), rates[c].pct, kind(c)) for c in order],
+                "abouts": {i: a for i, c in enumerate(order) if (a := cond_about(c))},
+                "control": 0 if own is not None and own.cid in have else None,
+                "stacks": [
+                    {
+                        "name": f"{cond_label(run, b)} ({round_label(base_round[b])})" if b in base_round else cond_label(run, b),
+                        "pct": rates[b].pct,
+                        "about": cond_about(b),
+                        "rows": rows,
+                    }
+                    for b, rows in stacks.items()
+                ],
+            })  # fmt: skip
+        return groups
 
     # The axis says what the measure is, as the conventional charts do.
     desc = _label("measure", measure) or run.measure_text.get(measure) or _clean_name(measure)
-    svg = round_chart_svg(groups, noise_for(run, measure), alt, desc.strip().rstrip(".") + " (%)")
+    axis = desc.strip().rstrip(".") + " (%)"
     # The scroll box lets a phone keep the chart's text readable by scrolling
     # it sideways rather than shrinking it (see the page's CSS).
-    return f'<figure class="chart"><div class="rc-scroll">{svg}</div><figcaption>{html.escape(title)}</figcaption></figure>'
+    if not run.models:
+        groups = round_groups(None)
+        if not groups:
+            raise ReportDataError(f"no rates for measure '{measure}'")
+        svg = round_chart_svg(groups, noise_for(run, measure), alt, axis)
+        return f'<figure class="chart"><div class="rc-scroll">{svg}</div><figcaption>{html.escape(title)}</figcaption></figure>'
+
+    # --- a multi-model run: one panel per model, each with its own control and
+    # band, rows in the same order so they read across
+    panels = []
+    for model in run.models:
+        groups = round_groups(model)
+        if not groups:
+            continue
+        cell = next(c for g in run.rounds for c in g.cids if run.conditions[c].model == model)
+        svg = round_chart_svg(groups, noise_for(run, measure, cell), f"{alt} ({model_label(model)})", axis)
+        panels.append(
+            f'<div class="rc-panel"><p class="rc-model">{html.escape(model_label(model))}</p>'
+            f'<div class="rc-scroll">{svg}</div></div>'
+        )
+    if not panels:
+        raise ReportDataError(f"no rates for measure '{measure}'")
+    return f'<figure class="chart rc-panels">{"".join(panels)}<figcaption>{html.escape(title)}</figcaption></figure>'
 
 
 # Later tasks add their tags here.

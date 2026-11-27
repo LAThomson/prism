@@ -658,12 +658,8 @@ def test_symlinked_builder_launches_from_the_target_repo(tmp_path):
     assert roots == [str(target)], proc.stdout + proc.stderr
 
 
-def test_science_of_evals_run_is_refused_before_any_work(tmp_path, capsys):
-    """A run laid out as ``iter_NN/`` folders (an Orchestrator run) gets one plain line.
-
-    ``load_run`` reads only ``iterations/*/``, so such a run would fail later
-    with a misleading "no rates file defines" error; the builder refuses it
-    up front, writing nothing.
+def test_folder_without_rounds_is_refused_before_any_work(tmp_path, capsys):
+    """A folder with neither iterations/ nor iter_NN/ gets one plain line and nothing written.
 
     Parameters
     ----------
@@ -676,13 +672,13 @@ def test_science_of_evals_run_is_refused_before_any_work(tmp_path, capsys):
     -------
     None
     """
-    inv = tmp_path / "orch_run"
-    (inv / "iter_01" / "logs").mkdir(parents=True)
+    inv = tmp_path / "not_a_run"
+    inv.mkdir()
     (inv / "FINDINGS-REPORT.md").write_text("# Findings\n")
     source = tmp_path / "page.html"
     source.write_text(CLEAN_PAGE)
 
     assert build_report.main([str(inv), "--source", str(source)]) == 1
     err = capsys.readouterr().err.strip()
-    assert err == "build_report: science-of-evals pages come in a later release"
+    assert err.startswith("build_report: no rounds found")
     assert not (inv / "artefacts").exists() and not (inv / "REPORT.html").exists()

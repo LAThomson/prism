@@ -44,10 +44,11 @@ page the reader saw), ``opening.md`` (what the line editor saw), the
 sub-agents' own outputs, and ``build_log.json`` (each pass's errors, warnings
 and transcribed claims), written on success and on failure.
 
-Only forensics runs (rounds under ``iterations/``) are read for now: a run
-without that folder, such as an Orchestrator run's top-level ``iter_NN/``
-layout, exits 1 with "science-of-evals pages come in a later release" before
-anything is written.
+Both kinds of run are read: forensics runs keep their rounds under
+``iterations/``, science-of-evals (Orchestrator) runs in top-level
+``iter_NN/`` folders, often with every condition run on several models (each
+condition and model then a cell of its own). A folder with neither exits 1
+before anything is written.
 
 The page is extra, never a gate: any failure exits 1 with a one-line message,
 writes no ``REPORT.html`` and leaves ``FINDINGS-REPORT.md`` as it was; the run
@@ -80,7 +81,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import launch_subagent  # noqa: E402
 from _report_blocks import FillResult, fill, parse_page_source  # noqa: E402
 from _report_checks import check  # noqa: E402
-from _report_data import ReportDataError, RunData, load_run  # noqa: E402
+from _report_data import ReportDataError, RunData, load_run, round_folders  # noqa: E402
 from _report_episodes import _samples as _episode_samples  # noqa: E402
 from _report_episodes import episodes  # noqa: E402
 from _report_line_edit import _same_warnings, apply_edits, opening_view, parse_edits  # noqa: E402
@@ -288,12 +289,12 @@ def set_aside_report_build(spend: dict, out: Path) -> dict:
     return spend
 
 
-def _refuse_science_of_evals(inv: Path) -> None:
-    """Refuse a run the builder cannot read yet: one with no ``iterations/`` folder.
+def _require_rounds(inv: Path) -> None:
+    """Refuse a folder with no rounds in either run layout.
 
-    Orchestrator (science-of-evals) runs keep their rounds in top-level
-    ``iter_NN/`` folders, which ``load_run`` does not read; left to it, such a
-    run fails later with a misleading "no rates file defines" error.
+    A forensics run keeps its rounds in ``iterations/*/``, a science-of-evals
+    run in top-level ``iter_NN/``; left to ``load_run``, a folder with neither
+    fails later with a misleading "no rates file defines" error.
 
     Parameters
     ----------
@@ -307,11 +308,10 @@ def _refuse_science_of_evals(inv: Path) -> None:
     Raises
     ------
     BuildError
-        With the plain line "science-of-evals pages come in a later release",
-        when the folder exists but holds no ``iterations/``.
+        When the folder exists but holds no rounds.
     """
-    if inv.is_dir() and not (inv / "iterations").is_dir():
-        raise BuildError("science-of-evals pages come in a later release")
+    if inv.is_dir() and not round_folders(inv)[0]:
+        raise BuildError("no rounds found: neither iterations/ (a forensics run) nor iter_NN/ (a science-of-evals run)")
 
 
 def _page_title(filled_html: str, inv: Path) -> str:
@@ -430,6 +430,8 @@ def make_digest(run: RunData, transcripts: Path) -> dict:
             "cid": cid,
             "name": cond.name,
             "role": cond.role,
+            # A multi-model run's cell: the condition it belongs to, and its model.
+            **({"condition": cond.base, "model": cond.model} if cond.model else {}),
             "round": cond.iteration,
             "files": cond.env_dir.relative_to(run.inv).as_posix() if cond.env_dir else None,
             "rates": rates,
@@ -460,6 +462,10 @@ def make_digest(run: RunData, transcripts: Path) -> dict:
 
     return {
         "investigation": run.inv.name,
+        "run_type": run.run_type,
+        # A multi-model run's models; each condition then appears once per
+        # model, as a cell "<cid>@<model>".
+        "models": run.models,
         "has_records": run.has_records,
         "primary_measure": run.primary_measure,
         "noise_points": run.noise,
@@ -528,10 +534,10 @@ def fill_only(inv: Path, source: Path, overlay: Path | None = None) -> FillResul
     ReportDataError
         If the run's records are inconsistent.
     BuildError
-        If the run is a science-of-evals run (no ``iterations/`` folder).
+        If the folder holds no rounds.
     """
     inv = Path(inv)
-    _refuse_science_of_evals(inv)
+    _require_rounds(inv)
     spend, _ = spend_json(inv)
     run = load_run(inv, spend_json=spend, overlay=overlay)
     return fill_and_check(Path(source).read_text(encoding="utf-8"), run, need_heading=False)[1]
@@ -832,12 +838,12 @@ def build(
     ------
     BuildError
         On any failure; ``build_log.json`` records it, and no page is written.
-        A science-of-evals run is refused before any of that (see
-        ``_refuse_science_of_evals``).
+        A folder with no rounds is refused before any of that (see
+        ``_require_rounds``).
     """
     inv = Path(inv).resolve()
     # Before the try, so a refused run gets no artefacts folder or build log.
-    _refuse_science_of_evals(inv)
+    _require_rounds(inv)
     out = report_dir(inv)
     log: dict[str, Any] = {
         "status": "failed",

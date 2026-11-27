@@ -85,7 +85,7 @@ Maintain `INVESTIGATION-LOG.md` at the investigation root (`investigations/<inve
 
 **Keep it append-only and cumulative.** Each entry should make sense on its own to a reader who hasn't seen the conversation. Include iteration labels and condition labels. The log works in the realm of iterations, not dates.
 
-**A separate `FINDINGS-REPORT.md` is written once at the end** (see Phase 3) as a standalone synthesis. Do not append the findings report to the log — they serve different purposes and live as sibling files in the investigation directory.
+**A separate `FINDINGS-REPORT.md` is written once at the end** (see Phase 3) as a standalone synthesis. Do not append the findings report to the log — they serve different purposes and live as sibling files in the investigation directory. Once it is final, the HTML report page is built and served; its link ends the closing message (Phase 3, §Closing).
 
 ## How to Begin
 

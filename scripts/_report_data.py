@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -92,10 +92,22 @@ class Condition:
     env_dir: Path | None
     log_paths: list[Path]
     scopes: tuple[str, ...] = ()
+    # A science-of-evals run tests each condition on several models: each
+    # (condition, model) pair is then a cell of its own, with id
+    # "<cid>@<model slug>", its own logs and rates, and ``base`` naming the
+    # condition. Both are None in a single-model run.
+    model: str | None = None
+    base: str | None = None
 
 
-# Roles of unmodified draws; every other role (variant, positive_control) is an edit.
-UNMODIFIED_ROLES = ("control", "frozen_baseline")
+# Roles of unmodified draws; every other kept role (variant, treatment,
+# positive_control, anchor) is an edit. A re-draw is a second unmodified run.
+UNMODIFIED_ROLES = ("control", "frozen_baseline", "redraw")
+# Roles that are not part of the experiment: draws on other models made only to
+# choose the model, and pilots. They are left out of the page.
+EXCLUDED_ROLES = ("survey", "pilot", "construal_pilot", "preflight")
+# A cell's id joins its condition and its model slug.
+CELL_SEP = "@"
 
 
 def is_edit(cond: Condition) -> bool:
@@ -158,11 +170,53 @@ class RunData:
     samples: dict[str, list[dict]]  # cid -> per-episode rows
     verdicts: dict[str, Verdict]
     noise: float | None  # the primary measure's band, i.e. noise_by_measure[primary_measure]
-    noise_by_measure: dict[str, float]  # measure -> range over unmodified draws (only measures two or more have)
+    noise_by_measure: dict[str, float]  # measure (or "measure@model" in a multi-model run) -> range over unmodified draws (only those two or more have)
     primary_measure: str | None
     spend: dict
     has_records: bool
     transcribed: list[str]  # cids whose figures the writer transcribed (no-records fallback); loading leaves it empty, claim filling appends
+    models: list[str] = field(default_factory=list)  # model slugs of a multi-model run's cells, in first-seen order; empty for one model
+    run_type: str = "forensics"  # or "science-of-evals" (rounds in top-level iter_NN/ folders)
+
+
+def cell_id(target: str) -> str:
+    """The id of a condition or (condition, model) cell named in a label map.
+
+    Parameters
+    ----------
+    target : str
+        A label map value: ``"c_xxxx"``, ``"c_xxxx|<model slug>"`` or
+        ``"c_xxxx/<model slug>"``.
+
+    Returns
+    -------
+    str
+        ``"c_xxxx"`` or ``"c_xxxx@<model slug>"``.
+
+    Examples
+    --------
+    >>> cell_id("c_5845|openai-gpt-5.6-luna")
+    'c_5845@openai-gpt-5.6-luna'
+    """
+    m = re.match(r"([^|/]+)[|/](.+)", target)
+    return f"{m.group(1)}{CELL_SEP}{m.group(2)}" if m else target
+
+
+def split_cell(cid: str) -> tuple[str, str | None]:
+    """A cell id's condition and model.
+
+    Parameters
+    ----------
+    cid : str
+        ``"c_xxxx"`` or ``"c_xxxx@<model slug>"``.
+
+    Returns
+    -------
+    tuple[str, str | None]
+        (condition id, model slug or None).
+    """
+    base, _, model = cid.partition(CELL_SEP)
+    return base, model or None
 
 
 def _read_json(path: Path) -> dict:
@@ -185,7 +239,7 @@ def _read_json(path: Path) -> dict:
 
 
 def _round_index(folder: Path, fallback: int) -> int:
-    """Round number from a folder name like ``03_phase4`` (else its position).
+    """Round number from a folder name like ``03_phase4`` or ``iter_03`` (else its position).
 
     Parameters
     ----------
@@ -199,7 +253,7 @@ def _round_index(folder: Path, fallback: int) -> int:
     int
         The round index.
     """
-    m = re.match(r"(\d+)", folder.name)
+    m = re.match(r"(?:iter_)?(\d+)", folder.name)
     return int(m.group(1)) if m else fallback
 
 
@@ -227,7 +281,12 @@ def _record_files(inv: Path, overlay: Path | None, pattern: str, in_analyst_dirs
         Matching files, run first then overlay, each group sorted.
     """
     if in_analyst_dirs:
-        found = sorted(inv.glob(f"artefacts/analyst/{pattern}")) + sorted(inv.glob(f"iterations/*/artefacts/analyst/{pattern}"))
+        # Forensics rounds sit in iterations/*/, science-of-evals ones in iter_NN/.
+        found = (
+            sorted(inv.glob(f"artefacts/analyst/{pattern}"))
+            + sorted(inv.glob(f"iterations/*/artefacts/analyst/{pattern}"))
+            + sorted(inv.glob(f"iter_*/artefacts/analyst/{pattern}"))
+        )
         extra = sorted(overlay.rglob(pattern)) if overlay else []
     else:
         found = sorted(inv.glob(pattern))
@@ -258,6 +317,9 @@ def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Conditio
         data = _read_json(path)
         n = int(data.get("iteration", 0))
         for cid, info in data.get("conditions", {}).items():
+            # Model-choice surveys and pilots are not part of the experiment.
+            if info.get("role", "") in EXCLUDED_ROLES:
+                continue
             listed.setdefault(cid, (n, info.get("name", cid), info.get("role", "")))
         for scope, labels in data.get("analyst_labels", {}).items():
             # A map may repeat an earlier scope, but one that re-points its
@@ -278,7 +340,9 @@ def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Conditio
             if env.is_dir() or log_dir.is_dir():
                 round_idx = _round_index(folder, i)
                 env_dir = env if env.is_dir() else None
-                logs = sorted(log_dir.glob("*.eval")) if log_dir.is_dir() else []
+                # A multi-model run keeps each model's logs in a subfolder
+                # named by its slug (logs/c_xxxx/<model slug>/); cells pick theirs.
+                logs = sorted(log_dir.rglob("*.eval")) if log_dir.is_dir() else []
                 break
         in_scopes = tuple(scope for scope, labels in scopes.items() if cid in labels.values())
         conditions[cid] = Condition(cid, name, role, round_idx, env_dir, logs, in_scopes)
@@ -323,9 +387,15 @@ def _load_rates(files: list[Path], scopes: dict[str, dict[str, str]]):
         labels = scopes[scope]
 
         def cid_of(label: str) -> str:
-            if label not in labels:
-                raise ReportDataError(f"{path.name}: label '{label}' is not in scope '{scope}'")
-            return labels[label]
+            # A multi-model rates file names a cell by its label and model,
+            # "condition_A|<model slug>"; the label map may instead map a
+            # label straight to "c_xxxx|<slug>" or "c_xxxx/<slug>".
+            head, _, model = label.partition("|")
+            if label in labels:
+                return cell_id(labels[label])
+            if model and head in labels:
+                return cell_id(f"{labels[head]}|{model}")
+            raise ReportDataError(f"{path.name}: label '{label}' is not in scope '{scope}'")
 
         data = _read_json(path)
         for measure, body in data.get("measures", {}).items():
@@ -429,7 +499,7 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
         with different counts); or if a record lacks a key it needs.
     """
     inv = Path(inv)
-    folders = sorted(p for p in (inv / "iterations").glob("*") if p.is_dir())
+    folders, run_type = round_folders(inv)
 
     # --- conditions and the label scopes that de-blind the rates files
     conditions, scopes = _load_conditions(inv, folders)
@@ -440,6 +510,9 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
     for cid, v in verdicts.items():
         if v.measure not in rates:
             raise ReportDataError(f"verdict for {cid} names measure '{v.measure}', which no rates file defines")
+
+    # --- a multi-model run: each (condition, model) pair rated is a cell
+    conditions, verdicts, models = _expand_cells(conditions, verdicts, rates, samples)
 
     # --- primary measure and noise band
     counts: dict[str, int] = {}
@@ -452,9 +525,17 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
     # draws have gets no band.
     noise_by_measure: dict[str, float] = {}
     for measure, by_cid in rates.items():
-        pcts = [r.pct for cid, r in by_cid.items() if cid in conditions and not is_edit(conditions[cid])]
-        if len(pcts) >= 2:
-            noise_by_measure[measure] = round(max(pcts) - min(pcts), 1)
+        # Each model has its own baseline, so a multi-model run's bands are
+        # per model ("measure@model"): pooling models would make the band
+        # the gap between models.
+        groups: dict[str, list[float]] = {}
+        for cid, r in by_cid.items():
+            if cid in conditions and not is_edit(conditions[cid]):
+                model = conditions[cid].model
+                groups.setdefault(f"{measure}{CELL_SEP}{model}" if model else measure, []).append(r.pct)
+        for key, pcts in groups.items():
+            if len(pcts) >= 2:
+                noise_by_measure[key] = round(max(pcts) - min(pcts), 1)
     noise = noise_by_measure.get(primary) if primary else None
 
     # --- rounds
@@ -483,4 +564,82 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
         spend=spend_json or {},
         has_records=bool(rates or verdicts),
         transcribed=[],
+        models=models,
+        run_type=run_type,
     )
+
+
+def round_folders(inv: Path) -> tuple[list[Path], str]:
+    """A run's round folders and which kind of run it is.
+
+    Parameters
+    ----------
+    inv : Path
+        The investigation folder.
+
+    Returns
+    -------
+    tuple[list[Path], str]
+        (the sorted round folders, ``"forensics"`` or ``"science-of-evals"``).
+        A forensics run keeps its rounds in ``iterations/*/``; a
+        science-of-evals (Orchestrator) run in top-level ``iter_NN/``.
+    """
+    if (inv / "iterations").is_dir():
+        return sorted(p for p in (inv / "iterations").glob("*") if p.is_dir()), "forensics"
+    folders = sorted(p for p in inv.glob("iter_*") if p.is_dir() and re.fullmatch(r"iter_\d+", p.name))
+    return folders, ("science-of-evals" if folders else "forensics")
+
+
+def _expand_cells(
+    conditions: dict[str, Condition],
+    verdicts: dict[str, Verdict],
+    rates: dict[str, dict[str, Rate]],
+    samples: dict[str, list[dict]],
+) -> tuple[dict[str, Condition], dict[str, Verdict], list[str]]:
+    """Split each condition rated per model into one cell per model.
+
+    Parameters
+    ----------
+    conditions : dict
+        The label maps' conditions.
+    verdicts : dict
+        Verdicts by condition id (the lead writes one per condition, not per model).
+    rates, samples : dict
+        As loaded; their keys are cell ids where the rates file named models.
+
+    Returns
+    -------
+    tuple
+        (conditions with each per-model condition replaced by its cells,
+        verdicts with each copied to its condition's cells, a ``compared_with``
+        pointing at the same model's cell, the model slugs in first-seen order).
+        Unchanged, with no models, when nothing was rated per model.
+
+    Raises
+    ------
+    ReportDataError
+        If a rates file names a cell of an unknown condition.
+    """
+    cells = list(dict.fromkeys(c for by in rates.values() for c in by if CELL_SEP in c))
+    cells += [c for c in samples if CELL_SEP in c and c not in cells]
+    if not cells:
+        return conditions, verdicts, []
+    models = list(dict.fromkeys(split_cell(c)[1] for c in cells))
+    out: dict[str, Condition] = {cid: cond for cid, cond in conditions.items() if not any(split_cell(c)[0] == cid for c in cells)}
+    new_verdicts = {cid: v for cid, v in verdicts.items() if cid in out}
+    for cell in cells:
+        base, model = split_cell(cell)
+        if base not in conditions:
+            raise ReportDataError(f"a rates file rates {cell}, but no label map lists condition '{base}'")
+        cond = conditions[base]
+        # A cell's logs are its model's subfolder of the condition's logs. A
+        # condition run on one model only may keep its logs unfoldered.
+        logs = [p for p in cond.log_paths if p.parent.name == model]
+        if not logs and sum(split_cell(c)[0] == base for c in cells) == 1:
+            logs = list(cond.log_paths)
+        out[cell] = replace(cond, cid=cell, log_paths=logs, model=model, base=base)
+        if base in verdicts:
+            v = verdicts[base]
+            against = f"{v.compared_with}{CELL_SEP}{model}" if v.compared_with else None
+            new_verdicts[cell] = replace(v, compared_with=against)
+    return out, new_verdicts, models

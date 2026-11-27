@@ -282,6 +282,16 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 /* Full width on a desktop; on a phone it keeps a readable size and scrolls sideways, as tables do */
 .rc-scroll { overflow-x: auto; min-width: 0; }
 .rc-scroll > svg.rc, .rc-scroll > svg.bc, .rc-scroll > svg.fig { min-width: 470px; }
+/* A multi-model run: one round-chart panel per model, stacked, each headed by its model. */
+.rc-panels { gap: 14px; }
+.rc-panel { display: grid; gap: 4px; min-width: 0; }
+.rc-model, .mname { font-family: var(--f-ui); font-weight: 600; color: var(--ink-2); margin: 0; }
+.rc-model { font-size: 0.9rem; }
+/* A claim's dot plot per model: a small model name over each plot. */
+.mplot { display: grid; gap: 2px; }
+.mplot + .mplot { margin-top: 8px; }
+.mname { font-size: 0.75rem; }
+.claim-row .plot.mstack { display: grid; gap: 1px; }
 /* The figure kinds drawn by _report_fig_*.py share one set of rules. */
 .fig { font-family: var(--f-ui); }
 .fig text { font-size: 12px; fill: var(--ink); }

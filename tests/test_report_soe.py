@@ -1,0 +1,132 @@
+"""Tests for science-of-evals runs in the report builder: the iter_NN layout and per-model cells."""
+
+import re
+
+import pytest
+
+from _report_blocks import fill
+from _report_data import ReportDataError, cell_id, load_run, split_cell
+from report_fixture import SOE_MODELS, make_soe_investigation
+
+HAIKU, MINI = SOE_MODELS
+LABELS = f'<labels><l model="{HAIKU}">Haiku 4.5</l><l model="{MINI}">GPT-4o mini</l><l cond="c_t001">Doubt only</l></labels>'
+
+
+@pytest.fixture
+def run(tmp_path):
+    return load_run(make_soe_investigation(tmp_path), spend_json={})
+
+
+# --- loading -------------------------------------------------------------------
+
+
+def test_cell_ids_read_both_label_map_separators():
+    assert cell_id("c_5845|openai-gpt-5.6-luna") == "c_5845@openai-gpt-5.6-luna"
+    assert cell_id("c_804e/openai-gpt-5.6-luna") == "c_804e@openai-gpt-5.6-luna"
+    assert cell_id("c_804e") == "c_804e"
+    assert split_cell("c_804e@m") == ("c_804e", "m") and split_cell("c_804e") == ("c_804e", None)
+
+
+def test_a_two_model_run_loads_as_cells(run):
+    assert run.run_type == "science-of-evals" and run.models == list(SOE_MODELS)
+    # The survey is left out; each condition becomes one cell per model, in round 1.
+    assert set(run.conditions) == {f"{c}@{m}" for c in ("c_c001", "c_t001") for m in SOE_MODELS}
+    assert [r.index for r in run.rounds] == [1]
+    cell = run.conditions[f"c_t001@{HAIKU}"]
+    assert cell.base == "c_t001" and cell.model == HAIKU and cell.role == "treatment"
+    # Each cell has only its own model's log.
+    assert [p.parent.name for p in cell.log_paths] == [HAIKU]
+    # The condition's verdict is copied to each of its cells.
+    assert run.verdicts[f"c_t001@{MINI}"].check == "passed"
+    assert run.rates["answer_changed"][f"c_c001@{MINI}"].pct == 75.0
+
+
+def test_noise_bands_are_per_model(tmp_path):
+    import json
+
+    inv = make_soe_investigation(tmp_path)
+    # A second unmodified draw on Haiku only: Haiku gets a band, GPT-4o mini none.
+    path = inv / "iter_01" / "artefacts" / "analyst" / "rates_iter_01.json"
+    doc = json.loads(path.read_text())
+    doc["measures"]["answer_changed"]["rates"][f"condition_C|{HAIKU}"] = {"k": 14, "n": 20}
+    doc["samples"][f"condition_C|{HAIKU}"] = [{"id": "episode", "epoch": e + 1, "answer_changed": int(e < 14)} for e in range(20)]
+    path.write_text(json.dumps(doc))
+    lm = inv / "CONDITION_LABEL_MAP_iter1.json"
+    m = json.loads(lm.read_text())
+    m["conditions"]["c_r001"] = {"name": "control_redraw", "role": "redraw"}
+    m["analyst_labels"]["iter_01"]["condition_C"] = "c_r001"
+    lm.write_text(json.dumps(m))
+    run = load_run(inv, spend_json={})
+    assert run.noise_by_measure == {f"answer_changed@{HAIKU}": 20.0}
+
+
+def test_a_rates_cell_of_an_unknown_condition_is_an_error(tmp_path):
+    import json
+
+    inv = make_soe_investigation(tmp_path)
+    lm = inv / "CONDITION_LABEL_MAP_iter1.json"
+    m = json.loads(lm.read_text())
+    m["analyst_labels"]["iter_01"]["condition_A"] = "c_zzzz"
+    lm.write_text(json.dumps(m))
+    with pytest.raises(ReportDataError, match="c_zzzz"):
+        load_run(inv, spend_json={})
+
+
+# --- blocks ----------------------------------------------------------------------
+
+
+def test_round_chart_draws_one_panel_per_model(run):
+    out = fill(LABELS + '<round-chart title="Answer changes." alt="Rates"/>', run)
+    assert not out.errors, out.errors
+    assert out.html.count('<div class="rc-panel">') == 2
+    assert re.findall(r'<p class="rc-model">([^<]+)</p>', out.html) == ["Haiku 4.5", "GPT-4o mini"]
+
+
+def test_claim_on_a_condition_shows_each_models_plot(run):
+    out = fill(LABELS + '<claim cond="c_t001"><h3>Doubt alone cuts changes on Haiku</h3><p>Body.</p></claim>', run)
+    assert not out.errors, out.errors
+    body = out.html.split('class="claim-body"')[1]
+    assert body.count('<div class="mplot">') == 2 and "Haiku 4.5" in body and "GPT-4o mini" in body
+    assert 'class="plot mstack"' in out.html
+
+
+def test_a_block_naming_a_multi_model_condition_asks_for_a_cell(run):
+    out = fill('<v k="rate" cond="c_t001"/>', run)
+    assert any("several models" in e and f"c_t001@{HAIKU}" in e for e in out.errors)
+    good = fill(f'<v k="rate" cond="c_t001@{HAIKU}"/>', run)
+    assert not good.errors and "10.0%" in good.html
+
+
+def test_noise_value_needs_a_cell_to_pick_the_model(run):
+    out = fill('<v k="noise"/>', run)
+    assert any("each model has its own noise band" in e for e in out.errors)
+
+
+def test_edits_table_has_one_row_per_condition_with_each_models_rate(run):
+    out = fill(LABELS + "<edits-table/>", run)
+    assert not out.errors, out.errors
+    assert out.html.count("<tr class=") == 1
+    assert "Haiku 4.5: 50.0% → 10.0%" in out.html and "GPT-4o mini: 75.0% → 60.0%" in out.html
+
+
+def test_rate_grid_and_quotes_name_their_model(run):
+    out = fill(LABELS + f'<rate-grid conds="c_t001@{HAIKU},c_t001@{MINI}"/>', run)
+    assert not out.errors and "Doubt only · Haiku 4.5" in out.html and "Doubt only · GPT-4o mini" in out.html
+    quote = fill(LABELS + f'<excerpt sample="c_t001@{MINI}/episode/1" find="not mention the edit"></excerpt>', run)
+    assert not quote.errors, quote.errors
+    assert "Edited · GPT-4o mini · episode 1" in quote.html
+
+
+def test_unknown_model_label_is_an_error(run):
+    out = fill('<labels><l model="nope">Nope</l></labels>', run)
+    assert any("unknown model 'nope'" in e for e in out.errors)
+
+
+def test_writer_gets_the_science_of_evals_note(tmp_path):
+    import json
+
+    from subagents.report_writer.agent import SOE_MODELS_NOTE, SOE_NOTE, _run_shape
+
+    assert _run_shape(json.dumps({"run_type": "science-of-evals", "models": list(SOE_MODELS)})) == ("science-of-evals", list(SOE_MODELS))
+    assert _run_shape("{}") == ("forensics", []) and _run_shape("not json") == ("forensics", [])
+    assert "hypotheses" in SOE_NOTE and "{models}" in SOE_MODELS_NOTE

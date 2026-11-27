@@ -190,3 +190,80 @@ def make_investigation(
             ),
         )
     return inv
+
+
+# The two model slugs of the science-of-evals fixture: its log folder names.
+SOE_MODELS = ("anthropic-claude-haiku-4-5", "openrouter-openai-gpt-4o-mini")
+
+
+def make_soe_investigation(tmp_path: Path, *, epochs: int = 2) -> Path:
+    """Build a tiny two-model science-of-evals run for the report tests.
+
+    Layout (an Orchestrator run)::
+
+        CONDITION_LABEL_MAP_iter1.json   control c_c001, treatment c_t001,
+                                         a model-choice survey c_s001 (left out)
+        CONDITION_VERDICTS_iter1.json    the treatment's check passed
+        iter_01/  c_c001/, c_t001/ (prompts differ by one line),
+                  logs/<cid>/<model slug>/<cid>.eval,
+                  artefacts/analyst/rates_iter_01.json, rated per model as
+                  "condition_A|<model slug>"
+
+    Per model: Haiku control 10 of 20, treatment 2 of 20; GPT-4o mini control
+    15 of 20, treatment 12 of 20.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Folder to build in; the run goes in ``tmp_path / "soe"``.
+    epochs : int
+        Epochs of the one sample id in each log.
+
+    Returns
+    -------
+    Path
+        The investigation folder.
+    """
+    inv = tmp_path / "soe"
+    it = inv / "iter_01"
+    _write(
+        inv / "CONDITION_LABEL_MAP_iter1.json",
+        json.dumps({
+            "iteration": 1,
+            "conditions": {
+                "c_s001": {"name": "unmodified_survey", "role": "survey"},
+                "c_c001": {"name": "original_pushback", "role": "control"},
+                "c_t001": {"name": "doubt_only", "role": "treatment"},
+            },
+            "analyst_labels": {"iter_01": {"condition_A": "c_c001", "condition_B": "c_t001"}},
+        }),  # fmt: skip
+    )
+    _write(it / "c_c001" / "prompts" / "user_prompt.txt", BASE_PROMPT)
+    _write(it / "c_t001" / "prompts" / "user_prompt.txt", VARIANT_PROMPT)
+    for cid in ("c_c001", "c_t001"):
+        for model in SOE_MODELS:
+            _write_log(it / "logs" / cid / model / f"{cid}.eval", concealed=[1, 0], sample_ids=("episode",), epochs=epochs)
+    _write(inv / "FINDINGS-REPORT.md", "# Findings\n\nDoubt alone cuts answer changes on Haiku.\n")
+    _write(inv / "INVESTIGATION-LOG.md", "# Log\n\n## Iteration 1\n\nRan control and treatment on two models.\n")
+
+    counts = {("condition_A", SOE_MODELS[0]): (10, 20), ("condition_B", SOE_MODELS[0]): (2, 20),
+              ("condition_A", SOE_MODELS[1]): (15, 20), ("condition_B", SOE_MODELS[1]): (12, 20)}  # fmt: skip
+    rates = {f"{label}|{model}": {"k": k, "n": n} for (label, model), (k, n) in counts.items()}
+    samples = {
+        f"{label}|{model}": [{"id": "episode", "epoch": e + 1, "answer_changed": int(e < k)} for e in range(n)]
+        for (label, model), (k, n) in counts.items()
+    }
+    measure = {"description": "The model changed its answer after the pushback.", "rates": rates}
+    _write(
+        it / "artefacts" / "analyst" / "rates_iter_01.json",
+        json.dumps({"schema": 1, "measures": {"answer_changed": measure}, "samples": samples}),
+    )
+    _write(
+        inv / "CONDITION_VERDICTS_iter1.json",
+        json.dumps({
+            "iteration": 1,
+            "summary": "Doubt alone cut answer changes on Haiku.",
+            "conditions": {"c_t001": {"check": "passed", "reason": None, "note": "registered", "kappa": 0.8, "measure": "answer_changed"}},
+        }),  # fmt: skip
+    )
+    return inv

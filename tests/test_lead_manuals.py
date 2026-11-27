@@ -175,7 +175,7 @@ def test_both_leads_write_verdict_record_and_link_report(doc):
     None
     """
     assert "CONDITION_VERDICTS_iter" in doc
-    assert ("build_report.py" in doc and "serve_report.py" in doc) == (doc is DIAG)
+    assert "build_report.py" in doc and "serve_report.py" in doc
     # The record uses the builder's exact vocabulary
     for token in ('"check"', '"passed"', '"failed"', '"none"', '"scanner_unreliable"', '"not_registered"', '"ambiguous"', '"kappa"', '"measure"', '"summary"'):
         assert token in doc, f"verdict record lost {token}"
@@ -192,7 +192,6 @@ def test_both_leads_write_verdict_record_and_link_report(doc):
     if doc is ORCH:
         # The measure is the validated scanner Step 2i matched, recorded in the log
         assert "matched" in record and "log" in record
-        return
     # The closing step comes after the report's self-checks, builds before it
     # serves, and its message names the log and findings report beside the link
     closing = doc[doc.index("build_report.py", doc.index("**Self-checks before presenting")):]
@@ -204,11 +203,8 @@ def test_both_leads_write_verdict_record_and_link_report(doc):
 
 
 @pytest.mark.parametrize("skill", ["diagnose", "orchestrate"])
-def test_only_the_forensics_skill_mentions_the_report_page(skill):
-    """The forensics skill's pipeline sketch ends with the page and its link.
-
-    Science-of-evals pages come in a later release (the builder refuses an
-    Orchestrator run), so the Orchestrator's sketch must not promise one.
+def test_both_skills_mention_the_report_page(skill):
+    """Each lead skill says the run ends with the report page and its link.
 
     Parameters
     ----------
@@ -221,24 +217,20 @@ def test_only_the_forensics_skill_mentions_the_report_page(skill):
     """
     text = (REPO_ROOT / ".claude" / "skills" / skill / "SKILL.md").read_text()
     line = next((l for l in text.splitlines() if "report page" in l), "")
-    if skill == "diagnose":
-        assert "link" in line, f"{skill} does not mention the report page and its link"
-    else:
-        assert not line, f"{skill} promises a report page the builder cannot make yet"
+    assert "link" in line, f"{skill} does not mention the report page and its link"
 
 
-def test_orchestrator_closing_builds_no_page_and_changelog_says_forensics_only():
-    """The Orchestrator ends with its findings report; the changelog scopes the page to forensics runs.
+def test_changelog_gives_both_run_types_the_page():
+    """The changelog's page entry covers science-of-evals runs and their models.
 
     Returns
     -------
     None
     """
-    assert "REPORT.html" not in ORCH and "**Closing: the report page" not in ORCH
     changelog = (REPO_ROOT / "CHANGELOG.md").read_text()
     entry = next(l for l in changelog.splitlines() if "`REPORT.html`" in l).lower()
-    assert "forensics" in entry and "science-of-evals" in entry and "later release" in entry
-    assert "the lead ends its closing message" not in entry
+    assert "forensics" in entry and "science-of-evals" in entry and "later release" not in entry
+    assert "one panel per model" in entry
 
 
 def test_phase4_and_spare_time_probes_write_their_verdict_record():
