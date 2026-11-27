@@ -357,10 +357,19 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
 
     # The report builder finds and de-blinds the standard rates file by its
     # name, which the lead chose; the Analyst writes it to exactly this path.
+    # The per-episode rows are spelt out here because the report's
+    # per-episode figures need them and an Analyst reading "optional" into
+    # them leaves those figures empty; the lead checks them with
+    # check_rates.py.
     if data.get("rates_file"):
         sections.append(
             "## Rates File\n\n"
-            f"Write the standard rates file (contract §Rates file) to `{data['rates_file']}`."
+            f"Write the standard rates file (contract §Rates file) to `{data['rates_file']}`. "
+            "Its `samples` are required: for every condition, one row per scored transcript with its "
+            "`id` and `epoch` exactly as in the log and every measure as a key (1, 0, or null where not "
+            "scored), so that for each measure and condition the rows valued 1 number `k` and the "
+            "non-null rows number `n`. Write them from your saved per-transcript scan results; they need "
+            "no new scan."
         )
 
     # Forensic mode only: the measures the Diagnostician's pre-registration is
