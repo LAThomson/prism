@@ -58,7 +58,7 @@ import sys
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -133,6 +133,12 @@ DEFAULT_COMMAND_TIMEOUT = 4 * 3600
 # image build), so a probe still going after this is stalled, most likely on
 # a provider that is not answering. Under the full limit it once sat 4 hours.
 DEFAULT_PREFLIGHT_TIMEOUT = 15 * 60
+
+# How much longer than a measured probe a later preflight command may take
+# before it counts as stalled (see `scaled_preflight_limit`). Long episodes
+# made a fixed limit exclude the slowest arm: 100-turn probes took 469-729 s,
+# and the slowest was cut off at 900 s, then passed in 392 s on a re-run.
+PREFLIGHT_SLOW_FACTOR = 3
 
 # What run_single reports when a command outlives its limit.
 TIMED_OUT = "Process timed out after"
@@ -2019,6 +2025,30 @@ def locked_version(lock_path: str, package: str) -> str | None:
     return m.group(1) if m else None
 
 
+def scaled_preflight_limit(base: int, measured: list[float]) -> int:
+    """A preflight time limit scaled to how long measured probes took.
+
+    A fixed limit suits short episodes but cuts off long ones: probes of
+    100-turn episodes took 469-729 s against the 900 s default. A later
+    preflight command counts as stalled only once it has run
+    `PREFLIGHT_SLOW_FACTOR` times longer than the slowest measured probe.
+
+    Parameters
+    ----------
+    base : int
+        The preflight limit in seconds (default or the request's override).
+    measured : list[float]
+        Durations in seconds of probes that finished; may be empty.
+
+    Returns
+    -------
+    int
+        At least ``base``: ``scaled_preflight_limit(900, [469.0, 729.0])`` is 2187,
+        and quick or missing measurements leave 900.
+    """
+    return int(max([base] + [PREFLIGHT_SLOW_FACTOR * d for d in measured]))
+
+
 def _version_tuple(version: str) -> tuple[int, ...]:
     """The release numbers at the start of a version, for ordering.
 
@@ -2566,9 +2596,15 @@ def run_preflight(status: Status, pairs: list[PairPlan], config: ExecutionConfig
         retry_stalled=False,
     )
     exp_dir = status.data["experiment_dir"]
+    base_limit = probe_config.command_timeout
 
-    def run_probe(p: PairPlan, kind: str) -> EvalResult | None:
-        """Run one pair's probe (``kind="preflight"``) or retest; None once shutting down."""
+    def limit_from(measured: list[float]) -> int:
+        """The time limit scaled to measured probes, never above the command limit."""
+        return min(scaled_preflight_limit(config.preflight_timeout, measured), config.command_timeout)
+
+    def run_probe(p: PairPlan, kind: str, limit: int | None = None) -> EvalResult | None:
+        """Run one pair's probe (``kind="preflight"``) or retest, under ``limit`` seconds
+        (default: the preflight limit); None once shutting down."""
         if _SHUTDOWN.is_set():
             return None
         with status.lock:
@@ -2577,8 +2613,9 @@ def run_preflight(status: Status, pairs: list[PairPlan], config: ExecutionConfig
         shutil.rmtree(p.preflight_log_dir, ignore_errors=True)
         command = p.preflight_command if kind == "preflight" else p.retest_command
         cmd = CommandSpec(id=f"{kind}_{p.id}", command=command, log_dir=p.preflight_log_dir, cwd=p.cwd or exp_dir)
+        cmd_config = replace(probe_config, command_timeout=limit) if limit else probe_config
         # Every probe/retest attempt spends tokens too; keep them for spend.py.
-        return execute([cmd], probe_config, capture_dir=capture, on_event=_usage_recorder(status, p.id)).results[0]
+        return execute([cmd], cmd_config, capture_dir=capture, on_event=_usage_recorder(status, p.id)).results[0]
 
     # --- Probes and retests, side by side ----------------------------------
     # Run probes side by side up to the samples the batch keeps in flight
@@ -2601,6 +2638,26 @@ def run_preflight(status: Status, pairs: list[PairPlan], config: ExecutionConfig
     with ThreadPoolExecutor(max_workers=min(probe_width, max(1, len(pairs)))) as pool:
         probes = dict(zip([p.id for p in pairs], pool.map(lambda p: run_probe(p, "preflight"), pairs)))
 
+    # --- One longer try for a probe that stalled beside slow finishers -------
+    # When other probes finished but took long, a stalled one is more likely a
+    # slow arm (long episodes, more helper calls) than a provider gone quiet,
+    # and excluding it would correlate with the manipulation. It gets one more
+    # try under a limit scaled to the slowest finisher. Quick finishers leave
+    # the limit as it was, so a stall beside them stays final.
+    finished = [
+        float(r.duration_seconds) for r in probes.values()
+        if r is not None and r.status == "success" and r.duration_seconds
+    ]
+    reprobe_limit = limit_from(finished)
+    stalled = [p for p in pairs if probes[p.id] is not None and probes[p.id].error_class == "stalled"]
+    reprobed: dict[str, dict[str, int]] = {}
+    if stalled and reprobe_limit > base_limit:
+        with ThreadPoolExecutor(max_workers=min(probe_width, len(stalled))) as pool:
+            again = dict(zip([p.id for p in stalled], pool.map(lambda p: run_probe(p, "preflight", reprobe_limit), stalled)))
+        for pid, result in again.items():
+            probes[pid] = result
+            reprobed[pid] = {"first_limit_seconds": base_limit, "limit_seconds": reprobe_limit}
+
     # Read each successful probe's log now: a retest overwrites it.
     shapes: dict[str, dict[str, Any] | Exception | None] = {}
     for p in pairs:
@@ -2611,10 +2668,16 @@ def run_preflight(status: Status, pairs: list[PairPlan], config: ExecutionConfig
             except Exception as e:
                 shapes[p.id] = e
 
-    # A sample error on the single probe earns the --limit 3 retest.
+    # A sample error on the single probe earns the --limit 3 retest, under a
+    # limit scaled to that pair's own probe: three samples run side by side,
+    # so a retest takes about as long as its probe, more under load.
     to_retest = [p for p in pairs if isinstance(shapes.get(p.id), dict) and shapes[p.id]["sample_errors"] > 0]
+    retest_limits = {p.id: limit_from([float(probes[p.id].duration_seconds or 0)]) for p in to_retest}
     with ThreadPoolExecutor(max_workers=max(1, min(retest_width, len(to_retest)))) as pool:
-        retests = dict(zip([p.id for p in to_retest], pool.map(lambda p: run_probe(p, "retest"), to_retest)))
+        retests = dict(zip(
+            [p.id for p in to_retest],
+            pool.map(lambda p: run_probe(p, "retest", retest_limits[p.id]), to_retest),
+        ))
     with status.lock:
         conc["measured"] = sampler.stop()
 
@@ -2641,6 +2704,8 @@ def run_preflight(status: Status, pairs: list[PairPlan], config: ExecutionConfig
             "retest": None,
             "evidence": None,
         }
+        if p.id in reprobed:
+            entry["reprobed_after_stall"] = reprobed[p.id]
         # A stalled probe's duration is just the time limit, not its speed
         if r.duration_seconds and r.error_class != "stalled":
             durations.append(float(r.duration_seconds))
@@ -2670,7 +2735,7 @@ def run_preflight(status: Status, pairs: list[PairPlan], config: ExecutionConfig
                     entry["evidence"] = {
                         "error_class": "stalled",
                         "command": p.retest_command,
-                        "limit_seconds": probe_config.command_timeout,
+                        "limit_seconds": retest_limits[p.id],
                     }
                 elif n and errs >= n:
                     entry["outcome"] = "excluded-all-samples-deterministic"
@@ -2698,7 +2763,7 @@ def run_preflight(status: Status, pairs: list[PairPlan], config: ExecutionConfig
                 "log_error": next((e for e in r.errors if not e.startswith(("[", "exit_code="))), None),
             }
             if cls == "stalled":
-                entry["evidence"]["limit_seconds"] = probe_config.command_timeout
+                entry["evidence"]["limit_seconds"] = reprobed.get(p.id, {}).get("limit_seconds", base_limit)
 
         pf["pairs"][p.id] = entry
         if entry["outcome"].startswith("excluded"):
@@ -3492,9 +3557,16 @@ def render_report(data: dict[str, Any]) -> str:
             elif outcome == "excluded-stalled":
                 minutes = round((ev.get("limit_seconds") or DEFAULT_PREFLIGHT_TIMEOUT) / 60)
                 out.append("  - **Reason**: `provider-not-responding (stalled)`")
+                again = entry.get("reprobed_after_stall")
+                tried = (
+                    f"stopped, then stalled again on a longer second try at {minutes} minutes "
+                    f"({PREFLIGHT_SLOW_FACTOR}x the slowest probe that finished)"
+                    if again else "stopped, without retries"
+                )
+                first = round(again["first_limit_seconds"] / 60) if again else minutes
                 out.append(
-                    f"  - **Evidence**: the preflight probe was still running after its {minutes}-minute limit "
-                    "and was stopped, without retries. A single sample normally takes a few minutes at most, "
+                    f"  - **Evidence**: the preflight probe was still running after its {first}-minute limit "
+                    f"and was {tried}. A single sample normally takes a few minutes at most, "
                     "so the model's provider is most likely not responding (a sandbox that never starts looks "
                     "the same). Try again later, re-pin the provider, or drop the model; "
                     "`preflight_timeout_seconds` in `overrides` lengthens the limit if this model is genuinely slow."
@@ -3524,7 +3596,7 @@ def render_report(data: dict[str, Any]) -> str:
             out.append(f"| {e['condition']} | {e['model']} | {e['route']} | — | excluded-at-preflight | — | — | — | — | — |")
             continue
         pfe = pf.get("pairs", {}).get(pid, {})
-        pre_retries = 1 if pfe.get("retest") else 0
+        pre_retries = (1 if pfe.get("retest") else 0) + (1 if pfe.get("reprobed_after_stall") else 0)
         done = e.get("samples_completed")
         total = e.get("samples_total")
         samples = f"{done if done is not None else '-'}/{total if total is not None else '-'}"
@@ -3536,6 +3608,17 @@ def render_report(data: dict[str, Any]) -> str:
         )
     out.append("")
     out.append("Rows marked `excluded-at-preflight` are detailed in Preflight Exclusions above.")
+    # A second try changes how fast the pair started, which can line up with
+    # the manipulation: say so beside the matrix, for every pair that had one.
+    for pid in data["pair_order"]:
+        again = (pf.get("pairs", {}).get(pid) or {}).get("reprobed_after_stall")
+        if again and data["pairs"][pid]["state"] != "excluded-at-preflight":
+            out.append(
+                f"- **{_pair_label(data['pairs'][pid])}**: its preflight probe stalled at the "
+                f"{round(again['first_limit_seconds'] / 60)}-minute limit and passed on a longer second try "
+                f"({round(again['limit_seconds'] / 60)} minutes, {PREFLIGHT_SLOW_FACTOR}x the slowest probe that "
+                "finished), so it started later than the pairs beside it."
+            )
     out.append("")
 
     # --- Error Summary -----------------------------------------------------

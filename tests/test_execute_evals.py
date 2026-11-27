@@ -690,6 +690,71 @@ def test_a_stalled_retest_excludes_the_pair_too(tmp_path, fake_eval_script, monk
     assert "provider-not-responding" in ee.render_report(data)
 
 
+def _measure_probes_as(monkeypatch, seconds: float, *, where: str = "_preflight") -> None:
+    """Make every finished probe whose log dir contains ``where`` report ``seconds`` as its duration."""
+    real_verify = ee.verify_eval_log
+
+    def slow(log_dir):
+        info = real_verify(log_dir)
+        if where in log_dir and info.get("log_path"):
+            info["duration_seconds"] = seconds
+        return info
+
+    monkeypatch.setattr(ee, "verify_eval_log", slow)
+
+
+def test_scaled_preflight_limit_grows_with_the_slowest_measured_probe():
+    assert ee.scaled_preflight_limit(900, []) == 900  # nothing measured
+    assert ee.scaled_preflight_limit(900, [100.0, 250.0]) == 900  # quick: the limit stands
+    assert ee.scaled_preflight_limit(900, [469.0, 729.0]) == 2187  # 3 x the slowest
+
+
+def test_a_stalled_probe_gets_one_longer_try_when_its_siblings_were_slow_but_finished(tmp_path, fake_eval_script, monkeypatch):
+    # The rule-breaking run: 100-turn episodes took 469-729 s to probe, and the
+    # slowest arm was cut off at the 900 s limit and excluded as stalled. On a
+    # re-run it passed in 392 s.
+    _measure_probes_as(monkeypatch, 700.0, where="fast__")
+    real_run_single = ee.run_single
+    limits: list[int] = []
+
+    def slow_arm_stalls_once(command, timeout=ee.DEFAULT_COMMAND_TIMEOUT, cwd=None, capture_dir=None, capture_name=None):
+        if capture_name and capture_name.startswith("preflight_slow__"):
+            limits.append(timeout)
+            if len(limits) == 1:
+                return -1, float(timeout), "", f"{ee.TIMED_OUT} {timeout}s"
+        return real_run_single(command, timeout, cwd, capture_dir, capture_name)
+
+    monkeypatch.setattr(ee, "run_single", slow_arm_stalls_once)
+    conditions = {"fast": {"task": "task.py", "args": {}}, "slow": {"task": "task.py", "args": {}}}
+    run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, conditions=conditions)
+    data = ee.Status.load(run_dir).data
+    assert limits == [ee.DEFAULT_PREFLIGHT_TIMEOUT, 2100]
+    pf = data["preflight"]["pairs"]["slow__openai-gpt-5"]
+    assert pf["outcome"] == "passed"
+    assert pf["reprobed_after_stall"] == {"first_limit_seconds": 900, "limit_seconds": 2100}
+    assert data["pairs"]["slow__openai-gpt-5"]["state"] != "excluded-at-preflight"
+    assert "a longer second try" in ee.render_report(data)
+
+
+def test_a_stall_stays_final_when_every_other_probe_was_quick(tmp_path, fake_eval_script, monkeypatch):
+    # Quick siblings mean the stalled one is not just slow: no second try.
+    limits = _stall_probes(monkeypatch, kind="preflight_slow__")
+    conditions = {"fast": {"task": "task.py", "args": {}}, "slow": {"task": "task.py", "args": {}}}
+    run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, conditions=conditions)
+    data = ee.Status.load(run_dir).data
+    assert limits == [ee.DEFAULT_PREFLIGHT_TIMEOUT]
+    assert data["preflight"]["pairs"]["slow__openai-gpt-5"]["outcome"] == "excluded-stalled"
+
+
+def test_a_retest_limit_scales_with_its_own_probe(tmp_path, fake_eval_script, monkeypatch):
+    # The Gemini survey cell: an 857 s probe, then its three-sample retest cut
+    # off at 900 s. The retest now gets three times the probe's own duration.
+    _measure_probes_as(monkeypatch, 857.0)
+    limits = _stall_probes(monkeypatch, kind="retest_")
+    run_foreground(tmp_path, fake_eval_script, monkeypatch, mode="sample_error", conditions={"baseline": {"task": "task.py", "args": {}}})
+    assert limits == [2571]
+
+
 def test_a_stalled_full_run_command_is_still_retried():
     # Outside preflight a long eval may just be long: the old retries stand
     calls = []
