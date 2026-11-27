@@ -287,12 +287,15 @@ def test_mid_run_cap_is_tagged_at_sample_level_and_score_free(tmp_path) -> None:
     assert report.count("Credentials exhausted") == 1
     assert "treatment / openai/gpt-5 2 of 4 (2 [credentials])" in report
 
-    # --- Blackout: no scorer output, and no raw error text, anywhere readable -
+    # --- Blackout: no scorer output anywhere readable ------------------------
     status_text = Path(run_dir, "status.json").read_text()
     for text, where in ((report, "report"), (status_text, "status.json"), (ee.render_status(data), "status")):
         for tok in LEAK_TOKENS:
             assert tok not in text, f"scorer token {tok!r} leaked into {where}"
-        assert "workspace API usage limits" not in text  # only the count is kept
+    # The provider's own refusal is shown, so the reader sees why; the
+    # unrelated "boom" error is named only by kind.
+    assert "workspace API usage limits" in report
+    assert "1 × unrecognised error (message withheld" in report
 
 
 # --- Part 3: runner surfaces the class; launcher records it ---------------------

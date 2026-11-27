@@ -181,7 +181,7 @@ For each excluded pair:
   - **Command**: the exact `uv run inspect eval ...` invocation attempted
   - **Evidence**:
     - *structural*: output tail (up to ~50 lines) from the final attempt, combining stderr **and stdout** — Inspect reports prerequisite failures (missing API key, unresolvable model) on stdout
-    - *all-samples-deterministic-sample-error*: all 3 sample error traces from the `--limit 3` retest
+    - *all-samples-deterministic-sample-error*: the retest's error count, plus an **Errors** line grouping the errors by kind as under Sample-level (the full traces stay in `private/preflight_logs/`, which no one reads)
 
 This section is a gate on the Execution Matrix: pairs appearing here are absent from the matrix below.
 
@@ -224,7 +224,7 @@ The Executor does not diagnose root cause (experiment-setup bug vs. infrastructu
 
 #### Sample-level (N condition-model pair(s))
 
-Criterion: eval process exited successfully; one or more samples errored in the log's per-sample entries. Displays `None.` if no sample-level failures.
+Criterion: eval process exited successfully; one or more samples errored in the log's per-sample entries. Displays `None.` if no sample-level failures. Each pair carries an **Errors** line grouping its sample errors by kind, most common first: a provider's API error is shown (scrubbed of score tokens, shortened), any other error by its type only, since a scorer's exception could carry its output.
 
 For each:
 - **`<condition> / <model>`**: `X` of `Y` samples errored.
@@ -336,7 +336,7 @@ Preflight (run via `--limit 1` unless `skip_preflight=true`) is a structural pro
 | Command succeeds after process-level retries within budget | Transient (recovered) | Proceed; note retry count |
 | Exit 0, single sample errored → `--limit 3` retest, 0 of 3 error | Sample-level transient | Proceed; note retest outcome |
 | Exit 0, single sample errored → `--limit 3` retest, 1–2 of 3 error | Sample-specific deterministic | Proceed; flag expected attrition rate |
-| Exit 0, single sample errored → `--limit 3` retest, 3 of 3 error | All-samples deterministic | **Exclude**; record in Preflight Exclusions with all 3 error traces |
+| Exit 0, single sample errored → `--limit 3` retest, 3 of 3 error | All-samples deterministic | **Exclude**; record in Preflight Exclusions with the retest's **Errors** line |
 | All process-level retries exhausted, no usable log | Structural | **Exclude**; record in Preflight Exclusions with structural evidence |
 | Pinned OpenRouter provider unavailable (routing error, no usable log) | Pinned provider unavailable | **Exclude**; record in Preflight Exclusions naming the pinned slug. Do **not** relax the pin to get the model through preflight — an unpinned run measures with a different instrument, and the orchestrator needs to decide whether to wait, re-pin, or drop the model |
 | Probe or retest still running at its limit (`preflight_timeout_seconds`, scaled up to measured probes as described there), with no further try | Provider not responding (stalled) | **Exclude**; record in Preflight Exclusions as `provider-not-responding`. One sample normally takes minutes, so the provider has most likely stopped answering (a sandbox that never starts looks the same). The orchestrator decides whether to wait, re-pin, drop the model, or lengthen the limit for a genuinely slow one |

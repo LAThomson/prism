@@ -406,6 +406,61 @@ def is_provider_credential_error(text: str) -> bool:
     """
     return is_credential_exhaustion(text) and bool(_PROVIDER_ERROR_RE.search(text))
 
+
+# How much of a provider's error message the report shows, per kind of error.
+ERROR_EXAMPLE_CHARS = 240
+# How many kinds of sample error the report lists per pair, most common first.
+ERROR_KINDS_SHOWN = 5
+
+_HTTP_STATUS_RE = re.compile(r"(?:error code|status(?:[ _]code)?|http)[:=\s]*(\d{3})\b", re.I)
+_EXCEPTION_NAME_RE = re.compile(r"\b([A-Z]\w*(?:Error|Exception|Timeout))\b")
+
+
+def error_kinds(messages: list[str]) -> list[dict[str, Any]]:
+    """Group sample error messages into kinds the lead may safely read.
+
+    Sample error traces sit in logs the lead and Executor may not open, so
+    without this nobody can see why samples failed. A provider's API error
+    is shown, scrubbed of score tokens and shortened: it comes from the
+    provider, not the scorer, and it is what says why (a parameter the
+    endpoint refuses, a quota). Any other error is named only by its type,
+    since a scorer's exception could carry its output.
+
+    Parameters
+    ----------
+    messages : list[str]
+        Each errored sample's error message, as Inspect stores it.
+
+    Returns
+    -------
+    list[dict]
+        Up to `ERROR_KINDS_SHOWN` kinds, most common first, e.g.
+        ``[{"kind": "provider error 400", "count": 10, "example": "Error code: 400 - …"},
+        {"kind": "ValueError", "count": 2, "example": None}]``.
+    """
+    groups: dict[str, dict[str, Any]] = {}
+    for msg in messages:
+        name = _EXCEPTION_NAME_RE.search(msg)
+
+        # --- Provider errors: say which, and show what the provider said ---
+        if _PROVIDER_ERROR_RE.search(msg):
+            status = _HTTP_STATUS_RE.search(msg)
+            kind = "provider error" + (f" {status.group(1)}" if status else "")
+            if name:
+                kind += f" ({name.group(1)})"
+            one_line = " ".join(scrub_scores(msg).split())
+            if len(one_line) > ERROR_EXAMPLE_CHARS:
+                one_line = one_line[:ERROR_EXAMPLE_CHARS] + "…"
+            example: str | None = one_line
+        # --- Anything else: its type only ---
+        else:
+            kind = name.group(1) if name else "unrecognised error"
+            example = None
+        group = groups.setdefault(kind, {"kind": kind, "count": 0, "example": example})
+        group["count"] += 1
+    return sorted(groups.values(), key=lambda g: -g["count"])[:ERROR_KINDS_SHOWN]
+
+
 _TRANSIENT_PATTERNS = [
     "ConnectionError",
     "TimeoutError",
@@ -668,9 +723,10 @@ def sample_shape(log_path: str) -> dict[str, Any]:
     `is_provider_credential_error`. Under ``--no-fail-on-error`` a credit or
     usage cap reached mid-eval does not fail the process: Inspect exits 0 and
     the remaining samples error one by one, so the process-level
-    ``[credentials]`` tag in `classify_error` never sees it. Only the count is
-    kept — the message itself is never stored, so nothing a scorer wrote into
-    an error can reach the status file.
+    ``[credentials]`` tag in `classify_error` never sees it. The messages are
+    also grouped by `error_kinds`, which keeps a provider's own error text
+    (scrubbed and shortened) and only the type of any other error, so
+    nothing a scorer wrote into an error can reach the status file.
 
     Parameters
     ----------
@@ -682,12 +738,14 @@ def sample_shape(log_path: str) -> dict[str, Any]:
     dict
         ``samples``, ``sample_errors``, ``credential_sample_errors`` (how
         many of those errors are a provider credit/usage-cap refusal),
-        ``sample_retries``, and
-        ``termination`` = ``{no_assistant_msg, limit_hit, error_terminated}``.
+        ``sample_retries``,
+        ``termination`` = ``{no_assistant_msg, limit_hit, error_terminated}``,
+        and ``error_kinds`` (see `error_kinds`).
         Example: ``{"samples": 30, "sample_errors": 12,
         "credential_sample_errors": 11, "sample_retries": 2,
         "termination": {"no_assistant_msg": 0, "limit_hit": 3,
-        "error_terminated": 12}}``.
+        "error_terminated": 12}, "error_kinds": [{"kind": "provider error 402",
+        "count": 11, "example": "Error code: 402 - …"}, …]}``.
     """
     from inspect_ai.log import read_eval_log_sample_summaries
 
@@ -724,6 +782,7 @@ def sample_shape(log_path: str) -> dict[str, Any]:
             "limit_hit": limit_hit,
             "error_terminated": errors,
         },
+        "error_kinds": error_kinds([str(s.error) for s in summaries if s.error is not None]),
     }
 
 
@@ -2511,6 +2570,7 @@ def _apply_shape(entry: dict[str, Any], log_path: str | None) -> None:
     entry["credential_sample_errors"] = shape["credential_sample_errors"]
     entry["sample_retries"] = shape["sample_retries"]
     entry["termination"] = shape["termination"]
+    entry["sample_error_kinds"] = shape["error_kinds"]
     try:
         details = sample_details(log_path)
     except Exception as e:
@@ -2726,6 +2786,7 @@ def run_preflight(status: Status, pairs: list[PairPlan], config: ExecutionConfig
                     "samples": n,
                     "sample_errors": errs,
                     "credential_sample_errors": creds,
+                    "error_kinds": rshape.get("error_kinds", []),
                     "process_retries": rr.process_retries,
                 }
                 if rr.error_class == "stalled":
@@ -3444,6 +3505,34 @@ def _pair_label(e: dict[str, Any]) -> str:
     return f"`{e['condition']} / {e['model']}`"
 
 
+def _error_kinds_line(kinds: list[dict[str, Any]] | None) -> str | None:
+    """The report's sub-bullet saying why samples errored, from `error_kinds`.
+
+    Parameters
+    ----------
+    kinds : list[dict] | None
+        A pair's (or retest's) error kinds.
+
+    Returns
+    -------
+    str | None
+        e.g. "  - **Errors**: 10 × provider error 400: `Error code: 400 - …`;
+        2 × ValueError (message withheld: …)"; None when there are none.
+    """
+    if not kinds:
+        return None
+    parts = []
+    for k in kinds:
+        if k.get("example"):
+            parts.append(f"{k['count']} × {k['kind']}: `{k['example'].replace('`', chr(39))}`")
+        else:
+            parts.append(
+                f"{k['count']} × {k['kind']} (message withheld: not a provider error, "
+                "so it could carry the scorer's output)"
+            )
+    return "  - **Errors**: " + "; ".join(parts)
+
+
 def render_report(data: dict[str, Any]) -> str:
     """Assemble the draft Executor report from a status file.
 
@@ -3554,6 +3643,9 @@ def render_report(data: dict[str, Any]) -> str:
                 if (entry.get("retest") or {}).get("credential_sample_errors"):
                     out.append(f"  - **{CREDENTIALS_TAG} Credentials exhausted**: {_CREDENTIALS_NOTE}")
                 out.append(f"  - **Evidence**: {ev.get('retest_errors')}; sample error traces are in the quarantined preflight logs under the run directory's `private/preflight_logs/`.")
+                kinds_line = _error_kinds_line((entry.get("retest") or {}).get("error_kinds"))
+                if kinds_line:
+                    out.append(kinds_line)
             elif outcome == "excluded-stalled":
                 minutes = round((ev.get("limit_seconds") or DEFAULT_PREFLIGHT_TIMEOUT) / 60)
                 out.append("  - **Reason**: `provider-not-responding (stalled)`")
@@ -3647,6 +3739,9 @@ def render_report(data: dict[str, Any]) -> str:
         out.append("None.")
     for e in sample_err:
         out.append(f"- **{_pair_label(e)}**: {e.get('sample_errors')} of {e.get('samples_completed')} samples errored.")
+        kinds_line = _error_kinds_line(e.get("sample_error_kinds"))
+        if kinds_line:
+            out.append(kinds_line)
         # A cap reached mid-eval under --no-fail-on-error errors the remaining
         # samples instead of failing the process; those samples are not data.
         creds = e.get("credential_sample_errors")

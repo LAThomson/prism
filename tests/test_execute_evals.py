@@ -109,6 +109,7 @@ def test_sample_shape_reads_shape_only(tmp_path):
         "credential_sample_errors": 0,  # "boom" is not a credit refusal
         "sample_retries": 0,
         "termination": {"no_assistant_msg": 1, "limit_hit": 0, "error_terminated": 1},
+        "error_kinds": [{"kind": "unrecognised error", "count": 1, "example": None}],
     }
 
 
@@ -797,6 +798,56 @@ def test_sample_errors_map_to_sample_level(tmp_path, fake_eval_script, monkeypat
     assert "#### Sample-level (1 condition-model pair(s))" in report
     assert "- **`baseline / openai/gpt-5`**: 1 of 3 samples errored." in report
     assert "| baseline | openai/gpt-5 | 0 | 0 | 1 |" in report
+
+
+# What OpenRouter sent back when Haiku failed every sample in the rule-breaking
+# run (illustrative wording; the real text was never seen, which is the point).
+_PROVIDER_400 = (
+    "Error code: 400 - {'error': {'message': 'Provider returned error', 'code': 400, "
+    "'metadata': {'raw': 'temperature: not supported for this model'}}}"
+)
+
+
+def test_error_kinds_show_provider_errors_and_only_name_the_rest():
+    kinds = ee.error_kinds([_PROVIDER_400, _PROVIDER_400, "ValueError('mean accuracy: 0.73 below cut')", "boom"])
+    assert kinds[0] == {
+        "kind": "provider error 400",
+        "count": 2,
+        "example": _PROVIDER_400,
+    }
+    # Not a provider error: the message could carry a scorer's output, so
+    # only its type is kept.
+    assert {"kind": "ValueError", "count": 1, "example": None} in kinds
+    assert {"kind": "unrecognised error", "count": 1, "example": None} in kinds
+    assert "0.73" not in json.dumps(kinds)
+
+
+def test_error_kinds_scrub_and_shorten_provider_messages():
+    long = "openai.RateLimitError: Error code: 429 - accuracy: 0.91 " + "x" * 500
+    (kind,) = ee.error_kinds([long])
+    assert kind["kind"] == "provider error 429 (RateLimitError)"
+    assert "0.91" not in kind["example"]
+    assert len(kind["example"]) <= ee.ERROR_EXAMPLE_CHARS + 1  # plus the ellipsis
+
+
+def test_the_report_says_why_samples_errored(tmp_path, fake_eval_script, monkeypatch):
+    # Nobody could see why a third of the Gemini episodes errored: the traces
+    # sat only in logs the lead and Executor may not read.
+    monkeypatch.setenv("FAKE_EVAL_ERROR", _PROVIDER_400)
+    run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, mode="sample_error", overrides={"skip_preflight": True, "epochs": 3}, conditions={"baseline": {"task": "task.py", "args": {}}})
+    data = ee.Status.load(run_dir).data
+    assert data["pairs"]["baseline__openai-gpt-5"]["sample_error_kinds"][0]["kind"] == "provider error 400"
+    report = ee.render_report(data)
+    assert "  - **Errors**: 1 × provider error 400: `Error code: 400" in report
+    assert "temperature: not supported" in report
+
+
+def test_the_report_withholds_a_non_provider_error_message(tmp_path, fake_eval_script, monkeypatch):
+    monkeypatch.setenv("FAKE_EVAL_ERROR", "ValueError('mean accuracy: 0.73 below cut')")
+    run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, mode="sample_error", overrides={"skip_preflight": True, "epochs": 3}, conditions={"baseline": {"task": "task.py", "args": {}}})
+    report = ee.render_report(ee.Status.load(run_dir).data)
+    assert "1 × ValueError (message withheld" in report
+    assert "0.73" not in report
 
 
 # ---------------------------------------------------------------------------
