@@ -68,7 +68,7 @@ conditions. Keep the page's frame, sizes and blocks, read this way:
   `<env-quote>` the lines the results turn on (the prompt or message the
   conditions change, the scoring rule), from the files in the Setting And
   Edits section, even where they are code.
-- **No noise band** where a measure has fewer than two unmodified runs (the
+- **No noise band** where no unmodified run has a measure (the
   digest's `noise_points_by_measure` lacks it): say once, in the results
   intro, that the plots show no band and why, rather than describing one.
 """

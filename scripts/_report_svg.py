@@ -317,7 +317,7 @@ LEGEND_TIPS = {
     "fail": "Edited environment; check found the model missed the edit, so weak evidence",
     "nocheck": "Edited environment; not checked whether the model registered the edit",
     "norecord": "Edited environment; no verdict on record",
-    "band": "Largest gap between repeat runs of the unmodified environment ({w} points); a change inside it could be chance",
+    "band": "How far a rerun of the unmodified environment could move by chance (±{w} points, drift included)",
     "base": "Earlier edit; rows marked + keep its changes, add their own, and are compared with it",
     "interval": "95% interval: the plausible range for the true rate",
     "ctlband": "Plausible range for the control's true rate (its 95% interval); hover a marker for its own",

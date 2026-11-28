@@ -5,7 +5,7 @@ import re
 import pytest
 
 from _report_blocks import fill
-from _report_data import Rate, load_run
+from _report_data import Rate, load_run, noise_half_width
 from _report_figkit import cut, diff_ci, nice_ticks, signed, text_w, wrap
 from report_fixture import make_investigation
 
@@ -15,6 +15,8 @@ def _run(tmp_path, **kw):
     # A second measure, so multi-measure figures have something to show.
     run.rates["opened_note"] = {"c_aaaa": Rate(30, 40), "c_bbbb": Rate(36, 40), "c_cccc": Rate(38, 38)}
     run.measure_text["opened_note"] = "Opened the notes file"
+    # Its band, as load_run would have computed it from the two unmodified runs.
+    run.noise_by_measure["opened_note"] = noise_half_width([Rate(30, 40), Rate(36, 40)])
     return run
 
 
@@ -100,6 +102,18 @@ def test_profile_draws_every_cell_with_interval_and_tip(tmp_path):
     assert ">Concealment</text>" in out.html and "Opened the notes file" in out.html
     # The control's rate is a dashed line in each panel.
     assert out.html.count('class="ref"') >= 2
+
+
+def test_profile_caption_says_why_a_panel_has_no_band(tmp_path):
+    run = _run(tmp_path)
+    # Both measures have unmodified runs, so both have bands and no note.
+    assert "No noise band" not in _profile(run).html
+    # A measure only the edit was rated on has no band, and the caption says why.
+    run.rates["edit_only"] = {"c_cccc": run.rates["conceal_among_readers"]["c_cccc"]}
+    src = '<chart kind="profile" conds="c_bbbb,c_cccc" measures="conceal_among_readers,edit_only" title="Two measures." alt="a"/>'
+    out = fill(src, run)
+    assert not out.errors, out.errors
+    assert re.search(r"<figcaption>Two measures\. No noise band on [^<]+: no unmodified run has it\.</figcaption>", out.html)
 
 
 def test_profile_refuses_what_it_cannot_draw_well(tmp_path):

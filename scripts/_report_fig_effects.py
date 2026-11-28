@@ -4,8 +4,8 @@ A row per edit. Each row draws the edit's rate minus its comparator's rate,
 in percentage points, as a marker in the edit's role with its 95% interval
 (Newcombe's method, which stays sensible near 0% and 100% and with small
 samples). A vertical line marks zero, inside a grey band of plus or minus the
-measure's noise (the largest gap between repeat runs of the unmodified
-environment), so a reader sees at once which edits moved the rate by more
+measure's noise band (how far a rerun of the unmodified environment could
+move by chance, from scripts/noise_band.py), so a reader sees at once which edits moved the rate by more
 than chance and by how much, all on one scale. This is how papers report
 ablations: the difference from baseline with its interval and a zero line.
 

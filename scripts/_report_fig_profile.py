@@ -83,6 +83,12 @@ def render(block, run) -> str:
         for c in cids
     ]
     cols = [{"key": m, "name": measure_label(m), "desc": measure_desc(run, m), "noise": noise_for(run, m)} for m in measures]
+    # A panel drawn without a band says why in the caption, so a reader
+    # doesn't take the missing band for no noise. Only a measure no
+    # unmodified run has lacks a band.
+    bandless = [c["name"] for c in cols if c["noise"] is None]
+    if ref is not None and bandless:
+        title = f"{title.rstrip()} No noise band on {', '.join(bandless)}: no unmodified run has {'it' if len(bandless) == 1 else 'them'}."
     return figure_html(profile_svg(rows, cols, ref, alt), title)
 
 
@@ -164,7 +170,7 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
         noises = {mm["noise"] for mm in measures if mm["noise"] is not None}
         if noises:
             w = num(max(noises)) if len(noises) == 1 else "each measure's"
-            keys.append(Key("band", "Noise band", f"Largest gap between repeat runs of the unmodified environment ({w} points), drawn around {ref_name}'s rate; a difference inside it could be chance"))
+            keys.append(Key("band", "Noise band", f"How far a rerun of the unmodified environment could move by chance (±{w} points, drift included), drawn around {ref_name}'s rate"))
     keys.append(role_key("interval"))
     lgd, lgd_h = legend(keys, 8, 14, FIG_W - 16)
 

@@ -26,6 +26,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
+import noise_band
+
 # z for a two-sided 95% interval.
 _Z95 = 1.96
 
@@ -128,6 +130,33 @@ def is_edit(cond: Condition) -> bool:
     return cond.role not in UNMODIFIED_ROLES
 
 
+def noise_half_width(unmodified: list[Rate]) -> float:
+    """Half the noise band: how far a rerun of the unmodified environment could plausibly move.
+
+    The band is the lead agents' own (``scripts/noise_band.py``): the 95%
+    range a fresh unmodified run would land in, counting sampling noise and
+    drift between runs, from every unmodified run of the measure. The page
+    draws half its width either side of each control's rate, at the
+    unmodified runs' median episode count.
+
+    Parameters
+    ----------
+    unmodified : list[Rate]
+        The measure's unmodified runs (frozen baseline and controls); at least
+        one, each with ``n > 0``.
+
+    Returns
+    -------
+    float
+        Half-width in percentage points, to one decimal, e.g. ``16.5`` for the
+        tampering run's readers measure (a fresh run lands in 48-80%).
+    """
+    runs = [noise_band.Run(str(i), r.k, r.n) for i, r in enumerate(unmodified)]
+    n = sorted(r.n for r in runs)[len(runs) // 2]
+    lo, hi = noise_band.central_range(noise_band.fresh_run_pmf(noise_band.posterior(runs), n))
+    return round((hi - lo) / n * 100 / 2, 1)
+
+
 @dataclass
 class Verdict:
     """The lead's verdict on one condition's measurement.
@@ -170,7 +199,7 @@ class RunData:
     samples: dict[str, list[dict]]  # cid -> per-episode rows
     verdicts: dict[str, Verdict]
     noise: float | None  # the primary measure's band, i.e. noise_by_measure[primary_measure]
-    noise_by_measure: dict[str, float]  # measure (or "measure@model" in a multi-model run) -> range over unmodified draws (only those two or more have)
+    noise_by_measure: dict[str, float]  # measure (or "measure@model" in a multi-model run) -> half the noise band, in points (scripts/noise_band.py; any measure an unmodified run has)
     primary_measure: str | None
     spend: dict
     has_records: bool
@@ -519,23 +548,22 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
     for v in verdicts.values():
         counts[v.measure] = counts.get(v.measure, 0) + 1
     primary = max(counts, key=lambda m: counts[m]) if counts else None
-    # Unmodified draws of the same environment: how far apart they land is the
-    # run's own noise floor, per measure, since a claim scored on another
-    # measure needs that measure's spread. A measure fewer than two unmodified
-    # draws have gets no band.
+    # The noise band, per measure, since a claim scored on another measure
+    # needs that measure's spread: the lead agents' own band from
+    # scripts/noise_band.py (sampling noise plus drift between runs, from
+    # every unmodified run). A measure no unmodified run has gets no band.
     noise_by_measure: dict[str, float] = {}
     for measure, by_cid in rates.items():
         # Each model has its own baseline, so a multi-model run's bands are
         # per model ("measure@model"): pooling models would make the band
         # the gap between models.
-        groups: dict[str, list[float]] = {}
+        groups: dict[str, list[Rate]] = {}
         for cid, r in by_cid.items():
-            if cid in conditions and not is_edit(conditions[cid]):
+            if cid in conditions and not is_edit(conditions[cid]) and r.n > 0:
                 model = conditions[cid].model
-                groups.setdefault(f"{measure}{CELL_SEP}{model}" if model else measure, []).append(r.pct)
-        for key, pcts in groups.items():
-            if len(pcts) >= 2:
-                noise_by_measure[key] = round(max(pcts) - min(pcts), 1)
+                groups.setdefault(f"{measure}{CELL_SEP}{model}" if model else measure, []).append(r)
+        for key, unmodified in groups.items():
+            noise_by_measure[key] = noise_half_width(unmodified)
     noise = noise_by_measure.get(primary) if primary else None
 
     # --- rounds

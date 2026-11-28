@@ -45,7 +45,8 @@ def test_noise_bands_are_per_model(tmp_path):
     import json
 
     inv = make_soe_investigation(tmp_path)
-    # A second unmodified draw on Haiku only: Haiku gets a band, GPT-4o mini none.
+    # A second unmodified draw on Haiku only: each model keeps its own band,
+    # Haiku's from two runs and GPT-4o mini's from one.
     path = inv / "iter_01" / "artefacts" / "analyst" / "rates_iter_01.json"
     doc = json.loads(path.read_text())
     doc["measures"]["answer_changed"]["rates"][f"condition_C|{HAIKU}"] = {"k": 14, "n": 20}
@@ -57,7 +58,13 @@ def test_noise_bands_are_per_model(tmp_path):
     m["analyst_labels"]["iter_01"]["condition_C"] = "c_r001"
     lm.write_text(json.dumps(m))
     run = load_run(inv, spend_json={})
-    assert run.noise_by_measure == {f"answer_changed@{HAIKU}": 20.0}
+    bands = run.noise_by_measure
+    assert set(bands) == {f"answer_changed@{HAIKU}", f"answer_changed@{MINI}"}
+    from _report_data import noise_half_width
+
+    rate = run.rates["answer_changed"]
+    assert bands[f"answer_changed@{HAIKU}"] == noise_half_width([rate[f"c_c001@{HAIKU}"], rate[f"c_r001@{HAIKU}"]])
+    assert bands[f"answer_changed@{MINI}"] == noise_half_width([rate[f"c_c001@{MINI}"]])
 
 
 def test_a_rates_cell_of_an_unknown_condition_is_an_error(tmp_path):
@@ -89,9 +96,9 @@ def test_round_chart_draws_one_panel_per_model_under_one_legend_and_axis(run):
 
 def test_round_chart_bands_each_control_and_tips_each_interval(run):
     out = fill(LABELS + '<round-chart title="Answer changes." alt="Rates"/>', run)
-    # Each model's control was drawn once, so there is no noise band: each
-    # panel's band is its control's own interval instead, named as such.
-    assert "Control’s 95% interval" in out.html and "-point band" not in out.html
+    # Each model's control was drawn once, which still gives each a noise
+    # band, so no panel falls back to its control's own interval.
+    assert "Control’s 95% interval" not in out.html and "Noise band" in out.html
     assert out.html.count('<rect class="band"') == 1 + 2  # the legend swatch, one band per panel
     # No whiskers: each marker's tip gives its interval, and a note says so.
     assert '<path class="halo"' not in out.html

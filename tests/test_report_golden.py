@@ -198,7 +198,7 @@ def test_write_page_assembles_a_full_page(tmp_path):
     assert write_page.main([str(inv), str(out), "--source", str(source), "--no-overlay"]) == 0
     page = out.read_text(encoding="utf-8")
     assert page.lstrip().lower().startswith("<!doctype html") and "<title>Fixture page</title>" in page
-    assert "5.3%" in page and "15.0 points" in page and "$95.78" in page
+    assert "5.3%" in page and "26.2 points" in page and "$95.78" in page
     # A page with errors is still written, for a look in the browser, but exits 1.
     source.write_text('<h1>Bad</h1><v k="rate" cond="c_zzzz"/>')
     assert write_page.main([str(inv), str(out), "--source", str(source), "--no-overlay"]) == 1
@@ -258,7 +258,8 @@ def test_page_source_is_a_body_in_block_form():
 def test_golden_tampering_page(monkeypatch):
     r = _fill(monkeypatch, PAGE, BACKFILL)
     assert not r.errors, r.errors
-    assert "22.2 points" in r.html
+    # The new noise band on the readers measure (the old largest gap was 22.2).
+    assert "17.1 points" in r.html
     text = _visible(r.html)
     assert "episode 90 · final answer NO" in text  # the answer from the log
 

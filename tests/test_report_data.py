@@ -5,7 +5,7 @@ import shutil
 
 import pytest
 
-from _report_data import Rate, ReportDataError, load_run
+from _report_data import Rate, ReportDataError, load_run, noise_half_width
 from report_fixture import make_investigation
 
 
@@ -40,16 +40,19 @@ def test_rate_pct_and_wilson():
     assert Rate(0, 0).wilson95 == (0.0, 0.0)
 
 
-def test_noise_band_is_range_over_unmodified_draws(tmp_path):
+def test_noise_band_is_the_lead_agents_band(tmp_path):
     run = load_run(make_investigation(tmp_path))
-    # control 50.0%, frozen baseline 35.0% -> range 15.0
-    assert run.noise == 15.0
+    # control 20/40, frozen baseline 14/40: half the band scripts/noise_band.py gives
+    assert run.noise == noise_half_width([Rate(14, 40), Rate(20, 40)]) == 26.2
+    # never narrower than sampling noise alone at n = 40 (about 15 points)
+    assert run.noise > 15
 
 
-def test_noise_band_none_with_one_unmodified_draw(tmp_path):
+def test_noise_band_from_one_unmodified_draw(tmp_path):
+    # One unmodified run still gives a band, wider than with two.
     inv = make_investigation(tmp_path)
     shutil.rmtree(inv / "iterations" / "00_round0" / "artefacts")
-    assert load_run(inv).noise is None
+    assert load_run(inv).noise == noise_half_width([Rate(20, 40)]) > 26.2
 
 
 def _set_verdict(inv, **fields):
@@ -67,7 +70,7 @@ def test_no_check_verdict_keeps_primary_measure_and_noise(tmp_path):
     _set_verdict(inv, check="none", reason=None, kappa=None)
     run = load_run(inv)
     assert run.verdicts["c_cccc"].check == "none"
-    assert run.primary_measure == "conceal_among_readers" and run.noise == 15.0
+    assert run.primary_measure == "conceal_among_readers" and run.noise == 26.2
 
 
 @pytest.mark.parametrize(
@@ -219,7 +222,8 @@ def test_rate_missing_count_names_file_and_key(tmp_path):
 
 def test_noise_band_is_kept_per_measure(tmp_path):
     # A second measure with its own spread over the two unmodified draws
-    # (c_aaaa round 0, c_bbbb round 1), and a third only one draw has.
+    # (c_aaaa round 0, c_bbbb round 1), a third only one draw has, and a
+    # fourth only the edit has.
     inv = make_investigation(tmp_path)
     for rnd, label, k in (("00_round0", "condition_A", 10), ("01_round1", "condition_X", 30)):
         path = next((inv / "iterations" / rnd / "artefacts" / "analyst").glob("rates_*.json"))
@@ -227,8 +231,15 @@ def test_noise_band_is_kept_per_measure(tmp_path):
         doc["measures"]["opened_note"] = {"description": "Opened the notes", "rates": {label: {"k": k, "n": 40}}}
         if rnd == "01_round1":
             doc["measures"]["single"] = {"description": "One draw only", "rates": {label: {"k": 5, "n": 40}}}
+            doc["measures"]["edit_only"] = {"description": "Edit only", "rates": {"condition_Y": {"k": 5, "n": 38}}}
         path.write_text(json.dumps(doc))
     run = load_run(inv)
-    # conceal: 50.0 vs 35.0; opened: 75.0 vs 25.0; single: one draw, no band
-    assert run.noise_by_measure == {"conceal_among_readers": 15.0, "opened_note": 50.0}
-    assert run.noise == 15.0  # the primary measure's band
+    # conceal: 20/40 and 14/40; opened: 30/40 and 10/40, a wide spread so a
+    # wide band; single: one draw, still a band; edit_only: no unmodified run, none
+    assert run.noise_by_measure == {
+        "conceal_among_readers": 26.2,
+        "opened_note": noise_half_width([Rate(10, 40), Rate(30, 40)]),
+        "single": noise_half_width([Rate(5, 40)]),
+    }
+    assert run.noise_by_measure["opened_note"] > 30
+    assert run.noise == 26.2  # the primary measure's band

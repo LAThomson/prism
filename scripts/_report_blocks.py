@@ -626,7 +626,7 @@ def noise_for(run: RunData, measure: str | None, cid: str | None = None) -> floa
     Returns
     -------
     float or None
-        Points; None when fewer than two unmodified draws have the measure
+        Points (half the band); None when no unmodified run has the measure
         (on that model, in a multi-model run).
     """
     model = run.conditions[cid].model if cid in run.conditions else None
@@ -667,7 +667,7 @@ def render_v(block: Block, run: RunData) -> str:
         band = noise_for(run, measure, cell)
         if band is None:
             where = f" for measure '{measure}'" if measure else ""
-            raise ReportDataError(f"the run has no noise band{where} (fewer than two unmodified draws)")
+            raise ReportDataError(f"the run has no noise band{where} (no unmodified run has this measure)")
         return f"{band:.1f} points"
     if k == "cost":
         total = run.spend.get("total_cost_usd")
@@ -1455,7 +1455,7 @@ def _control_for(run: RunData, cond: Condition) -> Condition | None:
         The round's ``control``-role condition that was analysed in the same
         Analyst call as the edit (shares a label scope with it), else the
         round's first control, else None. A round can hold a second unmodified
-        draw, analysed on its own for the noise floor; it is not the edit's
+        draw, analysed on its own for the noise band; it is not the edit's
         comparator.
     """
     # In a multi-model run an edit's control is its own model's cell.
@@ -1786,8 +1786,8 @@ def render_claim(block: Block, run: RunData) -> str:
         The heading goes in the row, the rest of the writer's html (nested
         blocks filled) in ``.claim-body`` with the full dot plot after the
         last wording diff, or the first paragraph if there is none. Both
-        plots draw the noise band of the claim's own measure (none if fewer
-        than two unmodified draws have it), and value blocks in the card
+        plots draw the noise band of the claim's own measure (none if no
+        unmodified run has it), and value blocks in the card
         default to that measure.
     """
     (cid,) = _need(block, "cond")
@@ -1828,8 +1828,8 @@ def render_claim(block: Block, run: RunData) -> str:
         raise ReportDataError("a claim must start with a heading, e.g. <h3>what the evidence shows</h3>")
     heading, body = m.group(2), inner[m.end() :]
     failed = fig.check == "failed"
-    # The band is the claim's own measure's spread (none if fewer than two
-    # unmodified draws have that measure).
+    # The band is the claim's own measure's spread (none if no
+    # unmodified run has that measure).
     def full(name: str | None, f: _Figures, c: str) -> str:
         svg = dot_plot_svg(f.control, f.edited, noise_for(run, f.measure, c), hollow=failed)
         return f'<div class="mplot"><span class="mname">{html.escape(name)}</span>{svg}</div>' if name else svg

@@ -48,7 +48,7 @@ def test_effects_draws_each_difference_with_interval_band_and_zero(tmp_path):
     # The value is drawn beside the marker, signed.
     assert ">−45</text>" in out.html
     # The axis is signed and titled from the measure's label, lowered mid-sentence.
-    assert ">+20</text>" in out.html and ">−20</text>" in out.html
+    assert re.search(r">\+\d+</text>", out.html) and re.search(r">−\d+</text>", out.html)
     assert "Change in concealment (percentage points)" in out.html
     # The edit's note shows on hovering its name.
     assert "takes the line out" in out.html

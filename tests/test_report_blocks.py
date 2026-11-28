@@ -41,7 +41,7 @@ def test_prose_passes_through_byte_for_byte(tmp_path):
 
 def test_v_rate_and_noise(tmp_path):
     out = fill('<p><v k="rate" cond="c_cccc"/> vs noise <v k="noise"/></p>', _run(tmp_path))
-    assert "5.3%" in out.html and "15.0 points" in out.html and not out.errors
+    assert "5.3%" in out.html and "26.2 points" in out.html and not out.errors
 
 
 def test_v_other_kinds(tmp_path):
@@ -125,7 +125,7 @@ def test_unexpected_renderer_failure_becomes_block_error(tmp_path):
     run.spend["total_cost_usd"] = "oops"  # a bad total raises ValueError inside the renderer
     out = fill('<p>a</p>\n<cost-table/><v k="noise"/>', run)
     assert any("line 2" in e and "cost-table" in e for e in out.errors)
-    assert "block-error" in out.html and "15.0 points" in out.html
+    assert "block-error" in out.html and "26.2 points" in out.html
 
 
 # --- claims, plots and tables ------------------------------------------------
@@ -259,14 +259,14 @@ def test_round_chart_draws_every_condition_by_round(tmp_path):
     # Round names on the left; one row name per condition with a rate.
     assert re.findall(r'<g class="grp">(.*?)</g>', html_)[0].count("<text") == 2 and ">Start<" in html_
     assert ">Control<" in html_ and ">Edit<" in html_
-    # Only the round with an edit gets a band: control 50%, noise 15 -> 35-65%,
-    # which on the axis (0% at x=145, 100% at x=625) is x 313, width 144.
-    assert len(re.findall(r'<rect class="band" x="313" y="[\d.]+" width="144"', html_)) == 1
-    assert 'class="pass"' in html_ and "Edit, check passed" in html_ and "±15-point band" in html_
+    # Only the round with an edit gets a band: control 50%, noise 26.2 -> 23.8-76.2%,
+    # which on the axis (0% at x=145, 100% at x=625) is x 259.2, width 251.5.
+    assert len(re.findall(r'<rect class="band" x="259.2" y="[\d.]+" width="251.5"', html_)) == 1
+    assert 'class="pass"' in html_ and "Edit, check passed" in html_ and "±26.2-point band" in html_
     assert "Edit, check failed" not in html_  # the legend lists only kinds the chart uses
     # Each legend key explains itself on hover: control, band, passed edit.
     tips = re.findall(r'<g class="lg" tabindex="0"><title>([^<]*)</title>', html_)
-    assert len(tips) == 3 and any("(15 points)" in t and "could be chance" in t for t in tips)
+    assert len(tips) == 3 and any("±26.2 points" in t and "by chance" in t for t in tips)
     assert ">5.3<" in html_ and ">50<" in html_  # each marker's rate
     # Intervals sit in each marker's tip, not drawn as whiskers; a note says how to see them.
     marks = re.findall(r'<g class="tipped mk" tabindex="0"><title>([^<]*)</title>', html_)
@@ -607,7 +607,7 @@ def _two_measure_run(tmp_path):
 
     ``opened_note``: baseline c_aaaa 10/40 (25%), control c_bbbb 30/40 (75%),
     edit c_cccc 4/38 (10.5%), so its noise band is 50.0. ``single``: only one
-    unmodified draw (c_bbbb 30/40), so it has no band. The edit's verdict
+    unmodified run (c_bbbb 30/40), so its band comes from that run alone. The edit's verdict
     names ``opened_note``; the control's own verdict (a fixture quirk) is
     dropped, so the primary measure stays ``conceal_among_readers``.
 
@@ -665,14 +665,18 @@ def test_claim_plot_and_noise_use_the_claims_measure(tmp_path):
     assert not claim.errors and "50.0 points" in claim.html and 'class="band"' in claim.html
     assert "75.0%" in claim.html and "10.5%" in claim.html
     # Outside any claim, a bare noise value is the primary measure's.
-    assert fill('<v k="noise"/>', run).html == "15.0 points"
+    assert fill('<v k="noise"/>', run).html == "26.2 points"
     assert fill('<v k="noise" measure="opened_note"/>', run).html == "50.0 points"
 
-    # A measure only one unmodified draw has: no band in the plot, and no noise value.
+    # A measure one unmodified run has: a band from that run alone, wide.
     run.verdicts["c_cccc"].measure = "single"
     claim = fill('<claim cond="c_cccc"><h3>T</h3></claim><rate-plot cond="c_cccc"/>', run)
-    assert not claim.errors and 'class="band"' not in claim.html
-    assert any("single" in e for e in fill('<claim cond="c_cccc"><h3>T</h3><p><v k="noise"/></p></claim>', run).errors)
+    assert not claim.errors and 'class="band"' in claim.html
+    one = fill('<claim cond="c_cccc"><h3>T</h3><p><v k="noise"/></p></claim>', run)
+    assert not one.errors and f"{run.noise_by_measure['single']} points" in one.html
+    # A measure no unmodified run has: no noise value.
+    run.rates["edit_only"] = {"c_cccc": run.rates["single"]["c_cccc"]}
+    assert any("no unmodified run" in e for e in fill('<v k="noise" measure="edit_only"/>', run).errors)
 
 
 def test_count_value_block(tmp_path):
@@ -786,7 +790,7 @@ def test_round_chart_joins_a_stacked_edit_to_its_background(tmp_path):
     assert re.search(r'<text class="basename"[^>]*>[^<]*\(Start\)</text>', html_)
     assert re.search(r">\+ [^<]+</text>", html_) and '<g class="bracket"><path' in html_
     # Only the stack's band is drawn: the round has no unstacked edit for its control's band.
-    assert len(re.findall(r'<rect class="band" x="241"', html_)) == 1  # 35 - 15 = 20% -> x 241
+    assert len(re.findall(r'<rect class="band" x="187.2"', html_)) == 1  # 35 - 26.2 = 8.8% -> x 187.2
     assert "Earlier edit; + builds on it" in html_ and "rows marked +" in html_
 
 
