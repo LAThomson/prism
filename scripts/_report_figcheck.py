@@ -42,6 +42,43 @@ _OPEN_ALL = """
 """
 
 
+# Words that show a tip on hover but carry no dotted underline: a chart word
+# whose group has a tip and no drawn cue, or HTML text whose title the page
+# script did not turn into an underlined tip. Bare numbers by a mark are
+# part of the mark and need no cue.
+_TIP_JS = """
+() => {
+  const out = [];
+  document.querySelectorAll('svg .lg[aria-label], svg .tipped[aria-label]').forEach(el => {
+    const words = [...el.querySelectorAll('text')].filter(t => /\\p{L}/u.test(t.textContent));
+    if (words.length && !el.querySelector(':scope > line.cue')) out.push(words[0].textContent.trim());
+  });
+  document.querySelectorAll('#report [title], #report .has-tip').forEach(el => {
+    if (el.closest('svg') || !el.textContent.trim()) return;
+    if (!/dotted|dashed/.test(getComputedStyle(el).textDecorationStyle)) out.push(el.textContent.trim());
+  });
+  return out.map(t => t.slice(0, 40));
+}
+"""
+
+
+def tip_problems(page) -> list[str]:
+    """Words on an open page that have a hover tip but no dotted underline.
+
+    Parameters
+    ----------
+    page : playwright.sync_api.Page
+        The page, fonts loaded.
+
+    Returns
+    -------
+    list[str]
+        One line per such word, e.g. ``"tip without a dotted underline: 'check passed'"``.
+    """
+    page.wait_for_timeout(150)  # the cues are drawn just after the fonts load
+    return [f"tip without a dotted underline: {w!r}" for w in dict.fromkeys(page.evaluate(_TIP_JS))]
+
+
 def _open(pw, url: str, width: int, dark: bool):
     """A browser page at ``url``, fonts loaded and every fold open.
 
@@ -101,6 +138,7 @@ def check(page_path: str, out_dir: str) -> dict:
         browser, page = _open(pw, url, DESKTOP_WIDTH, dark=False)
         figs = page.evaluate(_JS)
         found += [f"desktop, light: {line}" for line in problems(figs)]
+        found += [f"desktop, light: {line}" for line in tip_problems(page)]
         for i, el in enumerate(page.locator(FIGURE_SELECTOR).all(), start=1):
             if not el.is_visible():
                 continue

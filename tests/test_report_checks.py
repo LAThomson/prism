@@ -303,3 +303,21 @@ def test_every_class_the_renderers_emit_has_a_style(tmp_path):
     missing = sorted(c for c in seen - hooks if not re.search(rf"\.{re.escape(c)}(?![\w-])", css))
     assert not missing, f"no CSS rule for: {missing}"
     assert "block-error" in seen
+
+
+def test_a_setting_with_no_environment_quote_is_an_error(tmp_path):
+    run = _run(tmp_path)
+    bare = "<section><h2>Setting</h2><p>The model reads notes.</p></section>"
+    assert any("quotes nothing from the environment" in e for e in _checked(bare, run).errors)
+    quoted = '<section><h2>Setting</h2><env-quote file="prompts/user_prompt.txt" find="Read the notes"></env-quote></section>'
+    assert not [e for e in _checked(quoted, run).errors if "environment" in e]
+
+
+def test_a_control_edits_are_read_against_must_be_named_a_control(tmp_path):
+    run = _run(tmp_path)
+
+    def errors_for(name):
+        return _checked(f'<labels><l cond="c_bbbb">{name}</l></labels>', run).errors
+
+    assert any("unmodified control" in e for e in errors_for("Shipped prompt"))
+    assert not errors_for("Control: original wording") and not errors_for("Baseline")

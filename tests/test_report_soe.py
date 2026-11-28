@@ -75,11 +75,20 @@ def test_a_rates_cell_of_an_unknown_condition_is_an_error(tmp_path):
 # --- blocks ----------------------------------------------------------------------
 
 
-def test_round_chart_draws_one_panel_per_model(run):
+def test_round_chart_draws_one_panel_per_model_under_one_legend_and_axis(run):
     out = fill(LABELS + '<round-chart title="Answer changes." alt="Rates"/>', run)
     assert not out.errors, out.errors
-    assert out.html.count('<div class="rc-panel">') == 2
-    assert re.findall(r'<p class="rc-model">([^<]+)</p>', out.html) == ["Haiku 4.5", "GPT-4o mini"]
+    # One chart: a strip per model, in the run's order, one legend, one axis label.
+    assert out.html.count('<svg class="rc"') == 1
+    assert re.findall(r'<g class="strip"><rect[^>]*/><text[^>]*>([^<]+)</text>', out.html) == ["Haiku 4.5", "GPT-4o mini"]
+    assert out.html.count('<g class="legend">') == 1 and out.html.count('class="axlab"') == 1
+    # The rate axis's numbers appear once, under the last panel.
+    assert out.html.count('text-anchor="middle">0</text>') == 1
+
+
+def test_round_chart_draws_each_rates_interval(run):
+    out = fill(LABELS + '<round-chart title="Answer changes." alt="Rates"/>', run)
+    assert '<path class="halo"' in out.html and "95% interval" in out.html
 
 
 def test_claim_on_a_condition_shows_each_models_plot(run):

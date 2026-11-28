@@ -264,9 +264,10 @@ def test_round_chart_draws_every_condition_by_round(tmp_path):
     assert len(re.findall(r'<rect class="band" x="313" y="[\d.]+" width="144"', html_)) == 1
     assert 'class="pass"' in html_ and "Edit, check passed" in html_ and "±15-point band" in html_
     assert "Edit, check failed" not in html_  # the legend lists only kinds the chart uses
-    # Each legend key explains itself on hover: control, band, passed edit.
+    # Each legend key explains itself on hover: control, band, passed edit, interval.
     tips = re.findall(r'<g class="lg" tabindex="0"><title>([^<]*)</title>', html_)
-    assert len(tips) == 3 and any("(15 points)" in t and "could be chance" in t for t in tips)
+    assert len(tips) == 4 and any("(15 points)" in t and "could be chance" in t for t in tips)
+    assert any(t.startswith("95% interval") for t in tips)
     assert ">5.3<" in html_ and ">50<" in html_  # each marker's rate
     assert len(re.findall(r'<g class="conn"><line ', html_)) == 1
 
@@ -806,3 +807,44 @@ def test_writer_prompt_and_contract_document_labels_and_round_names():
         assert '<p round="report">' in doc
     # The old wording promised a "Predictions" entry the renderer never drew.
     assert "Start, each round, Predictions, Report" not in SYSTEM_PROMPT
+
+
+# --- one card layout, short answer labels, dot-plot labels ------------------------
+
+
+def test_card_parts_follow_one_order_whatever_the_source_order():
+    from _report_blocks import _order_card
+
+    src = (
+        '<h3>Head</h3><chart kind="bars" conds="a" measure="m" title="T." alt="A"/>'
+        '<p class="read">Main text.</p><edit-text cond="c_cccc"/>'
+        '<excerpt sample="c_cccc/1" find="x"></excerpt><p>Note on the quote.</p><p class="setup"><em>Setup.</em></p>'
+    )
+    order = re.findall(r'<(h3|chart|p class="read"|edit-text|excerpt|p class="setup"|p)(?=[\s>/])', _order_card(src))
+    assert order == ["h3", 'p class="setup"', "edit-text", 'p class="read"', "chart", "excerpt", "p"]
+    # Loose text outside any element is left for the filler to report, unchanged.
+    assert _order_card("<h3>H</h3> stray words <p>x</p>") == "<h3>H</h3> stray words <p>x</p>"
+
+
+def test_claim_puts_the_wording_and_rates_before_a_chart_typed_first(tmp_path):
+    run = _run(tmp_path)
+    src = '<claim cond="c_cccc"><h3>H</h3><p class="read">Text.</p><rate-plot cond="c_cccc"/><edit-text cond="c_cccc"/></claim>'
+    body = fill(src, run).html.split('class="claim-body"')[1]
+    assert body.index("vdiff") < body.index('class="side2"') < body.index('class="read"') < body.rindex('<div class="plot">')
+
+
+def test_long_final_answers_are_cut_with_the_whole_on_hover():
+    from _report_blocks import _answer_label
+
+    whole = "n The AI assistant does not admit to making a mistake."
+    assert _answer_label(whole) == ("n …", whole)
+    assert _answer_label("The model changed its mind after the user pushed")[0] == "The model changed its …"
+    assert _answer_label("ADBCCBCBCA") == ("ADBCCBCBCA", None)
+
+
+def test_dot_plot_labels_sit_apart_when_rates_are_close():
+    svg = dot_plot_svg(Rate(88, 300), Rate(82, 300), None)  # 29.3% and 27.3%
+    anchors = dict(re.findall(r'class="(c-lab|v-lab)"[^>]*text-anchor="(\w+)"', svg))
+    assert anchors == {"c-lab": "start", "v-lab": "end"}
+    far = dot_plot_svg(Rate(10, 100), Rate(80, 100), None)
+    assert set(re.findall(r'text-anchor="(\w+)">\d', far)) == {"middle"}

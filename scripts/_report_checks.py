@@ -15,7 +15,7 @@ import html
 import itertools
 import re
 
-from _report_blocks import FillResult, _answer_label
+from _report_blocks import FillResult, _answer_label, _comparator_for
 from _report_data import RunData, is_edit
 from _report_logs import get_sample
 
@@ -400,6 +400,75 @@ def _regions(source: str) -> list[tuple[int, int]]:
     return [s for s in spans if s[1] > s[0]]
 
 
+_SETTING_RE = re.compile(r"<h2[^>]*>\s*Setting\s*</h2>(.*?)(?=<h2\b|</section>|$)", re.S | re.I)
+_COND_LABEL_RE = re.compile(r'<l\b[^>]*\bcond="([^"@|/]+)"[^>]*>(.*?)</l>', re.S)
+# Words that tell a reader a row is the comparison every other is read against.
+_CONTROL_WORD_RE = re.compile(r"\b(control|baseline)\b", re.I)
+
+
+def _setting_quote_errors(source: str) -> list[str]:
+    """An error when the Setting section quotes nothing from the environment.
+
+    Parameters
+    ----------
+    source : str
+        The page source.
+
+    Returns
+    -------
+    list[str]
+        One error if a Setting section exists with no ``<env-quote>``, else
+        none: a reader should see the lines the results turn on, not only a
+        paraphrase of them.
+    """
+    m = _SETTING_RE.search(source)
+    if m is None or "<env-quote" in m.group(1):
+        return []
+    return [
+        "the Setting section quotes nothing from the environment: add an <env-quote> of the lines the results "
+        "turn on (the prompt or message the edits change, the scoring rule), as the worked example does"
+    ]
+
+
+def _control_name_errors(source: str, run: RunData) -> list[str]:
+    """Errors for an unmodified control named as if it were something else.
+
+    Parameters
+    ----------
+    source : str
+        The page source, with its ``<labels>`` block.
+    run : RunData
+        The run, for which conditions are unmodified.
+
+    Returns
+    -------
+    list[str]
+        One error per control whose name has neither "control" nor
+        "baseline" in it ("Shipped pushback" for the eval's own wording):
+        readers take the top row of each chart as the comparison, so its name
+        should say so ("Control", "Control: original wording").
+    """
+    # Only the controls edits are read against: a spare draw of the unmodified
+    # environment ("Repeat run") is not that row.
+    compared = {
+        comp.cid
+        for cond in run.conditions.values()
+        if is_edit(cond) and (comp := _comparator_for(run, cond)) is not None and not is_edit(comp)
+    }
+    out = []
+    for cid, name in _COND_LABEL_RE.findall(source):
+        cells = [cid] if cid in run.conditions else [c for c in run.conditions if run.conditions[c].base == cid]
+        if not cells or not any(c in compared for c in cells):
+            continue
+        name = html.unescape(re.sub(r"<[^>]+>", "", name)).strip()
+        if not _CONTROL_WORD_RE.search(name):
+            out.append(
+                f"'{name}' names {cid}, an unmodified control: put 'Control' (or 'Baseline' for the first draw) in its "
+                "name, e.g. 'Control' or 'Control: original wording', so readers see which row the others are read against"
+            )
+    return out
+
+
 def check(source: str, filled: FillResult, run: RunData) -> FillResult:
     """Run the number, answer and output checks on a filled page.
 
@@ -457,6 +526,10 @@ def check(source: str, filled: FillResult, run: RunData) -> FillResult:
 
     # --- length against the worked example
     warnings += _length_warnings(source)
+
+    # --- the setting and the controls, as a reader meets them
+    errors += _setting_quote_errors(source)
+    errors += _control_name_errors(source, run)
 
     # --- output: the page loads no external script
     if _EXTERNAL_SCRIPT_RE.search(filled.html):

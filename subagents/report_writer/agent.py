@@ -64,6 +64,10 @@ conditions. Keep the page's frame, sizes and blocks, read this way:
   environment changed in one respect from its iteration's control, and a
   positive control is a condition expected to move the measure, run to show
   the measure can move. "Round" is the run's iteration.
+- **The setting quotes the eval,** as a forensics page quotes its environment:
+  `<env-quote>` the lines the results turn on (the prompt or message the
+  conditions change, the scoring rule), from the files in the Setting And
+  Edits section, even where they are code.
 - **No noise band** where a measure has fewer than two unmodified runs (the
   digest's `noise_points_by_measure` lacks it): say once, in the results
   intro, that the plots show no band and why, rather than describing one.
@@ -82,7 +86,8 @@ with its own rates, control and noise band; models are never pooled.
 - Name each model once in `<labels>` with `<l model="<model>">Haiku 4.5</l>`,
   and each condition once with `<l cond="c_xxxx">` (no `@`); its cells share
   the name.
-- The round chart draws one panel per model. Say how each model behaved
+- The round chart draws one panel per model, under one legend and one rate
+  axis. Say how each model behaved
   where they differ; never report one model's result as the run's.
 """
 

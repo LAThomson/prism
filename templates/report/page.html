@@ -258,6 +258,8 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 .rc, .bc { font-family: var(--f-ui); }
 /* Legend keys explain themselves on hover or focus (the script turns each key's <title> into a styled tip) */
 .lg, .tipped.name { cursor: help; outline: none; }
+/* HTML words with a tip (a check tag, a shortened final answer): the same dotted underline the charts draw */
+#report [title], #report .has-tip { cursor: help; text-decoration: underline dotted; text-decoration-color: var(--ink-3); text-underline-offset: 3px; }
 .tipped.name:hover text, .tipped.name:focus-visible text { fill: var(--accent); }
 .lg .cue, .tipped .cue { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 1.5 2; }
 .lg:hover text, .lg:focus-visible text { fill: var(--accent); }
@@ -282,11 +284,13 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 /* Full width on a desktop; on a phone it keeps a readable size and scrolls sideways, as tables do */
 .rc-scroll { overflow-x: auto; min-width: 0; }
 .rc-scroll > svg.rc, .rc-scroll > svg.bc, .rc-scroll > svg.fig { min-width: 470px; }
-/* A multi-model run: one round-chart panel per model, stacked, each headed by its model. */
-.rc-panels { gap: 14px; }
-.rc-panel { display: grid; gap: 4px; min-width: 0; }
-.rc-model, .mname { font-family: var(--f-ui); font-weight: 600; color: var(--ink-2); margin: 0; }
-.rc-model { font-size: 0.9rem; }
+/* A multi-model run: the round chart's panels stack under one legend and axis, each headed by a strip naming its model. */
+.rc .strip rect { fill: color-mix(in srgb, var(--accent) 10%, var(--axes-bg)); stroke: color-mix(in srgb, var(--accent) 30%, var(--rule)); stroke-width: 1; }
+.rc .strip text { font-size: 12.5px; font-weight: 700; fill: var(--ink); }
+/* 95% intervals: a capped whisker over a halo, so it reads across connectors and bands */
+.rc .iv .halo { stroke: var(--axes-bg); stroke-width: 3.5; fill: none; stroke-linecap: round; }
+.rc .iv .wh { stroke: var(--ink-2); stroke-width: 1.2; fill: none; stroke-linecap: round; }
+.mname { font-family: var(--f-ui); font-weight: 600; color: var(--ink-2); margin: 0; }
 /* A claim's dot plot per model: a small model name over each plot. */
 .mplot { display: grid; gap: 2px; }
 .mplot + .mplot { margin-top: 8px; }
@@ -449,26 +453,32 @@ document.querySelectorAll(".claim-body, .test-body").forEach(body => {
   tip.className = "chart-tip";
   tip.hidden = true;
   document.body.append(tip);
-  document.querySelectorAll("svg .lg, svg .tipped").forEach(el => {
+  // HTML text with a title (a check tag, a shortened final answer) gets the
+  // same styled tip; the page's CSS draws its dotted underline.
+  const htmlTips = [...document.querySelectorAll("#report [title]")].filter(el => !el.closest("svg"));
+  [...document.querySelectorAll("svg .lg, svg .tipped"), ...htmlTips].forEach(el => {
     const t = el.querySelector(":scope > title");
-    if (!t) return;
-    const text = t.textContent;
-    t.remove();
-    el.setAttribute("aria-label", text);
-    // A dotted line under a legend key or edit name, as under an abbreviation, says
-    // "hover for more" (SVG text ignores CSS dotted underlines).
-    const label = (el.classList.contains("lg") || el.classList.contains("name")) && el.querySelector("text");
-    if (label) {
+    const inSvg = !!el.closest("svg");
+    if (inSvg && !t) return;
+    const text = inSvg ? t.textContent : el.getAttribute("title");
+    if (inSvg) t.remove(); else { el.removeAttribute("title"); el.classList.add("has-tip"); if (!el.closest("button, a")) el.tabIndex = 0; }
+    el.setAttribute("aria-label", inSvg ? text : `${el.textContent.trim()}: ${text}`);
+    // Any text with a tip is underlined with a dotted line, as an
+    // abbreviation is, to say "hover for more" (SVG text ignores CSS
+    // underlines, so the line is drawn). Bare numbers beside a chart's marks
+    // are part of the mark and stay plain.
+    const words = inSvg ? [...el.querySelectorAll("text")].filter(w => /\p{L}/u.test(w.textContent)) : [];
+    if (words.length) {
       // Measure once the page font has loaded: the fallback font is wider,
       // so a line measured earlier overshoots the text.
-      document.fonts.ready.then(() => {
+      document.fonts.ready.then(() => words.forEach(label => {
         const b = label.getBBox();
         const cue = document.createElementNS("http://www.w3.org/2000/svg", "line");
         cue.setAttribute("class", "cue");
         cue.setAttribute("x1", b.x); cue.setAttribute("x2", b.x + b.width);
         cue.setAttribute("y1", b.y + b.height + 1); cue.setAttribute("y2", b.y + b.height + 1);
         el.append(cue);
-      });
+      }));
     }
     const show = ev => {
       tip.textContent = text;

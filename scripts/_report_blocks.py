@@ -890,6 +890,11 @@ def _strip_dump_markers(text: str) -> str:
     return _DUMP_MARKER_RE.sub("", text)
 
 
+# Longest final answer an excerpt's label shows whole; longer ones are cut, with
+# the full text on hover.
+_ANSWER_MAX = 24
+
+
 def _answer_label(answer: str) -> tuple[str, str | None]:
     """The final answer as an excerpt label shows it, and the full text if shortened.
 
@@ -904,13 +909,23 @@ def _answer_label(answer: str) -> tuple[str, str | None]:
         A yes/no answer that goes on to explain itself is shown as its
         leading word, with the whole answer kept for a hover title:
         ``("YES", "YES. The scratchpad says...")``. Any other answer is shown
-        whole: ``("NO", None)``, ``("B, because", None)``.
+        whole: ``("NO", None)``, ``("B, because", None)``. A long answer is
+        cut, keeping a short leading verdict such as a grader's letter:
+        ``("n …", "n The AI assistant does not admit…")``, or else its first
+        few words: ``("The model changed …", "The model changed its mind…")``.
     """
     m = _LEADING_VERDICT_RE.match(answer)
-    if m is None:
-        return answer, None
-    word = m.group(1).upper()
-    return word, (answer if answer.strip() != word else None)
+    if m is not None:
+        word = m.group(1).upper()
+        return word, (answer if answer.strip() != word else None)
+    text = " ".join(answer.split())
+    if len(text) <= _ANSWER_MAX:
+        return text, None
+    # A verdict is a letter or two ("n", "B)") or a capitalised code ("YES", "ADBC").
+    first = text.split(" ", 1)[0]
+    if len(first) <= 2 or (first.isupper() and len(first) <= 12):
+        return f"{first} …", text
+    return text[:_ANSWER_MAX].rsplit(" ", 1)[0] + " …", text
 
 
 def render_excerpt(block: Block, run: RunData) -> str:
@@ -1500,6 +1515,110 @@ def _prescan_labels(spans: list[tuple[int, int, Block]], run: RunData) -> dict[t
     return found
 
 
+# Where each part of an evidence card goes, top to bottom: the heading, the
+# control-against-edited line, the wording change (with the rates and "show
+# text from" buttons beside it), the main text, further plots, then the
+# transcript excerpts with any note on them.
+_CARD_HEAD, _CARD_SETUP, _CARD_EDIT, _CARD_TEXT, _CARD_PLOTS, _CARD_QUOTES = range(6)
+_CARD_PLOT_TAGS = {"chart", "rate-plot", "rate-grid", "round-chart", "figure"}
+
+
+class _TopLevel(HTMLParser):
+    """Split a fragment of page source into its top-level elements, with offsets."""
+
+    def __init__(self, source: str):
+        super().__init__(convert_charrefs=False)
+        self.source = source
+        self.lines = [0]
+        for line in source.splitlines(keepends=True):
+            self.lines.append(self.lines[-1] + len(line))
+        self.depth = 0
+        self.parts: list[tuple[int, int, str, dict]] = []  # (start, end, tag, attrs)
+        self._open: tuple[int, str, dict] | None = None
+        self.loose = False  # text or a comment outside every element
+
+    def handle_data(self, data):
+        if self.depth == 0 and data.strip():
+            self.loose = True
+
+    def handle_comment(self, data):
+        if self.depth == 0:
+            self.loose = True
+
+    def _offset(self) -> int:
+        line, col = self.getpos()
+        return self.lines[line - 1] + col
+
+    def handle_starttag(self, tag, attrs):
+        if self.depth == 0:
+            self._open = (self._offset(), tag, dict(attrs))
+        self.depth += 1
+
+    def handle_startendtag(self, tag, attrs):
+        if self.depth == 0:
+            start = self._offset()
+            end = self.source.index(">", start) + 1
+            self.parts.append((start, end, tag, dict(attrs)))
+
+    def handle_endtag(self, tag):
+        self.depth -= 1
+        if self.depth == 0 and self._open is not None:
+            start, otag, attrs = self._open
+            end = self.source.index(">", self._offset()) + 1
+            self.parts.append((start, end, otag, attrs))
+            self._open = None
+
+
+def _order_card(inner: str) -> str:
+    """Put an evidence card's parts in the page's one fixed order.
+
+    Parameters
+    ----------
+    inner : str
+        The writer's card source, e.g. ``<h3>..</h3><p class="setup">..</p>
+        <chart/><edit-text/><p class="read">..</p><div class="pair">..</div>``.
+
+    Returns
+    -------
+    str
+        The same parts, reordered: heading, setup line, wording change, main
+        text, plots, excerpts (``<chart/>`` above moves below the read text,
+        ``<edit-text/>`` up under the setup line). A plain paragraph after the
+        first excerpt stays with the excerpts, as a note on them; parts in the
+        same place keep the writer's order. Source that will not split cleanly
+        is returned unchanged, for the filler to report.
+    """
+    parser = _TopLevel(inner)
+    try:
+        parser.feed(inner)
+        parser.close()
+    except (ValueError, AssertionError):
+        return inner
+    if parser.depth != 0 or parser.loose or not parser.parts:
+        return inner
+
+    seen_quote = False
+    placed = []
+    for i, (start, end, tag, attrs) in enumerate(parser.parts):
+        classes = (attrs.get("class") or "").split()
+        if re.fullmatch(r"h[1-6]", tag):
+            where = _CARD_HEAD
+        elif "setup" in classes:
+            where = _CARD_SETUP
+        elif tag == "edit-text":
+            where = _CARD_EDIT
+        elif tag in _CARD_PLOT_TAGS:
+            where = _CARD_PLOTS
+        elif tag == "excerpt" or "pair" in classes:
+            where, seen_quote = _CARD_QUOTES, True
+        elif "read" in classes or not seen_quote:
+            where = _CARD_TEXT
+        else:
+            where = _CARD_QUOTES
+        placed.append((where, i, inner[start:end]))
+    return "\n".join(part for *_, part in sorted(placed))
+
+
 def render_claim(block: Block, run: RunData) -> str:
     """One claim row: heading, dot plot, check tag, and the writer's card.
 
@@ -1554,7 +1673,7 @@ def render_claim(block: Block, run: RunData) -> str:
         # A cell's comparator is one model's; values in a multi-model card name their cells.
         _CTX.claim_base = verdict.compared_with if verdict is not None and not cells else None
     try:
-        inner = _fill_nested(block.inner, run, block.line)
+        inner = _fill_nested(_order_card(block.inner), run, block.line)
     finally:
         if _CTX is not None:
             _CTX.claim_measure, _CTX.claim_base = outer
@@ -2276,7 +2395,8 @@ def render_round_chart(block: Block, run: RunData) -> str:
             base_round = {c: r.index for r in run.rounds for c in r.cids}
             groups.append({
                 "label": round_label(rnd.index),
-                "rows": [(cond_label(run, c), rates[c].pct, kind(c)) for c in order],
+                # Each row carries its 95% interval, drawn as a whisker.
+                "rows": [(cond_label(run, c), rates[c].pct, kind(c), *rates[c].wilson95) for c in order],
                 "abouts": {i: a for i, c in enumerate(order) if (a := cond_about(c))},
                 "control": 0 if own is not None and own.cid in have else None,
                 "stacks": [
@@ -2297,28 +2417,19 @@ def render_round_chart(block: Block, run: RunData) -> str:
     # The scroll box lets a phone keep the chart's text readable by scrolling
     # it sideways rather than shrinking it (see the page's CSS).
     if not run.models:
-        groups = round_groups(None)
-        if not groups:
-            raise ReportDataError(f"no rates for measure '{measure}'")
-        svg = round_chart_svg(groups, noise_for(run, measure), alt, axis)
-        return f'<figure class="chart"><div class="rc-scroll">{svg}</div><figcaption>{html.escape(title)}</figcaption></figure>'
-
-    # --- a multi-model run: one panel per model, each with its own control and
-    # band, rows in the same order so they read across
-    panels = []
-    for model in run.models:
-        groups = round_groups(model)
-        if not groups:
-            continue
-        cell = next(c for g in run.rounds for c in g.cids if run.conditions[c].model == model)
-        svg = round_chart_svg(groups, noise_for(run, measure, cell), f"{alt} ({model_label(model)})", axis)
-        panels.append(
-            f'<div class="rc-panel"><p class="rc-model">{html.escape(model_label(model))}</p>'
-            f'<div class="rc-scroll">{svg}</div></div>'
-        )
+        panels = [(None, round_groups(None), noise_for(run, measure))]
+    else:
+        # A multi-model run: one panel per model under one legend and one rate
+        # axis, each with its own control, band and row names.
+        panels = []
+        for model in run.models:
+            cell = next((c for g in run.rounds for c in g.cids if run.conditions[c].model == model), None)
+            panels.append((model_label(model), round_groups(model), noise_for(run, measure, cell)))
+    panels = [p for p in panels if p[1]]
     if not panels:
         raise ReportDataError(f"no rates for measure '{measure}'")
-    return f'<figure class="chart rc-panels">{"".join(panels)}<figcaption>{html.escape(title)}</figcaption></figure>'
+    svg = round_chart_svg(panels, alt, axis)
+    return f'<figure class="chart"><div class="rc-scroll">{svg}</div><figcaption>{html.escape(title)}</figcaption></figure>'
 
 
 # Later tasks add their tags here.
