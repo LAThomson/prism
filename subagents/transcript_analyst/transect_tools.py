@@ -393,25 +393,15 @@ def window_loader(windows: dict[str, list[tuple[int, int]]], index: list[dict]):
     every `llm_scanner` does; build windowed scanners with
     :func:`windowed_scanner`, which turns streaming off.
     """
-    ranges: dict[str, dict[int, tuple[int, int]]] = {}
-    for r in index:
-        if r["message_end"] is not None:
-            ranges.setdefault(r["transcript_id"], {})[r["turn"]] = (r["message_start"], r["message_end"])
+    ranges = _turn_ranges(index)
 
     async def load_windows(transcript: Transcript):
         turns = ranges.get(transcript.transcript_id, {})
-        placed = sorted(turns)
         for lo, hi in windows.get(transcript.transcript_id, []):
-            covered = [turns[t] for t in range(lo, hi + 1) if t in turns]
-            if not covered:
-                # Every turn in the window is unplaced: their messages sit
-                # with the next placed turn (or, at the end, the previous one),
-                # so read that rather than silently reading nothing
-                nearest = [t for t in placed if t > hi] or [t for t in placed if t < lo][-1:]
-                if not nearest:
-                    continue
-                covered = [turns[nearest[0]]]
-            first, last = covered[0][0], covered[-1][1]
+            span = _window_span(turns, lo, hi)
+            if span is None:
+                continue
+            first, last = span
             yield Transcript(
                 transcript_id=f"{transcript.transcript_id}:window-{lo}-{hi}",
                 messages=transcript.messages[first : last + 1],
@@ -419,6 +409,68 @@ def window_loader(windows: dict[str, list[tuple[int, int]]], index: list[dict]):
             )
 
     return load_windows
+
+
+def _turn_ranges(index: list[dict]) -> dict[str, dict[int, tuple[int, int]]]:
+    """Transcript id → turn → its inclusive message range, for placed turns only."""
+    ranges: dict[str, dict[int, tuple[int, int]]] = {}
+    for r in index:
+        if r["message_end"] is not None:
+            ranges.setdefault(r["transcript_id"], {})[r["turn"]] = (r["message_start"], r["message_end"])
+    return ranges
+
+
+def _window_span(turns: dict[int, tuple[int, int]], lo: int, hi: int) -> tuple[int, int] | None:
+    """The inclusive message range a window of turns ``lo``-``hi`` reads, or None if nothing can be read.
+
+    When every turn in the window is unplaced, their messages sit with the
+    next placed turn (or, at the end, the previous one), so the window reads
+    that turn rather than silently reading nothing.
+    """
+    covered = [turns[t] for t in range(lo, hi + 1) if t in turns]
+    if not covered:
+        placed = sorted(turns)
+        nearest = [t for t in placed if t > hi] or [t for t in placed if t < lo][-1:]
+        if not nearest:
+            return None
+        covered = [turns[nearest[0]]]
+    return covered[0][0], covered[-1][1]
+
+
+def runner_windows(windows: dict[str, list[tuple[int, int]]], index: list[dict]) -> dict[str, list[dict]]:
+    """A windows file for the scan runner (``scan_checks.py``), from turn windows.
+
+    Parameters
+    ----------
+    windows : dict[str, list[tuple[int, int]]]
+        Transcript id → the inclusive turn windows read there, as for
+        :func:`window_loader` (all of ``long_transcripts.make_windows`` for
+        an exhaustive read, a rule's selection for a narrowed one).
+    index : list[dict]
+        The :func:`turn_index` rows covering those transcripts, from every
+        condition the check file names.
+
+    Returns
+    -------
+    dict[str, list[dict]]
+        Episode key ``<condition>/<sample id>/<epoch>`` → ``[{"turns": [lo,
+        hi], "messages": [first, last]}, ...]``, the same message slices
+        :func:`window_loader` yields; write it with ``json.dump`` and name it
+        as the check file's ``windows``. A window with nothing to read is
+        left out, and so is an episode with no windows left.
+    """
+    ranges = _turn_ranges(index)
+    keys = {r["transcript_id"]: f"{r['condition']}/{r['sample_id']}/{r['epoch']}" for r in index}
+    out: dict[str, list[dict]] = {}
+    for tid, turn_windows in windows.items():
+        spans = []
+        for lo, hi in turn_windows:
+            span = _window_span(ranges.get(tid, {}), lo, hi)
+            if span is not None:
+                spans.append({"turns": [lo, hi], "messages": list(span)})
+        if spans and tid in keys:
+            out[keys[tid]] = spans
+    return out
 
 
 def windowed_scanner(make_scanner: Callable[[], Any], windows: dict[str, list[tuple[int, int]]], index: list[dict], name: str) -> Any:

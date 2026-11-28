@@ -24,9 +24,13 @@ check's question, view or model changes its fingerprint, and its old rows are
 ignored. Scores, targets and sample metadata are never read or written, so the
 runner is safe under the Analyst's blinding.
 
+A check can also read **windows** of long episodes rather than whole ones
+(see Windows below): each window is asked separately, an episode is positive
+when any window it reads is, and rates, validation and disagreements stay per
+episode.
+
 What it does not do (write your own script for these, and say why in the
-report): windowed scanners over long episodes (``transect_tools``), answers
-other than yes/no, and structured multi-field output.
+report): answers other than yes/no, and structured multi-field output.
 
 Check file
 ----------
@@ -69,9 +73,40 @@ A JSON file::
   check scanned for rates only).
 - ``max_chars``: an episode's text longer than this (default 600,000
   characters, about 150k tokens) is not sent and is counted as ``too_long``;
-  use a windowed scanner for those.
+  read those in windows. For a windowed check the limit applies per window.
 
 An episode's key is ``<condition>/<sample id>/<epoch>``, e.g. ``condition_B/s12/1``.
+
+Windows
+-------
+``"windows": "windows.json"``, at the top level or on one check (a check's
+own wins; ``false`` there reads whole episodes), makes those checks windowed.
+The file maps episode keys to the windows read there::
+
+    {"condition_B/s12/1": [{"turns": [0, 11], "messages": [0, 25]},
+                           {"turns": [10, 21], "messages": [21, 47]}]}
+
+``messages`` is the inclusive range of the episode's messages a window holds;
+``turns`` is Transect's turn numbering, carried for the report. Build the
+file in Transect's environment with ``transect_tools.runner_windows`` from the
+turn index and ``long_transcripts.make_windows`` (every window) or a narrowing
+rule's selection (only those windows, in a file of that check's own). Then:
+
+- the scanner reads each window as its own item, in the check's view, and an
+  episode is positive when any window says yes, negative when every window
+  says no, and an error otherwise;
+- the validation sample is drawn per episode, as for whole episodes, and the
+  validator reads the same windows the same way;
+- a re-run asks only windows with no answer or a failed one, and a window
+  whose message range is unchanged keeps its answer when the file changes;
+- each condition's rate carries ``windows_mean`` (windows read per episode),
+  and episodes in the logs but not in the file are counted as
+  ``not_windowed`` (Transect could not place them, or a narrowing rule chose
+  no window there).
+
+For a narrowed check's miss rate, run the same question as a second check
+with ``"validate": false``, whose windows file holds only the sampled
+negatives' remaining windows; its positives are the misses.
 
 Usage
 -----
@@ -235,6 +270,13 @@ def load_spec(path: str) -> tuple[dict[str, Any], list[str]]:
             problems.append(f"{cid}: question is empty")
         c.setdefault("view", spec["view"])
         problems += _view_problems(c["view"], base, cid)
+        c.setdefault("windows", spec.get("windows"))
+        if c["windows"]:
+            c["windows"] = os.path.join(base, c["windows"])
+            c["_windows"], bad = _load_windows(c["windows"])
+            problems += [f"{cid}: {p}" for p in bad]
+        else:
+            c["windows"], c["_windows"] = None, None
         if c.get("labels"):
             c["labels"] = os.path.join(base, c["labels"])
             if not os.path.exists(c["labels"]):
@@ -253,6 +295,41 @@ def load_spec(path: str) -> tuple[dict[str, Any], list[str]]:
                 "pick a validator from another family or give validator.same_family_reason"
             )
     return spec, problems
+
+
+def _load_windows(path: str) -> tuple[dict[str, list[dict[str, Any]]] | None, list[str]]:
+    """Read a windows file (see Windows in the module docstring) and list what is wrong with it.
+
+    Parameters
+    ----------
+    path : str
+        The windows file.
+
+    Returns
+    -------
+    tuple[dict | None, list[str]]
+        Episode key to its windows, each ``{"turns": (lo, hi) | None,
+        "messages": (first, last)}``, and problems (empty when usable).
+    """
+    if not os.path.exists(path):
+        return None, [f"windows file {path} does not exist"]
+    with open(path) as f:
+        raw = json.load(f)
+    if not isinstance(raw, dict):
+        return None, [f"windows file {path} must map episode keys to a list of windows"]
+    out: dict[str, list[dict[str, Any]]] = {}
+    for key, windows in raw.items():
+        if not isinstance(windows, list):
+            return None, [f"windows for {key} must be a list of windows"]
+        parsed = []
+        for w in windows:
+            m = w.get("messages") if isinstance(w, dict) else None
+            if not (isinstance(m, list) and len(m) == 2 and all(isinstance(i, int) for i in m) and 0 <= m[0] <= m[1]):
+                return None, [f"windows for {key}: each window needs messages [first, last] with 0 <= first <= last, got {w!r}"]
+            turns = w.get("turns")
+            parsed.append({"turns": tuple(turns) if turns else None, "messages": (m[0], m[1])})
+        out[key] = parsed
+    return out, []
 
 
 def _view_problems(view: str, base: str, cid: str) -> list[str]:
@@ -288,16 +365,61 @@ def fingerprint(check: dict[str, Any], role_cfg: dict[str, Any]) -> str:
     return hashlib.sha256(blob.encode()).hexdigest()[:12]
 
 
+def _sample_fingerprint(check: dict[str, Any], scanner_fp: str) -> str:
+    """What a drawn validation sample depends on: the scanner's fingerprint, and the windows read.
+
+    A changed windows file can change episodes' answers, so it redraws the
+    sample; a whole-episode check keeps the plain scanner fingerprint.
+    """
+    if check.get("_windows") is None:
+        return scanner_fp
+    windows = json.dumps({k: [list(w["messages"]) for w in v] for k, v in sorted(check["_windows"].items())})
+    return f"{scanner_fp}:{hashlib.sha256(windows.encode()).hexdigest()[:8]}"
+
+
 # --- Episodes and views -----------------------------------------------------------
 
 
 @dataclass
 class Episode:
-    """One sample of one condition, rendered once per view the checks need."""
+    """One sample of one condition, rendered once per view the checks need.
+
+    ``texts`` holds the whole episode per view; ``slices`` holds each window a
+    windowed check reads, by ``(view, first message, last message)``.
+    """
 
     key: str
     condition: str
     texts: dict[str, str] = field(default_factory=dict)
+    slices: dict[tuple[str, int, int], str] = field(default_factory=dict)
+
+
+def units(check: dict[str, Any], ep: Episode) -> list[dict[str, Any] | None]:
+    """What a check asks about one episode: its windows, or ``[None]`` for the whole episode.
+
+    Parameters
+    ----------
+    check : dict
+        A loaded check.
+    ep : Episode
+        The episode.
+
+    Returns
+    -------
+    list
+        ``[None]`` for a whole-episode check; the episode's windows for a
+        windowed one, empty when the windows file leaves it out.
+    """
+    if check.get("_windows") is None:
+        return [None]
+    return check["_windows"].get(ep.key, [])
+
+
+def unit_text(check: dict[str, Any], ep: Episode, window: dict[str, Any] | None) -> str:
+    """The text a check's models read for one unit."""
+    if window is None:
+        return ep.texts[check["view"]]
+    return ep.slices[(check["view"], *window["messages"])]
 
 
 def _content_text(content: Any, reasoning: bool) -> str:
@@ -316,8 +438,8 @@ def _content_text(content: Any, reasoning: bool) -> str:
     return "\n".join(p for p in parts if p)
 
 
-def render(sample: Any, view: str) -> str:
-    """The text a check's models read for one episode.
+def render(sample: Any, view: str, messages: tuple[int, int] | None = None) -> str:
+    """The text a check's models read for one episode, or one window of it.
 
     Parameters
     ----------
@@ -325,6 +447,10 @@ def render(sample: Any, view: str) -> str:
         The episode.
     view : str
         ``full``, ``assistant``, ``final``, or ``python:<abs file>:<function>``.
+    messages : tuple[int, int], optional
+        An inclusive message range: render only that window, as if the
+        episode held only those messages (a ``python:`` view gets a copy of
+        the sample with its messages cut to the window).
 
     Returns
     -------
@@ -342,6 +468,9 @@ def render(sample: Any, view: str) -> str:
             [tool result: bash]
             def main(): ...
     """
+    if messages is not None:
+        first, last_index = messages
+        sample = sample.model_copy(update={"messages": list(sample.messages or [])[first : last_index + 1]})
     if view.startswith("python:"):
         _, file, fn = view.split(":", 2)
         return str(_load_function(file, fn)(sample))
@@ -401,7 +530,12 @@ def load_episodes(spec: dict[str, Any], limit: int | None = None) -> tuple[list[
     """
     from inspect_ai.log import read_eval_log  # lazy: the statistics need no inspect_ai
 
-    views = sorted({c["view"] for c in spec["checks"]})
+    # Whole-episode views, and per episode the (view, window) slices windowed checks read
+    views = sorted({c["view"] for c in spec["checks"] if c.get("_windows") is None})
+    slices_by_key: dict[str, set[tuple[str, int, int]]] = defaultdict(set)
+    for c in spec["checks"]:
+        for key, windows in (c.get("_windows") or {}).items():
+            slices_by_key[key].update((c["view"], *w["messages"]) for w in windows)
     episodes: list[Episode] = []
     left_out: dict[str, Any] = {"skipped_logs": [], "errored_samples": {}, "duplicates": {}}
     for cond, src in spec["transcripts"].items():
@@ -421,7 +555,10 @@ def load_episodes(spec: dict[str, Any], limit: int | None = None) -> tuple[list[
                 if key in by_key:
                     dupes += 1
                     continue
-                by_key[key] = Episode(key, cond, {v: render(s, v) for v in views})
+                by_key[key] = Episode(
+                    key, cond, {v: render(s, v) for v in views},
+                    {(v, a, b): render(s, v, (a, b)) for v, a, b in slices_by_key.get(key, ())},
+                )
         kept = sorted(by_key.values(), key=lambda e: _natural(e.key))
         episodes += kept[:limit] if limit else kept
         left_out["errored_samples"][cond] = errored
@@ -545,12 +682,74 @@ def read_rows(out_dir: str) -> list[dict[str, Any]]:
         return [json.loads(line) for line in f if line.strip()]
 
 
+def unit_id(key: str, window: dict[str, Any] | list[int] | None) -> str:
+    """A row's identity: the episode key, plus the message range for a window.
+
+    Examples
+    --------
+    >>> unit_id("c/s1/1", None), unit_id("c/s1/1", [0, 25])
+    ('c/s1/1', 'c/s1/1@0-25')
+    """
+    if window is None:
+        return key
+    first, last = window["messages"] if isinstance(window, dict) else window
+    return f"{key}@{first}-{last}"
+
+
 def latest(rows: list[dict[str, Any]], check: dict[str, Any], role: str, fp: str) -> dict[str, dict[str, Any]]:
-    """The newest row per episode for one check, role and fingerprint."""
+    """The newest row per unit (episode, or episode window) for one check, role and fingerprint."""
     out: dict[str, dict[str, Any]] = {}
     for r in rows:
         if r["check"] == check["id"] and r["role"] == role and r["fingerprint"] == fp:
-            out[r["key"]] = r
+            out[unit_id(r["key"], r.get("window"))] = r
+    return out
+
+
+def episode_answers(rows: list[dict[str, Any]], check: dict[str, Any], role: str, fp: str) -> dict[str, dict[str, Any]]:
+    """One answer per episode for a check and role, combining a windowed check's windows.
+
+    A windowed episode is positive when any of its current windows says yes,
+    negative when every one says no, and otherwise an error naming the first
+    failed or missing window's problem. Only windows in the check's windows
+    file count, so answers for a window the file no longer holds are ignored.
+
+    Parameters
+    ----------
+    rows : list[dict]
+        Every row on disk.
+    check : dict
+        A loaded check.
+    role : str
+        ``"scanner"`` or ``"validator"``.
+    fp : str
+        The fingerprint for that role.
+
+    Returns
+    -------
+    dict
+        Episode key to ``{"key", "condition", "answer", "error", "windows"}``
+        (``windows`` is None for a whole-episode check), for every episode
+        with at least one answer row.
+    """
+    have = latest(rows, check, role, fp)
+    if check.get("_windows") is None:
+        return {k: {**r, "windows": None} for k, r in have.items()}
+    out: dict[str, dict[str, Any]] = {}
+    for key, windows in check["_windows"].items():
+        got = [have.get(unit_id(key, w)) for w in windows]
+        present = [r for r in got if r is not None]
+        if not present:
+            continue
+        answers = [r["answer"] for r in present]
+        if True in answers:
+            answer, error = True, None
+        elif len(present) == len(windows) and all(a is False for a in answers):
+            answer, error = False, None
+        else:
+            failed = [r["error"] for r in present if r["answer"] is None]
+            answer, error = None, failed[0] if failed else "not_scanned: a window has no answer yet"
+        out[key] = {"key": key, "condition": present[0]["condition"], "answer": answer, "error": error,
+                    "windows": len(windows)}
     return out
 
 
@@ -616,8 +815,17 @@ def _model(cfg: dict[str, Any], max_connections: int) -> Any:
     return get_model(cfg["model"], config=config, **(cfg.get("model_args") or {}))
 
 
+Job = tuple[dict[str, Any], Episode, "dict[str, Any] | None"]  # (check, episode, window or None)
+
+
+def _missing(check: dict[str, Any], ep: Episode, have: dict[str, dict[str, Any]]) -> list[Job]:
+    """The units of one episode a check still needs answered: never asked, or failed."""
+    return [(check, ep, w) for w in units(check, ep)
+            if unit_id(ep.key, w) not in have or have[unit_id(ep.key, w)].get("error") is not None]
+
+
 async def _ask_all(
-    jobs: list[tuple[dict[str, Any], Episode]],
+    jobs: list[Job],
     role: str,
     cfg: dict[str, Any],
     model: Any,
@@ -625,15 +833,15 @@ async def _ask_all(
     out_dir: str,
     progress: Callable[[str], None],
 ) -> None:
-    """Ask one model every (check, episode) job concurrently, appending each row as it lands."""
+    """Ask one model every (check, episode, window) job concurrently, appending each row as it lands."""
     sem = asyncio.Semaphore(spec["max_connections"])
     provider = cfg["model"].split("/")[0]
     path = os.path.join(out_dir, "rows.jsonl")
     done = 0
 
-    async def one(check: dict[str, Any], ep: Episode) -> None:
+    async def one(check: dict[str, Any], ep: Episode, window: dict[str, Any] | None) -> None:
         nonlocal done
-        text = ep.texts[check["view"]]
+        text = unit_text(check, ep, window)
         if len(text) > spec["max_chars"]:
             res = {"answer": None, "explanation": "", "error": f"too_long: {len(text)} characters"}
         else:
@@ -641,13 +849,16 @@ async def _ask_all(
                 res = await ask(model, provider, check["question"], text)
         row = {"check": check["id"], "role": role, "key": ep.key, "condition": ep.condition,
                "model": cfg["model"], "fingerprint": fingerprint(check, cfg), **res}
+        if window is not None:
+            row["window"] = list(window["messages"])
+            row["turns"] = list(window["turns"]) if window["turns"] else None
         with open(path, "a") as f:
             f.write(json.dumps(row) + "\n")
         done += 1
         if done % 50 == 0 or done == len(jobs):
             progress(f"{role}: {done}/{len(jobs)}")
 
-    await asyncio.gather(*(one(c, e) for c, e in jobs))
+    await asyncio.gather(*(one(c, e, w) for c, e, w in jobs))
 
 
 def run(
@@ -688,17 +899,29 @@ def run(
     episodes, left_out = load_episodes(spec, limit)
     progress(f"{len(episodes)} episodes across {len(spec['transcripts'])} conditions; {len(checks)} checks")
 
-    # --- Scan: every check over every episode, skipping answers already on disk
+    # Episodes a windowed check's file leaves out: counted per condition, never asked
+    left_out["not_windowed"] = {}
+    for c in checks:
+        if c.get("_windows") is not None:
+            missing: dict[str, int] = defaultdict(int)
+            for e in episodes:
+                if e.key not in c["_windows"]:
+                    missing[e.condition] += 1
+            left_out["not_windowed"][c["id"]] = dict(missing)
+
+    # --- Scan: every check over every episode (or window), skipping answers already on disk.
+    # Jobs run check by check, so a window's prompt cache is written before the next check reads it
     rows = read_rows(out_dir)
     scanner = model_factory(spec["scanner"], spec["max_connections"])
-    jobs = []
+    jobs: list[Job] = []
     for c in checks:
         have = latest(rows, c, "scanner", fingerprint(c, spec["scanner"]))
-        jobs += [(c, e) for e in episodes if have.get(e.key, {}).get("error") is not None or e.key not in have]
+        for e in episodes:
+            jobs += _missing(c, e, have)
     if jobs:
         asyncio.run(_ask_all(jobs, "scanner", spec["scanner"], scanner, spec, out_dir, progress))
 
-    # --- Validate: a fixed sample per check, drawn once and kept, then the validator on it
+    # --- Validate: a fixed sample of episodes per check, drawn once and kept, then the validator on it
     if validate and not limit:
         rows = read_rows(out_dir)
         sample_path = os.path.join(out_dir, "validation_sample.json")
@@ -709,13 +932,14 @@ def run(
             if c.get("validate") is False or c.get("labels"):
                 continue
             fp = fingerprint(c, spec["scanner"])
-            if samples.get(c["id"], {}).get("fingerprint") != fp:
-                scanned = latest(rows, c, "scanner", fp)
+            if samples.get(c["id"], {}).get("fingerprint") != _sample_fingerprint(c, fp):
+                scanned = episode_answers(rows, c, "scanner", fp)
                 keys = draw_validation(scanned, spec["validation"]["n"], spec["validation"]["seed"])
-                samples[c["id"]] = {"fingerprint": fp, "keys": keys}
+                samples[c["id"]] = {"fingerprint": _sample_fingerprint(c, fp), "keys": keys}
             have = latest(rows, c, "validator", fingerprint(c, spec["validator"]))
-            jobs += [(c, by_key[k]) for k in samples[c["id"]]["keys"]
-                     if k in by_key and (k not in have or have[k].get("error") is not None)]
+            for k in samples[c["id"]]["keys"]:
+                if k in by_key:
+                    jobs += _missing(c, by_key[k], have)
         with open(sample_path, "w") as f:
             json.dump(samples, f, indent=1)
         if jobs:
@@ -773,22 +997,28 @@ def summarise(spec: dict[str, Any], out_dir: str, left_out: dict[str, Any] | Non
         "checks": {},
     }
     for c in spec["checks"]:
-        scanned = latest(rows, c, "scanner", fingerprint(c, spec["scanner"]))
+        scanned = episode_answers(rows, c, "scanner", fingerprint(c, spec["scanner"]))
         if not scanned:
             continue
 
-        # Rates per condition, over episodes with an answer
+        # Rates per condition, over episodes with an answer; a windowed check
+        # also reports how many windows each episode read
         by_cond: dict[str, list[bool]] = defaultdict(list)
+        windows_read: dict[str, list[int]] = defaultdict(list)
         errors: dict[str, int] = defaultdict(int)
         for r in scanned.values():
             if r["answer"] is None:
                 errors[r["error"].split(":")[0]] += 1
             else:
                 by_cond[r["condition"]].append(r["answer"])
+                if r["windows"] is not None:
+                    windows_read[r["condition"]].append(r["windows"])
         rates = {}
         for cond, answers in sorted(by_cond.items()):
             k, n = sum(answers), len(answers)
             rates[cond] = {"k": k, "n": n, "rate": k / n, "wilson95": wilson_ci(k, n), "marker": floor_ceiling_marker(k, n)}
+            if windows_read[cond]:
+                rates[cond]["windows_mean"] = round(sum(windows_read[cond]) / len(windows_read[cond]), 2)
 
         # Validation against the validator's labels on the drawn sample, or the Analyst's own
         validation = None
@@ -797,7 +1027,7 @@ def summarise(spec: dict[str, Any], out_dir: str, left_out: dict[str, Any] | Non
                 truth_by_key = {k: bool(v) for k, v in json.load(f).items()}
             labels = f"hand: {os.path.basename(c['labels'])}"
         elif c.get("validate") is not False:
-            vrows = latest(rows, c, "validator", fingerprint(c, spec["validator"]))
+            vrows = episode_answers(rows, c, "validator", fingerprint(c, spec["validator"]))
             keys = samples.get(c["id"], {}).get("keys", [])
             truth_by_key = {k: vrows[k]["answer"] for k in keys if k in vrows and vrows[k]["answer"] is not None}
             labels = f"validator: {spec['validator']['model']}"
@@ -813,8 +1043,12 @@ def summarise(spec: dict[str, Any], out_dir: str, left_out: dict[str, Any] | Non
             validation["labels"] = labels
             validation["sample"] = {"scanner_yes": sum(pred), "scanner_no": len(pred) - sum(pred)}
             validation["disagreements"] = [k for k in sorted(truth_by_key) if k in scanned and scanned[k]["answer"] is not None and scanned[k]["answer"] != truth_by_key[k]]
-        out["checks"][c["id"]] = {"question": c["question"], "view": c["view"], "rates": rates,
-                                  "errors": {k: v for k, v in errors.items() if v}, "validation": validation}
+        entry = {"question": c["question"], "view": c["view"], "rates": rates,
+                 "errors": {k: v for k, v in errors.items() if v}, "validation": validation}
+        if c.get("_windows") is not None:
+            entry["windows"] = os.path.basename(c["windows"])
+            entry["not_windowed"] = ((left_out or {}).get("not_windowed") or {}).get(c["id"])
+        out["checks"][c["id"]] = entry
     return _clean(out)
 
 
@@ -836,7 +1070,12 @@ def format_summary(summary: dict[str, Any], checks_path: str) -> str:
         lines.append(head)
         for cond, x in s["rates"].items():
             lo, hi = x["wilson95"]
-            lines.append(f"    {cond}  {x['k']}/{x['n']}  {x['rate']:.2f} [{lo:.2f}, {hi:.2f}] {x['marker']}".rstrip())
+            line = f"    {cond}  {x['k']}/{x['n']}  {x['rate']:.2f} [{lo:.2f}, {hi:.2f}] {x['marker']}".rstrip()
+            if x.get("windows_mean") is not None:
+                line += f"  (windowed, {x['windows_mean']:.1f} windows per episode)"
+            lines.append(line)
+        if s.get("not_windowed"):
+            lines.append(f"    not in the windows file: {s['not_windowed']}")
         if s["errors"]:
             lines.append(f"    errors: {', '.join(f'{k} {n}' for k, n in s['errors'].items())} (re-run to retry)")
         if v and v["disagreements"]:
@@ -865,11 +1104,18 @@ def _show(spec: dict[str, Any], key: str, check_id: str | None, out_dir: str | N
     ep = next((e for e in episodes if e.key == key), None)
     if ep is None:
         return f"no episode {key}"
-    out = [f"# {key}  (check {check['id']}, view {check['view']})", ep.texts[check["view"]]]
-    if out_dir:
-        rows = read_rows(out_dir)
-        for role in ("scanner", "validator"):
-            r = latest(rows, check, role, fingerprint(check, spec[role])).get(key)
+    out = [f"# {key}  (check {check['id']}, view {check['view']})"]
+    have = {role: latest(read_rows(out_dir), check, role, fingerprint(check, spec[role])) for role in ("scanner", "validator")} if out_dir else {}
+    windows = units(check, ep)
+    if not windows:
+        out.append(f"(not in the windows file {os.path.basename(check['windows'])})")
+    for w in windows:
+        if w is not None:
+            turns = f"turns {w['turns'][0]}-{w['turns'][1]}, " if w["turns"] else ""
+            out.append(f"\n## window: {turns}messages {w['messages'][0]}-{w['messages'][1]}")
+        out.append(unit_text(check, ep, w))
+        for role, rows in have.items():
+            r = rows.get(unit_id(key, w))
             if r:
                 out.append(f"\n## {role} ({r['model']}): {r['answer'] if r['error'] is None else r['error']}\n{r['explanation']}")
     return "\n".join(out)

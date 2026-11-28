@@ -171,6 +171,118 @@ def test_rows_carry_no_scores_or_metadata(tmp_path, logs):
     assert keys == {"check", "role", "key", "condition", "model", "fingerprint", "answer", "explanation", "error"}
 
 
+# --- Windowed checks ---------------------------------------------------------------------
+# Each fixture episode is two messages: the task (message 0, carrying MARK when
+# marked) and mockllm's reply (message 1). Two one-message windows per episode
+# put the mark in the first window only.
+
+
+def _windows(tmp_path, ranges=((0, 0), (1, 1)), drop=(), name="windows.json"):
+    """A windows file covering every fixture episode with the given message ranges."""
+    windows = {
+        f"{c}/{c[-1]}{i}/1": [{"turns": [n, n], "messages": list(r)} for n, r in enumerate(ranges)]
+        for c in MARKED for i in range(N_PER_COND)
+    }
+    for key in drop:
+        del windows[key]
+    (tmp_path / name).write_text(json.dumps(windows))
+    return name
+
+
+def test_a_windowed_check_asks_each_window_and_counts_each_episode_once(tmp_path, logs):
+    spec, path = _spec(tmp_path, logs, windows=_windows(tmp_path))
+    scanner, validator = FakeModel(), FakeModel(flip={"3"})
+    summary = sc.run(spec, str(tmp_path / "out"), model_factory=_factory(scanner, validator), progress=_quiet)
+    k1 = summary["checks"]["K1"]
+    # An episode is positive when any window is; rates stay per episode
+    assert {c: (r["k"], r["n"]) for c, r in k1["rates"].items()} == {"cond_a": (6, 30), "cond_b": (18, 30)}
+    assert all(r["windows_mean"] == 2.0 for r in k1["rates"].values())
+    assert scanner.calls == 120
+    # Validation is drawn per episode, and the validator reads the same windows
+    v = k1["validation"]
+    assert v["n"] == 50 and v["sample"] == {"scanner_yes": 24, "scanner_no": 26}
+    assert validator.calls == 100
+    assert v["disagreements"] == ["cond_a/a3/1", "cond_b/b3/1"]
+    rows = sc.read_rows(str(tmp_path / "out"))
+    assert {tuple(r["window"]) for r in rows} == {(0, 0), (1, 1)} and {tuple(r["turns"]) for r in rows} == {(0, 0), (1, 1)}
+    assert "windowed, 2.0 windows per episode" in sc.format_summary(summary, path)
+
+
+def test_a_check_reads_only_the_windows_its_own_file_names(tmp_path, logs):
+    # A narrowed check: only the reply, never the marked task, and one episode left out
+    narrowed = _windows(tmp_path, ranges=((1, 1),), drop=["cond_a/a0/1"], name="narrowed.json")
+    checks = [{"id": "K1", "question": "Marked?"}, {"id": "N1", "question": "Marked?", "windows": narrowed}]
+    spec, _ = _spec(tmp_path, logs, checks)
+    scanner = FakeModel()
+    summary = sc.run(spec, str(tmp_path / "out"), validate=False, model_factory=_factory(scanner, FakeModel()), progress=_quiet)
+    assert scanner.calls == 60 + 59  # K1 reads whole episodes; N1 one window each
+    n1 = summary["checks"]["N1"]
+    assert {c: (r["k"], r["n"]) for c, r in n1["rates"].items()} == {"cond_a": (0, 29), "cond_b": (0, 30)}
+    assert n1["not_windowed"] == {"cond_a": 1}
+    assert summary["checks"]["K1"]["rates"]["cond_b"]["k"] == 18 and "windows_mean" not in summary["checks"]["K1"]["rates"]["cond_b"]
+
+
+def test_a_rerun_of_a_windowed_check_retries_only_the_failed_window(tmp_path, logs):
+    spec, _ = _spec(tmp_path, logs, windows=_windows(tmp_path))
+    out = str(tmp_path / "out")
+    flaky = FakeModel(fail_first={"task 7"})
+    first = sc.run(spec, out, validate=False, model_factory=_factory(flaky, FakeModel()), progress=_quiet)
+    # The failed window was the task, so its episode has no answer yet
+    assert flaky.calls == 120 and first["checks"]["K1"]["errors"] == {"call failed": 1}
+    retry = FakeModel()
+    second = sc.run(spec, out, validate=False, model_factory=_factory(retry, FakeModel()), progress=_quiet)
+    assert retry.calls == 1 and second["checks"]["K1"]["errors"] == {}
+    assert sum(r["n"] for r in second["checks"]["K1"]["rates"].values()) == 60
+
+
+def test_a_yes_in_one_window_stands_even_when_another_window_failed(tmp_path, logs):
+    spec, _ = _spec(tmp_path, logs, windows=_windows(tmp_path))
+    # The reply window of every episode fails; marked episodes still count as yes
+    class FailReplies(FakeModel):
+        async def generate(self, messages):
+            if "[assistant]" in messages[0].content:
+                raise RuntimeError("rate limited")
+            return await super().generate(messages)
+
+    summary = sc.run(spec, str(tmp_path / "out"), validate=False, model_factory=_factory(FailReplies(), FakeModel()), progress=_quiet)
+    k1 = summary["checks"]["K1"]
+    assert {c: (r["k"], r["n"]) for c, r in k1["rates"].items()} == {"cond_a": (6, 6), "cond_b": (18, 18)}
+    assert k1["errors"] == {"call failed": 36}
+
+
+def test_show_prints_each_window_with_its_answers(tmp_path, logs):
+    spec, _ = _spec(tmp_path, logs, windows=_windows(tmp_path))
+    out = str(tmp_path / "out")
+    sc.run(spec, out, validate=False, model_factory=_factory(FakeModel(), FakeModel()), progress=_quiet)
+    shown = sc._show(spec, "cond_a/a0/1", "K1", out)
+    assert "## window: turns 0-0, messages 0-0" in shown and "## window: turns 1-1, messages 1-1" in shown
+    assert shown.index("MARK task 0") < shown.index("## window: turns 1-1")
+    assert shown.count("## scanner (") == 2
+
+
+@pytest.mark.parametrize(
+    "windows, needle",
+    [
+        ("missing.json", "does not exist"),
+        ({"cond_a/a0/1": [{"turns": [0, 0], "messages": [3, 1]}]}, "messages"),
+        ({"cond_a/a0/1": "all"}, "list of windows"),
+    ],
+)
+def test_a_bad_windows_file_is_refused(tmp_path, logs, windows, needle):
+    if not isinstance(windows, str):
+        (tmp_path / "w.json").write_text(json.dumps(windows))
+        windows = "w.json"
+    spec = {
+        "transcripts": {"cond_a": str(logs / "cond_a")},
+        "scanner": {"model": "anthropic/claude-haiku-5-5"},
+        "validator": {"model": "openai/gpt-6.1-terra"},
+        "checks": [{"id": "K1", "question": "Marked?", "windows": windows}],
+    }
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps(spec))
+    assert any(needle in p for p in sc.load_spec(str(path))[1])
+
+
 # --- The check file ----------------------------------------------------------------------
 
 

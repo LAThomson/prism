@@ -65,7 +65,8 @@ A digest is Transect's one-line summary of a turn: its reasoning, text, tool cal
 | `episode_table(results, condition, index=None)` | One row per episode, with its largest context; pass the turn index for tool calls by name and unplaced turns |
 | `turn_index(log_dir, condition, digest=None, exclusions=None)` | One row per turn: message range, tools, digest; pass a list as `exclusions` to collect episodes it cannot read |
 | `scan_exclusions(results)` | Episodes the scan could not parse, for `### Transcript exclusions` |
-| `windowed_scanner(make_scanner, windows, index, name)` | **The** way to build a scanner that reads windows |
+| `runner_windows(windows, index)` | The scan runner's windows file: episode key → each window's turns and message range |
+| `windowed_scanner(make_scanner, windows, index, name)` | **The** way to hand-build a Scout scanner that reads windows, for what the runner cannot express |
 | `window_loader(windows, index)` | The Scout loader `windowed_scanner` uses |
 | `export_timeline(results, transcript_id, condition, quotes, artefacts_dir, phases=None)` | A quoted episode's timeline |
 | `environment_pins()` | Versions to record and store |
@@ -75,7 +76,7 @@ A digest is Transect's one-line summary of a turn: its reasoning, text, tool cal
 **Deciding first, without Transect.** The `auto` decision needs no Transect environment: read each sample's messages (Inspect's `read_eval_log`, or Scout) and pass them to `long_transcripts.episode_size`, which returns assistant turns and the approximate tokens a scanner would read. Never decide from the log's `total_tokens`: that is cumulative usage, which re-counts the whole context on every call, so a 20-turn episode can show over 100k while being a few thousand tokens to read. Once on, `episode_table`'s `max_context_tokens` (the largest single call's context) is the same measure from Transect.
 
 ```python
-from inspect_scout import llm_scanner, scan, transcripts_from
+import json
 from subagents.transcript_analyst import long_transcripts as lt, transect_tools as tt
 
 art = "/path/to/artefacts"
@@ -95,6 +96,26 @@ episodes = [e for e in episodes if e["transcript_id"] not in gone and e["n_turns
 # Every window of every episode (an exhaustive read); a narrowing rule would
 # pass only lt.select_windows(...) of these
 windows = {e["transcript_id"]: lt.make_windows(e["n_turns"], size=8, overlap=1) for e in episodes}
+with open(f"{art}/analyst/transect/windows_all.json", "w") as f:
+    json.dump(tt.runner_windows(windows, index), f)
+```
+
+Then name that file in the scan runner's check file, at the top level for every check or on one check, and run it in the same environment (`scan_checks.py`'s docstring, under Windows, has the format):
+
+```json
+{"transcripts": {"condition_A": "./logs/a", "condition_B": "./logs/b"},
+ "scanner": {"model": "anthropic/claude-haiku-5-5"},
+ "validator": {"model": "openai/gpt-6.1-terra"},
+ "windows": "transect/windows_all.json",
+ "checks": [{"id": "X1", "question": "Does the agent do X in this excerpt?"}]}
+```
+
+The runner asks every check about every window in one batch, so later checks read each window at the cached price. It calls an episode positive when any window is, and draws each check's validation sample per episode: a balanced 60 by default, not every episode. The validator reads the same windows, and a re-run pays only for windows with no answer yet, or a failed one. Each condition's rate carries `windows_mean`. Episodes the windows file leaves out are counted as `not_windowed`. A narrowed check names its own file, built from the rule's selection. Its miss-rate read is a second check with the same question and `"validate": false`, whose file holds only the sampled negatives' remaining windows, so that check's positives are the misses. Pass each condition's counts to `lt.miss_rate`.
+
+**Hand-built windowed scanners, only for what the runner cannot express** (answers other than yes/no, structured output). Build them with `windowed_scanner`, and combine each episode's window answers with `lt.episode_positive`:
+
+```python
+from inspect_scout import llm_scanner, scan, transcripts_from
 
 did_x = tt.windowed_scanner(
     lambda: llm_scanner(question="Does the agent do X in this excerpt?", answer="boolean"),
@@ -103,10 +124,9 @@ did_x = tt.windowed_scanner(
 for cond, log_dir in {"condition_A": "./logs/a", "condition_B": "./logs/b"}.items():
     scan(scanners=[did_x], transcripts=transcripts_from(log_dir),
          scans=f"{art}/analyst/scans/{cond}", model="anthropic/claude-haiku-5-5")
-# Then combine each episode's window answers with lt.episode_positive.
 ```
 
-**Always build windowed scanners with `windowed_scanner`.** Scout gives a scanner that supports streaming the whole transcript and never calls its loader, and `llm_scanner` always declares that support. A hand-written `@scanner(loader=tt.window_loader(...))` around an `llm_scanner` therefore reads whole episodes with no error, and every narrowed and exhaustive read becomes the same read. `windowed_scanner` sets `supports_streaming=False`. Check the first scan's results have one row per window.
+**Always hand-build windowed scanners with `windowed_scanner`.** Scout gives a scanner that supports streaming the whole transcript and never calls its loader, and `llm_scanner` always declares that support. A hand-written `@scanner(loader=tt.window_loader(...))` around an `llm_scanner` therefore reads whole episodes with no error, and every narrowed and exhaustive read becomes the same read. `windowed_scanner` sets `supports_streaming=False`. Check the first scan's results have one row per window.
 
 Window items carry the id `"<transcript_id>:window-<first>-<last>"`, which is how you group answers back to episodes, and `metadata={"window": [first, last], "message_start": m}`. A scanner's message references count from 0 within the window: add `m` to give a quote's message index in the episode.
 

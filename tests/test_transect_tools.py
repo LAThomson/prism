@@ -33,6 +33,7 @@ from subagents.transcript_analyst.transect_tools import (  # noqa: E402
     environment_pins,
     episode_table,
     export_timeline,
+    runner_windows,
     scan_exclusions,
     structural_scan,
     turn_index,
@@ -145,6 +146,44 @@ def test_window_loader_yields_message_slices(long_logs):
     assert first.transcript_id == f"{tid}:window-0-1"
     # turn 60: the last tool result, then the final answer
     assert [m.role for m in last.messages] == ["tool", "assistant"]
+
+
+def test_runner_windows_cut_the_same_messages_from_the_eval_log(long_logs):
+    # The scan runner slices EvalSample.messages; Scout's loader slices its own
+    # transcript's messages. The two must be the same messages.
+    from inspect_ai.log import read_eval_log
+
+    from subagents.transcript_analyst.forensic_checks import inspect_log_files
+
+    log_dir = str(long_logs / "cond_a")
+    idx = turn_index(log_dir, "cond_a")
+    tid = next(r["transcript_id"] for r in idx if r["sample_id"] == "s1")
+    file = runner_windows({tid: [(0, 1), (60, 60)]}, idx)
+    assert list(file) == ["cond_a/s1/1"]
+    first, last = file["cond_a/s1/1"]
+    assert first == {"turns": [0, 1], "messages": [0, 3]}
+    assert last["turns"] == [60, 60] and last["messages"][1] == 2 * N_TOOL_TURNS + 1
+
+    load = window_loader({tid: [(0, 1), (60, 60)]}, idx)
+
+    async def scout_windows():
+        async with transcripts_from(log_dir).reader() as reader:
+            async for info in reader.index():
+                if info.transcript_id == tid:
+                    t = await reader.read(info, TranscriptContent(messages="all"))
+                    return [item async for item in load(t)]
+
+    (log_file,) = inspect_log_files(log_dir)
+    sample = next(s for s in read_eval_log(log_file).samples if s.id == "s1")
+    for w, item in zip(file["cond_a/s1/1"], asyncio.run(scout_windows())):
+        a, b = w["messages"]
+        assert [m.id for m in sample.messages[a : b + 1]] == [m.id for m in item.messages]
+
+
+def test_runner_windows_leave_out_episodes_with_nothing_to_read(long_logs):
+    idx = turn_index(str(long_logs / "cond_a"), "cond_a")
+    assert runner_windows({"no-such-transcript": [(0, 3)]}, idx) == {}
+    assert runner_windows({}, idx) == {}
 
 
 # --- Exclusions ---------------------------------------------------------------

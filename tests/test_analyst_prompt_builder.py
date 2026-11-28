@@ -345,6 +345,14 @@ def test_windowed_scans_are_built_with_the_streaming_safe_helper():
     assert "windowed_scanner" in LONG_TRANSCRIPTS_SECTION
 
 
+def test_windowed_yes_no_scans_go_through_the_scan_runner():
+    ref = (Path(__file__).resolve().parent.parent / ".claude" / "docs" / "references" / "transect_reference.md").read_text()
+    assert "runner_windows(" in ref and "scan_checks.py" in ref
+    assert "runner_windows" in LONG_TRANSCRIPTS_SECTION
+    # The base prompt no longer sends windowed scanners to hand-written scripts
+    assert "windowed scanners over long episodes (§Long transcripts)" not in SYSTEM_PROMPT
+
+
 def test_auto_measures_tokens_to_read_not_cumulative_usage():
     assert "episode_size" in LONG_TRANSCRIPTS_SECTION
     ref = (Path(__file__).resolve().parent.parent / ".claude" / "docs" / "references" / "transect_reference.md").read_text()
