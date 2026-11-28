@@ -198,12 +198,43 @@ def figure_check(page: Path, out_dir: Path) -> dict:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=FIGCHECK_TIMEOUT_SECONDS)
         result = json.loads(proc.stdout.strip().splitlines()[-1]) if proc.stdout.strip() else {}
     except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
-        return {"skipped": _one_line(f"the figure check could not run: {exc}")}
+        return _skip_figure_check(f"the figure check could not run: {exc}")
     if proc.returncode == 3:
-        return {"skipped": _one_line(f"no usable browser ({result.get('error', 'unknown')}); install one with `uv run --with {PLAYWRIGHT_PIN} playwright install chromium`")}
+        return _skip_figure_check(f"no browser, figure checks skipped ({result.get('error', 'unknown')}); {BROWSER_HINT}")
     if proc.returncode != 0 or "problems" not in result:
-        return {"skipped": _one_line(f"the figure check failed (exit {proc.returncode}): {proc.stderr[-300:]}")}
+        return _skip_figure_check(f"the figure check failed (exit {proc.returncode}): {proc.stderr[-300:]}")
     return result
+
+
+# How to turn the figure check on: a browser is optional, and the page builds
+# without one (the check only warns and pictures figures for the cold reader).
+BROWSER_HINT = (
+    f"to turn them on, run `uv run --with {PLAYWRIGHT_PIN} playwright install chromium` "
+    "(add --with-deps on a fresh Linux machine to fetch its system libraries)"
+)
+# A build checks figures twice (draft and final page); say why they were skipped once.
+_FIGURE_SKIP_SAID = False
+
+
+def _skip_figure_check(why: str) -> dict:
+    """Record that the figure check was skipped, and say so once on stderr.
+
+    Parameters
+    ----------
+    why : str
+        The reason, e.g. "no browser, figure checks skipped (...)".
+
+    Returns
+    -------
+    dict
+        ``{"skipped": why}`` (on one line) for the build log.
+    """
+    global _FIGURE_SKIP_SAID
+    why = _one_line(why)
+    if not _FIGURE_SKIP_SAID:
+        print(f"build_report: {why}", file=sys.stderr)
+        _FIGURE_SKIP_SAID = True
+    return {"skipped": why}
 
 
 def spend_json(inv: Path) -> tuple[dict, str | None]:

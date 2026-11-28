@@ -200,10 +200,11 @@ def test_figure_check_feeds_the_reader_and_is_logged(tmp_path, example, monkeypa
     assert set(log["figure_checks"]) == {"draft", "final"}
 
 
-def test_figure_check_skips_without_a_browser(tmp_path, monkeypatch):
+def test_figure_check_skips_without_a_browser(tmp_path, monkeypatch, capsys):
     import subprocess
 
     monkeypatch.setenv("PRISM_FIGURE_CHECK", "1")
+    monkeypatch.setattr(build_report, "_FIGURE_SKIP_SAID", False)
 
     def no_browser(cmd, **kw):
         assert cmd[:5] == ["uv", "run", "--no-project", "--with", build_report.PLAYWRIGHT_PIN]
@@ -211,7 +212,11 @@ def test_figure_check_skips_without_a_browser(tmp_path, monkeypatch):
 
     monkeypatch.setattr(build_report.subprocess, "run", no_browser)
     got = build_report.figure_check(tmp_path / "draft.html", tmp_path / "figs")
-    assert "no usable browser" in got["skipped"] and "playwright install chromium" in got["skipped"]
+    assert got["skipped"].startswith("no browser, figure checks skipped") and "playwright install chromium" in got["skipped"]
+    # The build says so on stderr, once, though it checks the draft and the final page.
+    build_report.figure_check(tmp_path / "REPORT.html", tmp_path / "figs2")
+    err = capsys.readouterr().err
+    assert err.count("build_report: no browser, figure checks skipped") == 1
     # A crash is skipped too, never raised: the page is not held up.
     monkeypatch.setattr(build_report.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "boom"))
     assert "failed (exit 1)" in build_report.figure_check(tmp_path / "d.html", tmp_path / "f")["skipped"]
