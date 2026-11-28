@@ -454,6 +454,8 @@ document.querySelectorAll(".claim-body, .test-body").forEach(body => {
   tip.className = "chart-tip";
   tip.hidden = true;
   document.body.append(tip);
+  // Cue lines still to draw, by chart: [element with a tip, its texts].
+  const pendingCues = new Map();
   // HTML text with a title (a check tag, a shortened final answer) gets the
   // same styled tip; the page's CSS draws its dotted underline.
   const htmlTips = [...document.querySelectorAll("#report [title]")].filter(el => !el.closest("svg"));
@@ -470,16 +472,9 @@ document.querySelectorAll(".claim-body, .test-body").forEach(body => {
     // chart's marks: wherever there is more to see, the page says so.
     const words = inSvg ? [...el.querySelectorAll("text")].filter(w => w.textContent.trim()) : [];
     if (words.length) {
-      // Measure once the page font has loaded: the fallback font is wider,
-      // so a line measured earlier overshoots the text.
-      document.fonts.ready.then(() => words.forEach(label => {
-        const b = label.getBBox();
-        const cue = document.createElementNS("http://www.w3.org/2000/svg", "line");
-        cue.setAttribute("class", "cue");
-        cue.setAttribute("x1", b.x); cue.setAttribute("x2", b.x + b.width);
-        cue.setAttribute("y1", b.y + b.height + 1); cue.setAttribute("y2", b.y + b.height + 1);
-        el.append(cue);
-      }));
+      const svg = el.closest("svg");
+      if (!pendingCues.has(svg)) pendingCues.set(svg, []);
+      pendingCues.get(svg).push([el, words]);
     }
     const show = ev => {
       tip.textContent = text;
@@ -496,6 +491,29 @@ document.querySelectorAll(".claim-body, .test-body").forEach(body => {
     el.addEventListener("pointerleave", hide);
     el.addEventListener("focus", show);
     el.addEventListener("blur", hide);
+  });
+
+  // Draw a chart's cue lines once it is laid out. A chart inside a folded
+  // card has no size, so text measured there would get a line of zero width:
+  // wait until the chart has a size (its card opened), then measure. Measure
+  // only after the page font has loaded, too: the fallback font is wider, so
+  // a line measured earlier overshoots the text.
+  const drawCues = svg => {
+    pendingCues.get(svg).forEach(([el, words]) => words.forEach(label => {
+      const b = label.getBBox();
+      const cue = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      cue.setAttribute("class", "cue");
+      cue.setAttribute("x1", b.x); cue.setAttribute("x2", b.x + b.width);
+      cue.setAttribute("y1", b.y + b.height + 1); cue.setAttribute("y2", b.y + b.height + 1);
+      el.append(cue);
+    }));
+    pendingCues.delete(svg);
+  };
+  document.fonts.ready.then(() => {
+    const sized = new ResizeObserver(entries => entries.forEach(e => {
+      if (e.contentRect.width > 0 && pendingCues.has(e.target)) { drawCues(e.target); sized.unobserve(e.target); }
+    }));
+    pendingCues.forEach((_, svg) => sized.observe(svg));
   });
 })();
 
