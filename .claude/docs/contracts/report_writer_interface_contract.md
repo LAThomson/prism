@@ -100,5 +100,6 @@ The page body as HTML: the page's content only, with no `<html>`, `<head>` or `<
 - **No numeric predictions.** A `<predict-plot>` carries directions and rough sizes, never invented figures.
 - **The Setting quotes the environment.** A Setting section with no `<env-quote>` is an error, on either kind of run.
 - **Controls are named as controls.** An unmodified control's `<labels>` name contains "Control" (or "Baseline"); any other name is an error.
+- **Next steps are marked as proposals.** The builder closes every next-step card's header (`button.test-row`) with a neutral "proposed, not run" tag; the Writer never types it.
 - **One card layout.** The builder puts each evidence card's parts in one order whatever order the source gives: heading, setup line, wording change (with the rates and "show text from" buttons beside it), main text, further charts, then excerpts and any note after them.
 - **The worked example sets the length.** Title, summary, main finding, number and size of evidence cards (at most six, one per explanation tested), next-step cards and round paragraphs match its sizes; the builder warns the Reader about any part over them.

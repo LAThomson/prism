@@ -78,17 +78,27 @@ def test_a_rates_cell_of_an_unknown_condition_is_an_error(tmp_path):
 def test_round_chart_draws_one_panel_per_model_under_one_legend_and_axis(run):
     out = fill(LABELS + '<round-chart title="Answer changes." alt="Rates"/>', run)
     assert not out.errors, out.errors
-    # One chart: a strip per model, in the run's order, one legend, one axis label.
+    # One chart: a model header per panel, in the run's order, one legend, one axis label.
     assert out.html.count('<svg class="rc"') == 1
-    assert re.findall(r'<g class="strip"><rect[^>]*/><text[^>]*>([^<]+)</text>', out.html) == ["Haiku 4.5", "GPT-4o mini"]
+    assert re.findall(r'<text class="model"[^>]*>([^<]+)</text>', out.html) == ["Haiku 4.5", "GPT-4o mini"]
     assert out.html.count('<g class="legend">') == 1 and out.html.count('class="axlab"') == 1
-    # The rate axis's numbers appear once, under the last panel.
+    # The rate axis's numbers appear once, under the last panel, and run to 100%.
     assert out.html.count('text-anchor="middle">0</text>') == 1
+    assert out.html.count('text-anchor="middle">100</text>') == 1
 
 
-def test_round_chart_draws_each_rates_interval(run):
+def test_round_chart_bands_each_control_and_tips_each_interval(run):
     out = fill(LABELS + '<round-chart title="Answer changes." alt="Rates"/>', run)
-    assert '<path class="halo"' in out.html and "95% interval" in out.html
+    # Each model's control was drawn once, so there is no noise band: each
+    # panel's band is its control's own interval instead, named as such.
+    assert "Control’s 95% interval" in out.html and "-point band" not in out.html
+    assert out.html.count('<rect class="band"') == 1 + 2  # the legend swatch, one band per panel
+    # No whiskers: each marker's tip gives its interval, and a note says so.
+    assert '<path class="halo"' not in out.html
+    tips = re.findall(r'<g class="tipped mk" tabindex="0"><title>([^<]*)</title>', out.html)
+    assert tips and all("95% interval" in t for t in tips)
+    assert any(t.startswith("GPT-4o mini, ") for t in tips)
+    assert '<p class="rc-hint">' in out.html
 
 
 def test_claim_on_a_condition_shows_each_models_plot(run):

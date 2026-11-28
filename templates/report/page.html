@@ -200,8 +200,10 @@ details.all-edits > p { font-size: 0.93rem; color: var(--ink-2); margin-top: 8px
 .plot .band { fill: var(--null); opacity: 0.16; }
 
 /* ---------- Next steps: tests that fold open ---------- */
-.test-row { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: grid; grid-template-columns: 1.6rem minmax(0, 1fr) 1rem; gap: 3px 12px; padding: 11px 14px; font-family: var(--f-ui); }
-.test-row::after { content: "▸"; grid-column: 3; grid-row: 1; color: var(--ink-3); transition: transform 0.15s; }
+.test-row { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: grid; grid-template-columns: 1.6rem minmax(0, 1fr) auto 1rem; gap: 3px 12px; padding: 11px 14px; font-family: var(--f-ui); }
+.test-row::after { content: "▸"; grid-column: 4; grid-row: 1; color: var(--ink-3); transition: transform 0.15s; }
+/* The builder closes each header with a neutral "proposed, not run" tag */
+.test-row .tag.proposed { grid-column: 3; grid-row: 1; align-self: start; margin-left: 0; }
 .test-row[aria-expanded="true"]::after { transform: rotate(90deg); }
 .test-row .n { grid-row: 1 / span 3; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .test-row .tt { grid-column: 2; font-size: 0.97rem; font-weight: 600; line-height: 1.35; }
@@ -284,12 +286,11 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 /* Full width on a desktop; on a phone it keeps a readable size and scrolls sideways, as tables do */
 .rc-scroll { overflow-x: auto; min-width: 0; }
 .rc-scroll > svg.rc, .rc-scroll > svg.bc, .rc-scroll > svg.fig { min-width: 470px; }
-/* A multi-model run: the round chart's panels stack under one legend and axis, each headed by a strip naming its model. */
-.rc .strip rect { fill: color-mix(in srgb, var(--accent) 10%, var(--axes-bg)); stroke: color-mix(in srgb, var(--accent) 30%, var(--rule)); stroke-width: 1; }
-.rc .strip text { font-size: 12.5px; font-weight: 700; fill: var(--ink); }
-/* 95% intervals: a capped whisker over a halo, so it reads across connectors and bands */
-.rc .iv .halo { stroke: var(--axes-bg); stroke-width: 3.5; fill: none; stroke-linecap: round; }
-.rc .iv .wh { stroke: var(--ink-2); stroke-width: 1.2; fill: none; stroke-linecap: round; }
+/* A multi-model run: the round chart's panels stack under one legend and axis, each headed by its model's name in the row-name column. */
+.rc .model { font-size: 12.5px; font-weight: 700; fill: var(--ink); }
+/* Each marker shows its 95% interval on hover; a short note under the chart says so */
+.rc .mk { cursor: help; }
+.rc-hint { margin: 2px 0 0; text-align: right; font-family: var(--f-ui); font-size: 11.5px; color: var(--ink-3); }
 .mname { font-family: var(--f-ui); font-weight: 600; color: var(--ink-2); margin: 0; }
 /* A claim's dot plot per model: a small model name over each plot. */
 .mplot { display: grid; gap: 2px; }
@@ -465,9 +466,9 @@ document.querySelectorAll(".claim-body, .test-body").forEach(body => {
     el.setAttribute("aria-label", inSvg ? text : `${el.textContent.trim()}: ${text}`);
     // Any text with a tip is underlined with a dotted line, as an
     // abbreviation is, to say "hover for more" (SVG text ignores CSS
-    // underlines, so the line is drawn). Bare numbers beside a chart's marks
-    // are part of the mark and stay plain.
-    const words = inSvg ? [...el.querySelectorAll("text")].filter(w => /\p{L}/u.test(w.textContent)) : [];
+    // underlines, so the line is drawn). That includes the rates beside a
+    // chart's marks: wherever there is more to see, the page says so.
+    const words = inSvg ? [...el.querySelectorAll("text")].filter(w => w.textContent.trim()) : [];
     if (words.length) {
       // Measure once the page font has loaded: the fallback font is wider,
       // so a line measured earlier overshoots the text.

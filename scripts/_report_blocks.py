@@ -13,6 +13,7 @@ from __future__ import annotations
 import difflib
 import html
 import re
+import textwrap
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -325,6 +326,146 @@ def _highlight(text: str, find: str) -> str:
     head = "…" if lo else ""
     tail = "…" if hi < len(text.rstrip()) else ""
     return f"{head}{html.escape(before)}<mark>{html.escape(find)}</mark>{html.escape(after)}{tail}"
+
+
+# --- quoting code ------------------------------------------------------------
+# Character windows cut code mid-statement (a quote of one scorer line opened
+# on four lines of closing brackets), so a quote from a code file is chosen in
+# whole statements instead: the phrase's own lines plus up to this many whole
+# lines either side, stopping at a blank line or the edge of its block.
+
+_CODE_SUFFIXES = frozenset({".py", ".js", ".ts", ".sh", ".json", ".yaml", ".yml", ".toml"})
+_CODE_CONTEXT_LINES = 3
+# Files whose comments open with "#" (the scanner skips their contents).
+_HASH_COMMENT_SUFFIXES = frozenset({".py", ".sh", ".yaml", ".yml", ".toml"})
+_OPENERS, _CLOSERS = "([{", ")]}"
+
+
+def _code_scan(text: str, hash_comments: bool) -> tuple[list[int], list[tuple[int, int]]]:
+    """Bracket depth at each line start, and where the string literals and comments are.
+
+    A light scanner, not a parser: it knows quotes (single, double and
+    Python's triple quotes, with backslash escapes), ``#`` comments when asked,
+    and brackets outside both. That is enough to tell where a statement that
+    spans several lines starts and ends.
+
+    Parameters
+    ----------
+    text : str
+        The file's text.
+    hash_comments : bool
+        Whether ``#`` starts a comment running to the end of the line.
+
+    Returns
+    -------
+    tuple[list[int], list[tuple[int, int]]]
+        The bracket depth at the start of each line (``text.split("\\n")``
+        order), and the ``(start, end)`` offsets of each literal or comment.
+        For ``"x = f(\\n  1)\\ny"`` the depths are ``[0, 1, 0]``.
+    """
+    depths, literals = [0], []
+    depth, k, n = 0, 0, len(text)
+    while k < n:
+        ch = text[k]
+        if ch == "\n":
+            depths.append(depth)
+        elif hash_comments and ch == "#":
+            end = text.find("\n", k)
+            end = n if end < 0 else end
+            literals.append((k, end))
+            k = end
+            continue
+        elif ch in "'\"":
+            quote = ch * 3 if text.startswith(ch * 3, k) else ch
+            m = k + len(quote)
+            while m < n and not text.startswith(quote, m):
+                # A one-quote string ends at its line's end even unclosed.
+                if len(quote) == 1 and text[m] == "\n":
+                    break
+                m += 2 if text[m] == "\\" else 1
+            end = min(n, m + len(quote))
+            literals.append((k, end))
+            depths.extend([depth] * text.count("\n", k, end))
+            k = end
+            continue
+        elif ch in _OPENERS:
+            depth += 1
+        elif ch in _CLOSERS:
+            depth = max(0, depth - 1)
+        k += 1
+    return depths, literals
+
+
+def _highlight_code(text: str, find: str, suffix: str) -> str | None:
+    """Escape whole statements of code around the first match, with the match marked.
+
+    Parameters
+    ----------
+    text : str
+        The file's text; must contain ``find``.
+    find : str
+        Phrase to highlight, matched exactly.
+    suffix : str
+        The file's extension, e.g. ``".py"``.
+
+    Returns
+    -------
+    str | None
+        Escaped html of the phrase's lines plus whole statements either side,
+        dedented, e.g. for a quote of ``re.search(r"y", grade, re.IGNORECASE)``::
+
+            grade = output.choices[0].message.text
+            if bool(<mark>re.search(r"y", grade, re.IGNORECASE)</mark>):
+                grade = CORRECT
+            elif bool(re.search(r"n", grade, re.IGNORECASE)):
+
+        None when the phrase sits inside a string or comment: that is prose,
+        quoted by sentences as any other text.
+    """
+    i = text.index(find)
+    j = i + len(find)
+    depths, literals = _code_scan(text, suffix in _HASH_COMMENT_SUFFIXES)
+    if any(a <= i < b for a, b in literals):
+        return None
+    lines = text.split("\n")
+    first, last = text.count("\n", 0, i), text.count("\n", 0, j)
+    depth = depths[first]
+    # Lines that start inside a multi-line string are its text, not statements.
+    offsets = [0]
+    for ln in lines[:-1]:
+        offsets.append(offsets[-1] + len(ln) + 1)
+    in_literal = [any(a < off < b for a, b in literals) for off in offsets]
+
+    def indent(ln: str) -> int:
+        return len(ln) - len(ln.lstrip())
+
+    def opens_statement(k: int) -> bool:
+        # A line that starts a statement at the match's depth, not a blank line
+        # or the tail of a bracketed one.
+        ln = lines[k].strip()
+        return bool(ln) and depths[k] == depth and ln[0] not in _CLOSERS and not in_literal[k]
+
+    # --- before: back to the earliest statement start within reach, never past
+    # a blank line or a line less indented than the match's (another block)
+    start = first
+    for k in range(first - 1, max(-1, first - 1 - _CODE_CONTEXT_LINES), -1):
+        if not lines[k].strip() or depths[k] < depth or indent(lines[k]) < indent(lines[first]):
+            break
+        if opens_statement(k):
+            start = k
+
+    # --- after: forward to the latest line that completes a statement
+    end = last
+    for k in range(last + 1, min(len(lines), last + 1 + _CODE_CONTEXT_LINES)):
+        if not lines[k].strip() or depths[k] < depth or indent(lines[k]) < indent(lines[start]):
+            break
+        if k + 1 == len(lines) or (depths[k + 1] == depth and not in_literal[k + 1]):
+            end = k
+
+    # --- dedent the block, keeping the match's place with two sentinels
+    lo, hi = offsets[start], offsets[end] + len(lines[end])
+    block = textwrap.dedent(text[lo:i] + "\x00" + find + "\x01" + text[j:hi])
+    return html.escape(block).replace("\x00", "<mark>").replace("\x01", "</mark>")
 
 
 def _short_change(
@@ -861,7 +1002,12 @@ def render_env_quote(block: Block, run: RunData) -> str:
     text = _read_base_file(run, file)
     if find not in text:
         raise ReportDataError(f"phrase not found in {file}: '{find}'")
-    return f'<div class="doc"><span class="s">{html.escape(file)}</span>{_highlight(text, find)}</div>'
+    # Code is quoted in whole statements; prose (and code's strings) by sentences.
+    suffix = Path(file).suffix.lower()
+    quoted = _highlight_code(text, find, suffix) if suffix in _CODE_SUFFIXES else None
+    if quoted is None:
+        quoted = _highlight(text, find)
+    return f'<div class="doc"><span class="s">{html.escape(file)}</span>{quoted}</div>'
 
 
 # Lines the transcript dump adds around the model's words: ``<reasoning>`` and
@@ -2429,7 +2575,13 @@ def render_round_chart(block: Block, run: RunData) -> str:
     if not panels:
         raise ReportDataError(f"no rates for measure '{measure}'")
     svg = round_chart_svg(panels, alt, axis)
-    return f'<figure class="chart"><div class="rc-scroll">{svg}</div><figcaption>{html.escape(title)}</figcaption></figure>'
+    # The intervals live in the markers' hover tips, so the chart says how to see them.
+    has_iv = any(len(r) > 4 for _, groups, _ in panels for g in groups for r in g["rows"])
+    hint = '<p class="rc-hint">Hover over or tap a marker to see its 95% interval</p>' if has_iv else ""
+    return (
+        f'<figure class="chart"><div class="rc-scroll">{svg}</div>{hint}'
+        f"<figcaption>{html.escape(title)}</figcaption></figure>"
+    )
 
 
 # Later tasks add their tags here.
@@ -2507,4 +2659,40 @@ def fill(source: str, run: RunData) -> FillResult:
             out.append(f'<span class="block-error">{html.escape(msg)}</span>')
     out.append(source[pos:])
     _CTX = outer
-    return FillResult("".join(out), errors, [])
+    page = "".join(out)
+    if outer is None:
+        page = _tag_proposed_tests(page)
+    return FillResult(page, errors, [])
+
+
+# A next-step card's header row, as the writer types it.
+_TEST_ROW_RE = re.compile(r'(<button\b[^>]*\bclass="test-row"[^>]*>)(.*?)(</button>)', re.S)
+_PROPOSED_TAG = (
+    '<span class="tag proposed" title="A test suggested for a later run; it has not been run, so it has no results">'
+    "proposed, not run</span>"
+)
+
+
+def _tag_proposed_tests(page: str) -> str:
+    """Mark every next-step card's header "proposed, not run".
+
+    Parameters
+    ----------
+    page : str
+        The filled page.
+
+    Returns
+    -------
+    str
+        The page with a neutral tag closing each ``button.test-row``, as the
+        evidence cards close theirs with a check tag, so a reader skimming the
+        headers can tell suggested tests from experiments that ran. A header
+        that already has the tag is left alone.
+    """
+
+    def tag(m: re.Match) -> str:
+        if 'class="tag proposed"' in m.group(2):
+            return m.group(0)
+        return m.group(1) + m.group(2) + _PROPOSED_TAG + m.group(3)
+
+    return _TEST_ROW_RE.sub(tag, page)

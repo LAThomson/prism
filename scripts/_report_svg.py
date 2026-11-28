@@ -320,6 +320,7 @@ LEGEND_TIPS = {
     "band": "Largest gap between repeat runs of the unmodified environment ({w} points); a change inside it could be chance",
     "base": "Earlier edit; rows marked + keep its changes, add their own, and are compared with it",
     "interval": "95% interval: the plausible range for the true rate",
+    "ctlband": "Plausible range for the control's true rate (its 95% interval); hover a marker for its own",
 }
 
 
@@ -380,49 +381,31 @@ def _rc_marker(kind: str, x: float, y: float) -> str:
     return f'<circle class="{kind}" cx="{_n(x)}" cy="{_n(y)}" r="4.5"/>'
 
 
-def _rc_axis_top(panels: list[tuple[str | None, list[dict], float | None]]) -> int:
-    """The rate axis's right end: 50% when everything drawn fits under it, else 100%.
-
-    Parameters
-    ----------
-    panels : list of (name, groups, noise)
-        As ``round_chart_svg`` takes them.
-
-    Returns
-    -------
-    int
-        ``50`` or ``100``. Every marker, interval end, stack header and band
-        edge must sit at or under 50 for the shorter axis, so nothing is cut.
-    """
-    ends = []
-    for _, groups, noise in panels:
-        for g in groups:
-            ends += [r[4] if len(r) > 4 else r[1] for r in g["rows"]]
-            ends += [s["pct"] for s in g.get("stacks", [])]
-            if noise is not None and g["control"] is not None:
-                ends.append(g["rows"][g["control"]][1] + noise)
-                ends += [s["pct"] + noise for s in g.get("stacks", [])]
-    return 50 if max(ends, default=0) <= 50 else 100
-
-
 def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], title: str, axis_label: str) -> str:
     """Every control and edit of a run on one measure, a row each, grouped by round.
 
-    Each round's unmodified control is a purple square with the noise band
+    Each round's unmodified control is a purple square with a grey band
     around it; each edit is a blue dot (hollow where its check failed) joined
-    to that control by a thin line. Every marker carries its rate and, where
-    known, its 95% interval as a capped whisker.
+    to that control by a thin line. Every marker carries its rate, and its
+    95% interval in its hover tip. The band is the noise band where the run
+    has one; without one it is the control's own 95% interval, so a marker
+    outside it stands out.
+
+    The rate axis always runs from 0 to 100%: stretching a low-rate run to
+    fill the frame would make its differences look bigger than they are.
 
     A multi-model run passes one panel per model: the panels stack under one
     legend and share one rate axis (drawn once, under the last panel), each
-    headed by a strip naming its model and keeping its own row names.
+    headed by its model's name in bold at the top of the row-name column,
+    with its own row names beneath.
 
     Parameters
     ----------
     panels : list of (name, groups, noise)
         One per model, top to bottom; ``name`` is the model's display name,
-        or ``None`` for a single-model run's only panel (no strip). ``noise``
-        is that panel's band half-width in points, or ``None`` for no bands.
+        or ``None`` for a single-model run's only panel (no header). ``noise``
+        is that panel's band half-width in points, or ``None`` to band each
+        control by its own interval instead.
         ``groups`` holds one dict per round, in order: ``{"label": "Round 1",
         "rows": [(name, pct, kind[, lo, hi]), ...], "control": i or None}``,
         where ``kind`` is ``control``, ``pass``, ``fail``, ``nocheck`` or
@@ -462,9 +445,7 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
     longest = max([longest] + [len(_rc_short(s["name"])) for g in all_groups for s in g.get("stacks", [])])
     x0 = max(_RC_X0_MIN, round(16 + _RC_CHAR_W * longest))
     x1 = _RC_FIG_W - 15
-    # A run whose rates all sit low gets a 0-50% axis rather than half an empty plot.
-    top_pct = _rc_axis_top(panels)
-    step = 10 if top_pct == 50 else 20
+    top_pct, step = 100, 20
 
     def x(p: float) -> float:
         return x0 + (x1 - x0) * max(0.0, min(float(top_pct), p)) / top_pct
@@ -472,18 +453,21 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
     width = _n(x1 - x0)
     show_rounds = any(len(groups) > 1 for _, groups, _ in panels)
 
+    def compared(g: dict) -> bool:
+        # A round with a control and at least one edit read against it.
+        return g["control"] is not None and any(r[2] != "control" for r in g["rows"])
+
     # --- legend: two columns, only the kinds this chart uses, once for every panel
     kinds = {r[2] for g in all_groups for r in g["rows"]}
-    banded = [
-        noise
-        for _, groups, noise in panels
-        if noise is not None and any(g["control"] is not None and any(r[2] != "control" for r in g["rows"]) for g in groups)
-    ]
+    banded = [noise for _, groups, noise in panels if noise is not None and any(compared(g) for g in groups)]
+    # Panels with no noise band band each control by its own interval instead.
+    ctl_banded = any(
+        noise is None and compared(g) and len(g["rows"][g["control"]]) > 4 for _, groups, noise in panels for g in groups
+    )
     if any(g.get("stacks") for g in all_groups):
         kinds.add("base")
-    has_iv = any(len(r) > 4 for g in all_groups for r in g["rows"])
-    entries = [k for k in ("control", "band", "pass", "fail", "nocheck", "norecord", "base", "interval")
-               if k in kinds or (k == "band" and banded) or (k == "interval" and has_iv)]  # fmt: skip
+    entries = [k for k in ("control", "band", "ctlband", "pass", "fail", "nocheck", "norecord", "base")
+               if k in kinds or (k == "band" and banded) or (k == "ctlband" and ctl_banded)]  # fmt: skip
     legend_h = 8 + 18 * ((len(entries) + 1) // 2)
     legend = [f'<g class="legend"><rect class="box" x="{_n(x0)}" y="6" width="{width}" height="{legend_h}" rx="3"/>']
     for i, k in enumerate(entries):
@@ -498,11 +482,11 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
                 f'<rect class="band" x="{lx}" y="{ly - 4}" width="14" height="8"/>'
                 f'<text x="{lx + 20}" y="{ly + 4}">{f"±{w}-point band" if same else "Noise band"}</text>',
             ))
-        elif k == "interval":
+        elif k == "ctlband":
             legend.append(legend_key(
-                LEGEND_TIPS["interval"],
-                f'<g class="iv"><path class="wh" d="M{lx} {ly}H{lx + 12}M{lx} {ly - 4}V{ly + 4}M{lx + 12} {ly - 4}V{ly + 4}"/></g>'
-                f'<text x="{lx + 18}" y="{ly + 4}">95% interval</text>',
+                LEGEND_TIPS["ctlband"],
+                f'<rect class="band" x="{lx}" y="{ly - 4}" width="14" height="8"/>'
+                f'<text x="{lx + 20}" y="{ly + 4}">Control’s 95% interval</text>',
             ))
         else:
             legend.append(legend_key(
@@ -510,19 +494,19 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
             ))
     legend.append("</g>")
 
-    def band(c: float, noise: float, y_a: float, y_b: float) -> str:
-        """The noise band around rate ``c``, from row ``y_a`` to row ``y_b``."""
-        lo, hi = x(c - noise), x(c + noise)
+    def band(p_lo: float, p_hi: float, y_a: float, y_b: float) -> str:
+        """A grey band from rate ``p_lo`` to ``p_hi``, from row ``y_a`` to row ``y_b``."""
+        lo, hi = x(p_lo), x(p_hi)
         return f'<rect class="band" x="{_n(lo)}" y="{_n(y_a - 8)}" width="{_n(hi - lo)}" height="{_n(y_b - y_a + 16)}"/>'
 
-    def value(pct: float, mx: float, ry: float, origin: float, lo: float, hi: float) -> str:
-        """A marker's rate: right of it (past its whisker), or left of it at
-        the right edge or where its connector runs off to the right (a drop),
-        so the line never crosses the number; at the axis, where there is no
-        room on the left, just above the line instead."""
+    def value(pct: float, mx: float, ry: float, origin: float) -> str:
+        """A marker's rate: right of it, or left of it at the right edge or
+        where its connector runs off to the right (a drop), so the line never
+        crosses the number; at the axis, where there is no room on the left,
+        just above the line instead."""
         text = _rc_value(pct)
         line_right, line_left = origin > mx + 12, origin < mx - 12
-        left_end, right_start = min(mx - 8, lo - 4), max(mx + 8, hi + 4)
+        left_end, right_start = mx - 9.5, mx + 10.5
         # The frame leaves 15 units right of the axes' end, room for a short number.
         no_room_right = right_start + 6.5 * len(text) > x1 + 12
         if no_room_right or (line_right and left_end > x0 + 16):
@@ -544,18 +528,17 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
             return text
         return f'<g class="tipped name" tabindex="0"><title>{html.escape(tip)}</title>{text}</g>'
 
-    # --- each panel in turn: its strip, then its frame of rounds
+    # --- each panel in turn: a frame of rounds, headed by its model's name
     body, spoken = [], []
     y = 6 + legend_h + 6
     for pi, (pname, groups, noise) in enumerate(panels):
-        if pname is not None:
-            # The strip spans the names and the axes, so it reads as heading the whole panel.
-            body.append(
-                f'<g class="strip"><rect x="0" y="{_n(y)}" width="{_n(x1)}" height="20" rx="3"/>'
-                f'<text x="8" y="{_n(y + 14)}">{html.escape(pname)}</text></g>'
-            )
-            y += 24
         top = y
+        if pname is not None:
+            # The model's name heads the row-name column, level with an empty
+            # first line of the frame, like a group header in a table; round
+            # names (when shown) are indented under it.
+            body.append(f'<text class="model" x="4" y="{_n(y + 16)}">{html.escape(pname)}</text>')
+            y += 14
         # A line for the round's name (when shown), then a row every 16 units.
         # The round's control and unstacked edits come first; each stack
         # follows as a block, its header row (the earlier edit) on top.
@@ -588,20 +571,26 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
         body.append(f'<g class="sep">{seps}</g>')
 
         # Per round: bands, connectors, whiskers, markers, rates, row names.
-        bands, conns, whisk, marks, vals, ticks, names, round_names, brackets = [], [], [], [], [], [], [], [], []
+        bands, conns, marks, ticks, names, round_names, brackets = [], [], [], [], [], [], []
         prefix = f"{pname}, " if pname else ""
         for g, name_y, row_y, base_y, _ in layout:
             if show_rounds:
-                round_names.append(f'<text x="4" y="{_n(name_y)}">{html.escape(g["label"])}</text>')
+                rx = 14 if pname is not None else 4
+                round_names.append(f'<text x="{rx}" y="{_n(name_y)}">{html.escape(g["label"])}</text>')
             ci = g["control"]
             stacks = g.get("stacks", [])
             base_of = {i: si for si, s in enumerate(stacks) for i in s["rows"]}
             edits = [i for i, r in enumerate(g["rows"]) if r[2] != "control"]
 
             # The control's band covers its own block: the rows above the first stack.
+            # It is the noise band where there is one, else the control's own interval.
             own = [row_y[i] for i in range(len(g["rows"])) if i not in base_of]
-            if ci is not None and noise is not None and any(i not in base_of for i in edits):
-                bands.append(band(g["rows"][ci][1], noise, min(own), max(own)))
+            if ci is not None and any(i not in base_of for i in edits):
+                c_row = g["rows"][ci]
+                if noise is not None:
+                    bands.append(band(c_row[1] - noise, c_row[1] + noise, min(own), max(own)))
+                elif len(c_row) > 4:
+                    bands.append(band(c_row[3], c_row[4], min(own), max(own)))
 
             # Each stack: its own band, a pale header marker, a bracket and a guide
             # line down from the header, so its rows read against that edit.
@@ -609,10 +598,9 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
                 hy, ly = base_y[si], max(row_y[i] for i in s["rows"])
                 bx = x(s["pct"])
                 if noise is not None:
-                    bands.append(band(s["pct"], noise, hy, ly))
+                    bands.append(band(s["pct"] - noise, s["pct"] + noise, hy, ly))
                 conns.append(f'<line x1="{_n(bx)}" x2="{_n(bx)}" y1="{_n(hy)}" y2="{_n(ly)}"/>')
-                marks.append(_rc_marker("base", bx, hy))
-                vals.append(value(s["pct"], bx, hy, bx, bx, bx))
+                marks.append(_rc_marker("base", bx, hy) + value(s["pct"], bx, hy, bx))
                 ticks.append(f'<line x1="{_n(x0 - 4)}" x2="{_n(x0)}" y1="{_n(hy)}" y2="{_n(hy)}"/>')
                 names.append(name_text(s["name"], hy, "basename", s.get("about")))
                 # The bracket sits just left of the block's longest name. It uses a
@@ -636,24 +624,23 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
             for ri, r in enumerate(g["rows"]):
                 name, pct, kind = r[:3]
                 ry, mx = row_y[ri], x(pct)
-                lo, hi = (x(r[3]), x(r[4])) if len(r) > 4 else (mx, mx)
-                if hi - lo > 1:
-                    # The whisker over a halo, so it reads across the connector and band.
-                    d = f"M{_n(lo)} {_n(ry)}H{_n(hi)}M{_n(lo)} {_n(ry - 3.5)}V{_n(ry + 3.5)}M{_n(hi)} {_n(ry - 3.5)}V{_n(ry + 3.5)}"
-                    whisk.append(f'<path class="halo" d="{d}"/><path class="wh" d="{d}"/>')
-                marks.append(_rc_marker(kind, mx, ry))
-                vals.append(value(pct, mx, ry, origin.get(ri, mx), lo, hi))
+                iv = f", 95% interval {_rc_value(r[3])} to {_rc_value(r[4])}%" if len(r) > 4 else ""
+                # The marker and its rate share one hover tip giving the interval:
+                # drawn as whiskers on every row, intervals crowded the chart.
+                tip = f"{prefix}{name}: {_pct(pct)}{iv}"
+                marks.append(
+                    f'<g class="tipped mk" tabindex="0"><title>{html.escape(tip)}</title>'
+                    f"{_rc_marker(kind, mx, ry)}{value(pct, mx, ry, origin.get(ri, mx))}</g>"
+                )
                 ticks.append(f'<line x1="{_n(x0 - 4)}" x2="{_n(x0)}" y1="{_n(ry)}" y2="{_n(ry)}"/>')
                 # A "+" before a stacked edit's name: it keeps every change of the
                 # edit it was built on and adds its own.
                 names.append(name_text(f"+ {name}" if ri in base_of else name, ry, about=g.get("abouts", {}).get(ri)))
-                iv = f", 95% interval {r[3]:.1f} to {r[4]:.1f}%" if len(r) > 4 else ""
                 spoken.append(f"{prefix}{g['label']}, {name}{' (built on it)' if ri in base_of else ''}: {_pct(pct)}{iv}")
         body += bands
         body.append(f'<g class="conn">{"".join(conns)}</g>')
-        body.append(f'<g class="iv">{"".join(whisk)}</g>')
-        body += marks
-        body.append(f'<g class="val">{"".join(vals)}</g>')
+        # Markers with their rates (the rates' text style comes from .val).
+        body.append(f'<g class="val">{"".join(marks)}</g>')
         if brackets:
             body.append(f'<g class="bracket">{"".join(brackets)}</g>')
 

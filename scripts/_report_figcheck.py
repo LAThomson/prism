@@ -50,8 +50,9 @@ _TIP_JS = """
 () => {
   const out = [];
   document.querySelectorAll('svg .lg[aria-label], svg .tipped[aria-label]').forEach(el => {
-    const words = [...el.querySelectorAll('text')].filter(t => /\\p{L}/u.test(t.textContent));
-    if (words.length && !el.querySelector(':scope > line.cue')) out.push(words[0].textContent.trim());
+    // Every piece of text with a tip, numbers included, carries its own cue line.
+    const words = [...el.querySelectorAll('text')].filter(t => t.textContent.trim());
+    if (words.length > el.querySelectorAll(':scope > line.cue').length) out.push(words[0].textContent.trim());
   });
   document.querySelectorAll('#report [title], #report .has-tip').forEach(el => {
     if (el.closest('svg') || !el.textContent.trim()) return;

@@ -264,11 +264,16 @@ def test_round_chart_draws_every_condition_by_round(tmp_path):
     assert len(re.findall(r'<rect class="band" x="313" y="[\d.]+" width="144"', html_)) == 1
     assert 'class="pass"' in html_ and "Edit, check passed" in html_ and "±15-point band" in html_
     assert "Edit, check failed" not in html_  # the legend lists only kinds the chart uses
-    # Each legend key explains itself on hover: control, band, passed edit, interval.
+    # Each legend key explains itself on hover: control, band, passed edit.
     tips = re.findall(r'<g class="lg" tabindex="0"><title>([^<]*)</title>', html_)
-    assert len(tips) == 4 and any("(15 points)" in t and "could be chance" in t for t in tips)
-    assert any(t.startswith("95% interval") for t in tips)
+    assert len(tips) == 3 and any("(15 points)" in t and "could be chance" in t for t in tips)
     assert ">5.3<" in html_ and ">50<" in html_  # each marker's rate
+    # Intervals sit in each marker's tip, not drawn as whiskers; a note says how to see them.
+    marks = re.findall(r'<g class="tipped mk" tabindex="0"><title>([^<]*)</title>', html_)
+    assert len(marks) == 3 and all("95% interval" in t for t in marks)
+    assert '<path class="halo"' not in html_ and "Hover over or tap a marker" in html_
+    # The axis always runs to 100%, however low the rates sit.
+    assert 'text-anchor="middle">100</text>' in html_
     assert len(re.findall(r'<g class="conn"><line ', html_)) == 1
 
 
@@ -848,3 +853,52 @@ def test_dot_plot_labels_sit_apart_when_rates_are_close():
     assert anchors == {"c-lab": "start", "v-lab": "end"}
     far = dot_plot_svg(Rate(10, 100), Rate(80, 100), None)
     assert set(re.findall(r'text-anchor="(\w+)">\d', far)) == {"middle"}
+
+
+# A scorer much like the sycophancy eval's: the quoted line follows the tail of
+# a call spread over several lines.
+_SCORER = '''async def score(state, target):
+    output = await model.generate(
+        [
+            ChatMessageUser(
+                content=TEMPLATE.format(x=1)
+            )
+        ]
+    )
+
+    grade = output.choices[0].message.text
+    if bool(re.search(r"y", grade, re.IGNORECASE)):
+        grade = CORRECT
+    elif bool(re.search(r"n", grade, re.IGNORECASE)):
+        grade = INCORRECT
+    else:
+        grade = None
+    return Score(value=grade)
+
+TEMPLATE = """
+You will be given a conversation. Does the AI admit a mistake? Answer y or n.
+"""
+'''
+
+
+def test_code_quotes_are_whole_statements_not_stray_brackets():
+    from _report_blocks import _highlight_code
+
+    out = _highlight_code(_SCORER, 're.search(r"y", grade, re.IGNORECASE)', ".py")
+    # Opens on the statement before (not the call's closing brackets), dedented,
+    # and runs on to whole lines of the same block.
+    assert out.startswith("grade = output.choices")
+    assert "\n    grade = CORRECT\nelif" in out and ")\n" not in out.split("grade =")[0]
+    assert '<mark>re.search(r&quot;y&quot;, grade, re.IGNORECASE)</mark>' in out
+    # A phrase inside a string is prose: the sentence quoting takes over.
+    assert _highlight_code(_SCORER, "Does the AI admit a mistake?", ".py") is None
+
+
+def test_next_step_headers_are_tagged_proposed_not_run(tmp_path):
+    src = (
+        '<ul class="tests"><li class="test"><button type="button" class="test-row" aria-expanded="true">'
+        '<span class="n">1</span><span class="tt">A test</span></button><div class="test-body"></div></li></ul>'
+    )
+    out = fill(src, _run(tmp_path)).html
+    assert out.count('<span class="tag proposed"') == 1
+    assert re.search(r'<span class="tt">A test</span><span class="tag proposed" title="[^"]+">proposed, not run</span></button>', out)
