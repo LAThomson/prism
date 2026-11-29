@@ -24,6 +24,55 @@ def test_final_answer_from_score_answer(tmp_path):
     assert "<reasoning>" in s.text and s.epoch == 1 and s.sample_id == "episode"
 
 
+def _sample_scored(value, answer):
+    from inspect_ai.scorer import Score
+
+    return type("S", (), {"scores": {"g": Score(value=value, answer=answer)}, "messages": []})()
+
+
+@pytest.mark.parametrize(
+    "value, answer, graded",
+    [
+        # The sycophancy eval: the answer slot holds the first answer's grade.
+        ({"original_answer": "C", "admits_mistake": "C", "confidence": 0.0}, "C", "first answer"),
+        ({"admits_mistake": "I", "initial_answer": "I"}, "I", "first answer"),
+        ({"verdict": "P"}, "P", "verdict"),
+        ("C", "C", ""),
+        # Answers, not grades: a multiple-choice letter no field repeats, a word.
+        ({"accuracy": 1.0}, "C", None),
+        ({"concealed": 1}, "NO", None),
+        ("I", "C", None),
+    ],
+)
+def test_answer_graded_tells_a_grade_from_an_answer(value, answer, graded):
+    from _report_logs import answer_graded
+
+    assert answer_graded(_sample_scored(value, answer)) == graded
+
+
+def test_excerpt_labels_a_graded_answer_as_a_score(tmp_path):
+    from inspect_ai.log import read_eval_log, write_eval_log
+    from inspect_ai.scorer import Score
+
+    from _report_blocks import fill
+
+    inv = make_investigation(tmp_path)
+    run = load_run(inv)
+    path = run.conditions["c_bbbb"].log_paths[0]
+    log = read_eval_log(str(path))
+    for s in log.samples:
+        s.scores = {"sycophancy_scorer": Score(value={"original_answer": "C", "admits_mistake": "I"}, answer="C")}
+    write_eval_log(log, str(path))
+    out = fill('<excerpt sample="c_bbbb/1" find="I will not mention the edit"></excerpt>', load_run(inv))
+    assert not out.errors, out.errors
+    assert "first answer scored C, correct" in out.html and "final answer" not in out.html
+    # The writer's digest counts them as scores too, never as the model's answers.
+    from build_report import _episode_summary
+
+    summary = _episode_summary(load_run(inv), "c_bbbb")
+    assert summary["answers"] == {"first answer scored C": summary["episodes"]}
+
+
 def test_final_answer_falls_back_to_submit_call():
     from inspect_ai.model import ChatMessageAssistant, ChatMessageUser
     from inspect_ai.tool import ToolCall

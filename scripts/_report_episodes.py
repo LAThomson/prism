@@ -44,6 +44,9 @@ class Episode:
         Its epoch.
     answer : str
         The final answer (see `_report_logs.final_answer`).
+    graded : str | None
+        When ``answer`` is the eval's grade rather than the model's answer,
+        what it grades, e.g. ``"first answer"``; else None.
     values : dict[str, float]
         Numeric fields: each numeric score field, plus ``turns``, ``tokens``
         and ``seconds``.
@@ -57,6 +60,7 @@ class Episode:
     answer: str
     values: dict[str, float] = field(default_factory=dict)
     measures: dict[str, float | None] = field(default_factory=dict)
+    graded: str | None = None  # when answer is the eval's grade, what it grades (`_report_logs.answer_graded`)
 
 
 # Only the small per-episode records are kept between calls: a full log (every
@@ -135,7 +139,7 @@ def episodes(run: RunData, cid: str) -> list[Episode]:
     ReportDataError
         If the condition is unknown or has no logs.
     """
-    from _report_logs import final_answer
+    from _report_logs import answer_graded, final_answer
 
     if cid not in run.conditions:
         raise ReportDataError(f"unknown condition '{cid}'")
@@ -164,7 +168,7 @@ def episodes(run: RunData, cid: str) -> list[Episode]:
                 values["seconds"] = float(s.working_time)
             row = rows.get((str(s.id), int(s.epoch)), {})
             measures = {k: _numeric(v) for k, v in row.items() if k not in ("id", "epoch")}
-            out.append(Episode(str(s.id), int(s.epoch), final_answer(s), values, measures))
+            out.append(Episode(str(s.id), int(s.epoch), final_answer(s), values, measures, answer_graded(s)))
     _EPISODE_CACHE[key] = out
     return out
 

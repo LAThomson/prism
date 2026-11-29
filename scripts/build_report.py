@@ -414,7 +414,13 @@ def _episode_summary(run: RunData, cid: str) -> dict:
         "measure_rows": []}``.
     """
     eps = episodes(run, cid)
-    answers = Counter(" ".join(e.answer.split())[:40] for e in eps if e.answer)
+    # A grade the eval wrote in the answer slot is counted as what it is
+    # ("first answer scored C"), so the writer never calls it the model's answer.
+    answers = Counter(
+        (f"{e.graded} scored {e.answer}".strip() if e.graded is not None else " ".join(e.answer.split())[:40])
+        for e in eps
+        if e.answer
+    )
     fields: dict[str, list[float]] = {}
     for e in eps:
         for k, v in e.values.items():

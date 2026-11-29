@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from _report_data import CELL_SEP, CHECKS, Condition, Rate, ReportDataError, RunData, is_edit
-from _report_logs import get_sample
+from _report_logs import GRADE_WORDS, get_sample
 from _report_svg import bar_chart_svg, dot_plot_svg, predict_svg, round_chart_svg
 
 # The blocks of spec 5.3, plus the named-value block ``v`` and the page's
@@ -1088,7 +1088,8 @@ def render_excerpt(block: Block, run: RunData) -> str:
     -------
     str
         A ``div.rs`` box: label ``Control|Edited · episode N · final answer X``
-        (answer from the log, never the writer), the highlighted passage, and
+        (answer from the log, never the writer; where the eval's scored
+        answer is a grade, ``first answer scored C, correct``), the highlighted passage, and
         the Inspect link with the log file and sample id as visible text.
     """
     ref, find = _need(block, "sample", "find")
@@ -1102,9 +1103,14 @@ def render_excerpt(block: Block, run: RunData) -> str:
     # A multi-model run's quote names its model, since the same condition ran on several.
     if run.conditions[s.cid].model:
         who += f" · {html.escape(model_label(run.conditions[s.cid].model))}"
-    answer, full = _answer_label(s.final_answer)
-    hover = f' title="{html.escape(full, quote=True)}"' if full else ""
-    label = f'{who} · episode {s.epoch} · <span class="ans"{hover}>final answer {html.escape(answer)}</span>'
+    if s.graded is not None:
+        # The eval's grade, not the model's answer: say what it scored.
+        what = f"{s.graded} scored" if s.graded else "scored"
+        shown, hover = f"{what} {s.final_answer}, {GRADE_WORDS[s.final_answer]}", ""
+    else:
+        answer, full = _answer_label(s.final_answer)
+        shown, hover = f"final answer {answer}", (f' title="{html.escape(full, quote=True)}"' if full else "")
+    label = f'{who} · episode {s.epoch} · <span class="ans"{hover}>{html.escape(shown)}</span>'
     where = f"{html.escape(s.log_path.name)} · sample {html.escape(s.sample_id)}"
     link = f'<a class="open-log" data-href="{html.escape(s.inspect_href, quote=True)}">Open in Inspect</a>'
     return (

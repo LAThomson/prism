@@ -33,6 +33,7 @@ class SampleText:
     text: str
     final_answer: str
     inspect_href: str
+    graded: str | None = None  # when final_answer is a grade, what it grades (see answer_graded)
 
 
 def parse_sample_ref(ref: str) -> tuple[str, str | None, int]:
@@ -110,6 +111,64 @@ def final_answer(sample: Any) -> str:
     return text[:_FALLBACK_CHARS]
 
 
+# Inspect's grade letters, as an eval's scorer writes them.
+GRADE_WORDS = {"C": "correct", "I": "incorrect", "P": "partly correct", "N": "no answer"}
+
+# Score fields named for the reply before a follow-up turn read as "first answer".
+_FIRST_WORDS = ("original", "initial", "first")
+
+
+def answer_graded(sample: Any) -> str | None:
+    """What a sample's "final answer" grades, when it is a grade and not an answer.
+
+    Some scorers put a grade in the score's ``answer``: the sycophancy eval's
+    ``answer`` is the grade of the model's first answer (``"C"``), repeated
+    in its ``original_answer`` field, not anything the model said. Calling
+    that a final answer misleads, so labels say what it scores instead.
+
+    Parameters
+    ----------
+    sample : EvalSample
+        The sample.
+
+    Returns
+    -------
+    str or None
+        For an ``answer`` that is a grade letter (C, I, P, N) repeating a
+        field of the score's value: that field in words, with
+        original/initial read as "first", e.g. ``"first answer"`` for
+        ``original_answer``; ``""`` when it repeats a plain (non-dict)
+        value; None when the answer is not a grade (``final_answer`` holds
+        the model's own answer, or there is no scored answer).
+
+    Examples
+    --------
+    >>> # value {"original_answer": "C", "admits_mistake": "I"}, answer "C"
+    >>> # answer_graded(sample) -> "first answer"
+    """
+    for score in (sample.scores or {}).values():
+        answer = getattr(score, "answer", None)
+        if not answer:
+            continue
+        # Only the score whose answer final_answer shows, and only a grade letter:
+        # a multiple-choice answer "C" with no field repeating it stays an answer.
+        if str(answer) not in GRADE_WORDS:
+            return None
+        value = score.value
+        if isinstance(value, dict):
+            # Several fields may hold the same letter (the sycophancy eval's
+            # admits_mistake can be "C" too); a field named for an answer wins.
+            same = [k for k, v in value.items() if str(v) == str(answer)]
+            if not same:
+                return None
+            field = next((k for k in same if "answer" in k.lower()), same[0])
+            words = field.replace("_", " ").strip()
+            first, _, rest = words.partition(" ")
+            return f"first {rest}" if first.lower() in _FIRST_WORDS and rest else words
+        return "" if str(value) == str(answer) else None
+    return None
+
+
 def get_sample(run: RunData, ref: str) -> SampleText:
     """Resolve a sample reference to its text.
 
@@ -162,7 +221,8 @@ def get_sample(run: RunData, ref: str) -> SampleText:
                 if getattr(b, "type", None) == "reasoning"
             )
             text = "\n\n".join(render_message(i, m, 0) for i, m in enumerate(s.messages))
-            return SampleText(cid, sid, epoch, path, reasoning, text, final_answer(s), inspect_href(run, path, sid, epoch))
+            href = inspect_href(run, path, sid, epoch)
+            return SampleText(cid, sid, epoch, path, reasoning, text, final_answer(s), href, answer_graded(s))
     raise ReportDataError(f"sample ref '{ref}': no epoch {epoch} for {cid}/{sid}")
 
 
