@@ -297,6 +297,10 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 .mplot + .mplot { margin-top: 8px; }
 .mname { font-size: 0.75rem; }
 .claim-row .plot.mstack { display: grid; gap: 1px; }
+/* Models whose checks differ: each model's plot carries its own tag, in the tag column. */
+.claim-row .plot.mixed { grid-column: 3 / 5; }
+.claim-row .mrow { display: grid; grid-template-columns: 9rem auto; gap: 14px; align-items: center; }
+.claim-row .mrow .tag { justify-self: start; }
 /* The figure kinds drawn by _report_fig_*.py share one set of rules. */
 .fig { font-family: var(--f-ui); }
 .fig text { font-size: 12px; fill: var(--ink); }
@@ -391,6 +395,7 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
   .claim-row { grid-template-columns: 1.1rem minmax(0, 1fr); }
   .claim-row .plot, .claim-row .tag { grid-column: 2; }
   .claim-row .tag { justify-self: start; }
+  .claim-row .plot.mixed { grid-column: 2; }
   .claim-body, .test-body, .pair { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

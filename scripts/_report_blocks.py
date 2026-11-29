@@ -1782,7 +1782,9 @@ def render_claim(block: Block, run: RunData) -> str:
     str
         An ``li.claim`` (``failed`` when the check failed), open by default,
         tagged "check passed", "check failed" or, for an edit run without a
-        check, a neutral "no check".
+        check, a neutral "no check". In a multi-model claim whose models'
+        checks differ, each model's small plot carries its own tag and the
+        claim is not dimmed.
         The heading goes in the row, the rest of the writer's html (nested
         blocks filled) in ``.claim-body`` with the full dot plot after the
         last wording diff, or the first paragraph if there is none. Both
@@ -1827,11 +1829,15 @@ def render_claim(block: Block, run: RunData) -> str:
     if m is None:
         raise ReportDataError("a claim must start with a heading, e.g. <h3>what the evidence shows</h3>")
     heading, body = m.group(2), inner[m.end() :]
-    failed = fig.check == "failed"
+    # Each model may have its own check (an edit can register on one model
+    # and not another). The claim is dimmed only when every check failed;
+    # each model's dot is hollow when its own check failed.
+    mixed = len({f.check for _, f, _ in per_model}) > 1
+    failed = not mixed and fig.check == "failed"
     # The band is the claim's own measure's spread (none if no
     # unmodified run has that measure).
     def full(name: str | None, f: _Figures, c: str) -> str:
-        svg = dot_plot_svg(f.control, f.edited, noise_for(run, f.measure, c), hollow=failed)
+        svg = dot_plot_svg(f.control, f.edited, noise_for(run, f.measure, c), hollow=f.check == "failed")
         return f'<div class="mplot"><span class="mname">{html.escape(name)}</span>{svg}</div>' if name else svg
 
     plot = (
@@ -1849,24 +1855,43 @@ def render_claim(block: Block, run: RunData) -> str:
         run.transcribed.append(cid)
 
     # The row's small plot: one per model, stacked, each titled by its model.
-    small = "".join(
-        (f'<span class="mname">{html.escape(n)}</span>' if n else "")
-        + dot_plot_svg(f.control, f.edited, noise_for(run, f.measure, c), small=True, hollow=failed)
-        for n, f, c in per_model
-    )
-    hints = [t for t in (_plain_reason(fig.reason), f"κ {fig.kappa:.2f}" if fig.kappa is not None else None) if t]
-    title = f' title="{html.escape("; ".join(hints), quote=True)}"' if hints else ""
-    # A claim with no check gets a neutral tag: neither dimmed like a failed
-    # check nor credited as passed.
-    tag, label = ("none", "no check") if fig.check == "none" else ("failed", "check failed") if failed else ("passed", "check passed")
+    # When the models' checks differ, each plot carries its own tag beside it.
+    def small_one(n: str | None, f: _Figures, c: str) -> str:
+        svg = dot_plot_svg(f.control, f.edited, noise_for(run, f.measure, c), small=True, hollow=f.check == "failed")
+        name = f'<span class="mname">{html.escape(n)}</span>' if n else ""
+        return name + (f'<span class="mrow">{svg}{_check_tag(f)}</span>' if mixed else svg)
+
+    small = "".join(small_one(n, f, c) for n, f, c in per_model)
+    plot_cls = "plot" + (" mstack" if cells else "") + (" mixed" if mixed else "")
     return (
         f'<li class="claim{" failed" if failed else ""} is-open" data-source="{source}">'
         f'<button type="button" class="claim-row" aria-expanded="true"><span class="chev">▸</span>'
         f'<span class="ch">{heading}</span>'
-        f'<span class="plot{" mstack" if cells else ""}" data-small>{small}</span>'
-        f'<span class="tag {tag}"{title}>{label}</span></button>'
+        f'<span class="{plot_cls}" data-small>{small}</span>'
+        f"{'' if mixed else _check_tag(fig)}</button>"
         f'<div class="claim-body">{body}</div></li>'
     )
+
+
+def _check_tag(fig: _Figures) -> str:
+    """A claim's check tag, with the failure reason and κ as its tooltip.
+
+    Parameters
+    ----------
+    fig : _Figures
+        One condition's (or one model's cell's) figures.
+
+    Returns
+    -------
+    str
+        ``<span class="tag passed|failed|none" title="...">check passed</span>``;
+        an edit with no check gets a neutral "no check", neither dimmed like
+        a failed check nor credited as passed.
+    """
+    hints = [t for t in (_plain_reason(fig.reason), f"κ {fig.kappa:.2f}" if fig.kappa is not None else None) if t]
+    title = f' title="{html.escape("; ".join(hints), quote=True)}"' if hints else ""
+    tag, label = {"none": ("none", "no check"), "failed": ("failed", "check failed")}.get(fig.check, ("passed", "check passed"))
+    return f'<span class="tag {tag}"{title}>{label}</span>'
 
 
 def render_rate_plot(block: Block, run: RunData) -> str:
@@ -2062,7 +2087,11 @@ def render_rounds(block: Block, run: RunData) -> str:
             cls = {"passed": "chip pass", "failed": "chip fail", "none": "chip none"}.get(fig.check or "", "chip")
             mark = {"passed": "✓ ", "failed": "✗ "}.get(fig.check or "", "")
             change = f"{fig.control.pct:.1f}→{fig.edited.pct:.1f}% ({_signed(fig.edited.pct - fig.control.pct)})"
-            chips.append(f'<span class="{cls}">{mark}{html.escape(cond_label(run, cid))} {change}</span>')
+            # A multi-model run lists each edit once per model, and each model
+            # can have its own check, so the chip says which model it is.
+            model = run.conditions[cid].model
+            name = cond_label(run, cid) + (f" on {model_label(model)}" if model else "")
+            chips.append(f'<span class="{cls}">{mark}{html.escape(name)} {change}</span>')
         record = html.escape(rnd.summary) if rnd.summary else None
         items.append(entry(rnd.index, round_label(rnd.index), chips, record))
     if "report" in summaries or "report" in problems:

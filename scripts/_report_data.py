@@ -12,7 +12,8 @@ read from this. It joins four sources:
   ``analyst_labels`` that de-blinds them.
 * ``CONDITION_VERDICTS_iter<N>.json`` (top level): the lead's per-condition
   verdicts, keyed by real id; ``check`` is ``passed``, ``failed`` (with a
-  reason) or ``none`` (an edit run without a construal check).
+  reason) or ``none`` (an edit run without a construal check). In a run on
+  several models, ``models`` may give a model its own check.
 
 Runs from before these records existed load fine with ``has_records=False``.
 """
@@ -166,14 +167,22 @@ class Verdict:
     ``compared_with`` names the condition the edit is measured against when
     that is not its round's control: an edit stacked on an earlier round's
     edit (a background) is compared with that background.
+
+    In a run on several models the lead may give each model its own check
+    (``by_model``, keyed by model slug), since an edit can register on one
+    model and not another. Loading copies each model's check to that model's
+    cell, so every verdict a report block sees has ``by_model`` empty and a
+    ``check`` set; ``check`` is None only on a loaded record whose models all
+    have their own.
     """
 
-    check: Literal["passed", "failed", "none"]
+    check: Literal["passed", "failed", "none"] | None
     reason: str | None
     note: str
     kappa: float | None
     measure: str
     compared_with: str | None = None
+    by_model: dict[str, Verdict] = field(default_factory=dict)
 
 
 @dataclass
@@ -483,21 +492,57 @@ def _load_verdicts(files: list[Path], conditions: dict[str, Condition]) -> tuple
                 raise ReportDataError(f"{path.name}: verdict for unknown condition '{cid}'")
             if not isinstance(v, dict):
                 raise ReportDataError(f"{path.name}: the verdict for {cid} is not an object")
-            if v.get("check") not in CHECKS:
-                raise ReportDataError(f"{path.name}: check for {cid} must be one of {', '.join(CHECKS)}, not '{v.get('check')}'")
-            # Only a failed check has a reason; a reason elsewhere would be
-            # shown beside a tag that contradicts it.
-            if v["check"] != "failed" and v.get("reason") is not None:
-                raise ReportDataError(f"{path.name}: a '{v['check']}' check for {cid} takes no reason (got '{v['reason']}')")
-            if v["check"] == "none" and v.get("kappa") is not None:
-                raise ReportDataError(f"{path.name}: {cid} had no check, so it has no check scanner kappa (got {v['kappa']})")
             if "measure" not in v:
                 raise ReportDataError(f"{path.name}: the verdict for {cid} has no key 'measure'")
             base = v.get("compared_with")
             if base is not None and (base not in conditions or base == cid):
                 raise ReportDataError(f"{path.name}: {cid} is compared with unknown condition '{base}'")
-            verdicts[cid] = Verdict(v["check"], v.get("reason"), v.get("note", ""), v.get("kappa"), v["measure"], base)
+
+            # --- per-model checks: each replaces the condition's check for
+            # that model's cell, whole (its reason, note and kappa too)
+            models = v.get("models", {})
+            if not isinstance(models, dict) or not all(isinstance(m, dict) for m in models.values()):
+                raise ReportDataError(f'{path.name}: "models" for {cid} must map each model slug to its own check object')
+            by_model = {
+                slug: Verdict(*_check_fields(m, f"{path.name}: {cid} on {slug}"), v["measure"], base)
+                for slug, m in models.items()
+            }
+            # The condition's own check may be left out when models carry theirs.
+            own = _check_fields(v, f"{path.name}: {cid}") if "check" in v or not by_model else (None, None, v.get("note", ""), None)
+            verdicts[cid] = Verdict(*own, v["measure"], base, by_model)
     return verdicts, summaries
+
+
+def _check_fields(v: dict, where: str) -> tuple[str, str | None, str, float | None]:
+    """Validate one check's fields, from a condition's verdict or one model's entry in it.
+
+    Parameters
+    ----------
+    v : dict
+        Holds ``check`` and optionally ``reason``, ``note`` and ``kappa``.
+    where : str
+        Names the file, condition and model in errors.
+
+    Returns
+    -------
+    tuple
+        (check, reason, note, kappa), with absent optional fields as None or "".
+
+    Raises
+    ------
+    ReportDataError
+        On an unknown check, a reason on a check that did not fail, or a
+        kappa on an edit with no check.
+    """
+    if v.get("check") not in CHECKS:
+        raise ReportDataError(f"{where}: check must be one of {', '.join(CHECKS)}, not '{v.get('check')}'")
+    # Only a failed check has a reason; a reason elsewhere would be
+    # shown beside a tag that contradicts it.
+    if v["check"] != "failed" and v.get("reason") is not None:
+        raise ReportDataError(f"{where}: a '{v['check']}' check takes no reason (got '{v['reason']}')")
+    if v["check"] == "none" and v.get("kappa") is not None:
+        raise ReportDataError(f"{where}: no check, so no check scanner kappa (got {v['kappa']})")
+    return v["check"], v.get("reason"), v.get("note", ""), v.get("kappa")
 
 
 def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = None) -> RunData:
@@ -631,7 +676,8 @@ def _expand_cells(
     conditions : dict
         The label maps' conditions.
     verdicts : dict
-        Verdicts by condition id (the lead writes one per condition, not per model).
+        Verdicts by condition id: one per condition, optionally with a check
+        per model (``by_model``).
     rates, samples : dict
         As loaded; their keys are cell ids where the rates file named models.
 
@@ -639,17 +685,28 @@ def _expand_cells(
     -------
     tuple
         (conditions with each per-model condition replaced by its cells,
-        verdicts with each copied to its condition's cells, a ``compared_with``
+        verdicts with each copied to its condition's cells, each cell taking
+        its model's own check where the lead gave one and a ``compared_with``
         pointing at the same model's cell, the model slugs in first-seen order).
         Unchanged, with no models, when nothing was rated per model.
 
     Raises
     ------
     ReportDataError
-        If a rates file names a cell of an unknown condition.
+        If a rates file names a cell of an unknown condition, a per-model
+        check names a model the condition was not rated on, or a cell has no
+        check (its model has none of its own and the condition gives none).
     """
     cells = list(dict.fromkeys(c for by in rates.values() for c in by if CELL_SEP in c))
     cells += [c for c in samples if CELL_SEP in c and c not in cells]
+
+    # --- per-model checks must name models the condition was rated on
+    for cid, v in verdicts.items():
+        rated = {split_cell(c)[1] for c in cells if split_cell(c)[0] == cid}
+        if unknown := sorted(set(v.by_model) - rated):
+            where = f"rated on {', '.join(sorted(rated))}" if rated else "not rated per model"
+            raise ReportDataError(f"the verdict for {cid} has a check for {', '.join(unknown)}, but the condition was {where}")
+
     if not cells:
         return conditions, verdicts, []
     models = list(dict.fromkeys(split_cell(c)[1] for c in cells))
@@ -669,5 +726,9 @@ def _expand_cells(
         if base in verdicts:
             v = verdicts[base]
             against = f"{v.compared_with}{CELL_SEP}{model}" if v.compared_with else None
-            new_verdicts[cell] = replace(v, compared_with=against)
+            # A model with its own check takes it; the rest share the condition's.
+            own = v.by_model.get(model, v)
+            if own.check is None:
+                raise ReportDataError(f"the verdict for {base} gives no check for model '{model}': add it to \"models\", or give the condition a check")
+            new_verdicts[cell] = replace(own, compared_with=against, by_model={})
     return out, new_verdicts, models

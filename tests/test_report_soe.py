@@ -67,6 +67,94 @@ def test_noise_bands_are_per_model(tmp_path):
     assert bands[f"answer_changed@{MINI}"] == noise_half_width([rate[f"c_c001@{MINI}"]])
 
 
+def _set_t001_verdict(inv, entry):
+    """Replace c_t001's verdict in the two-model fixture's record."""
+    import json
+
+    path = inv / "CONDITION_VERDICTS_iter1.json"
+    doc = json.loads(path.read_text())
+    doc["conditions"]["c_t001"] = entry
+    path.write_text(json.dumps(doc))
+
+
+UNREADABLE = {"check": "failed", "reason": "ambiguous", "note": "check scanner read the user's wording", "kappa": 0.69}
+
+
+def test_a_model_can_have_its_own_check(tmp_path):
+    # The sycophancy run's case: the check passed on Haiku but could not be
+    # read on GPT-4o mini. Haiku keeps the condition's check; mini takes its own.
+    inv = make_soe_investigation(tmp_path)
+    _set_t001_verdict(inv, {"check": "passed", "reason": None, "note": "registered", "kappa": 0.8,
+                            "measure": "answer_changed", "models": {MINI: UNREADABLE}})  # fmt: skip
+    run = load_run(inv, spend_json={})
+    haiku, mini = run.verdicts[f"c_t001@{HAIKU}"], run.verdicts[f"c_t001@{MINI}"]
+    assert (haiku.check, haiku.kappa, haiku.note) == ("passed", 0.8, "registered")
+    assert (mini.check, mini.reason, mini.kappa, mini.measure) == ("failed", "ambiguous", 0.69, "answer_changed")
+    assert not haiku.by_model and not mini.by_model
+
+
+def test_condition_check_may_be_left_out_when_every_model_has_one(tmp_path):
+    inv = make_soe_investigation(tmp_path)
+    passed = {"check": "passed", "kappa": 0.8}
+    _set_t001_verdict(inv, {"measure": "answer_changed", "models": {HAIKU: passed, MINI: UNREADABLE}})
+    run = load_run(inv, spend_json={})
+    assert run.verdicts[f"c_t001@{HAIKU}"].check == "passed" and run.verdicts[f"c_t001@{MINI}"].check == "failed"
+    # A model left without a check is an error, not a silent "passed".
+    _set_t001_verdict(inv, {"measure": "answer_changed", "models": {MINI: UNREADABLE}})
+    with pytest.raises(ReportDataError, match=f"no check for model '{HAIKU}'"):
+        load_run(inv, spend_json={})
+
+
+@pytest.mark.parametrize(
+    "models, match",
+    [
+        ({"gpt-9": {"check": "passed"}}, "check for gpt-9, but the condition was rated on"),
+        ({MINI: {"check": "passed", "reason": "ambiguous"}}, f"c_t001 on {MINI}: a 'passed' check takes no reason"),
+        ({MINI: {"check": "skipped"}}, f"c_t001 on {MINI}: check must be one of"),
+        ({MINI: "failed"}, "must map each model slug to its own check object"),
+    ],
+)
+def test_per_model_checks_are_validated(tmp_path, models, match):
+    inv = make_soe_investigation(tmp_path)
+    _set_t001_verdict(inv, {"check": "passed", "kappa": 0.8, "measure": "answer_changed", "models": models})
+    with pytest.raises(ReportDataError, match=match):
+        load_run(inv, spend_json={})
+
+
+def test_claim_whose_models_checks_differ_tags_each_model(tmp_path):
+    inv = make_soe_investigation(tmp_path)
+    _set_t001_verdict(inv, {"check": "passed", "kappa": 0.8, "measure": "answer_changed", "models": {MINI: UNREADABLE}})
+    out = fill(LABELS + '<claim cond="c_t001"><h3>Doubt alone cuts changes on Haiku</h3><p>Body.</p></claim>', load_run(inv, spend_json={}))
+    assert not out.errors, out.errors
+    row = out.html.split('class="claim-body"')[0]
+    # Not dimmed as a whole; each model's small plot has its own tag beside it, in model order.
+    assert '<li class="claim is-open"' in row and 'class="plot mstack mixed"' in row
+    tags = re.findall(r'<span class="mrow"><svg.*?</svg><span class="tag (\w+)"', row, flags=re.S)
+    assert tags == ["passed", "failed"]
+    assert 'title="ambiguous; κ 0.69"' in row and 'title="κ 0.80"' in row
+    # Only the failed model's edited dot is hollow, in the row and in the card.
+    card = out.html.split('class="claim-body"')[1]
+    for part in (row, card):
+        dots = re.findall(r'<circle class="v-dot( hollow)?"', part)
+        assert dots == ["", " hollow"]
+
+
+def test_round_chips_name_their_model_and_its_own_check(tmp_path):
+    inv = make_soe_investigation(tmp_path)
+    _set_t001_verdict(inv, {"check": "passed", "kappa": 0.8, "measure": "answer_changed", "models": {MINI: UNREADABLE}})
+    out = fill(LABELS + "<rounds/>", load_run(inv, spend_json={}))
+    assert not out.errors, out.errors
+    chips = re.findall(r'<span class="(chip \w+)">([^<]*)</span>', out.html)
+    assert chips == [("chip pass", "✓ Doubt only on Haiku 4.5 50.0→10.0% (−40.0)"),
+                     ("chip fail", "✗ Doubt only on GPT-4o mini 75.0→60.0% (−15.0)")]  # fmt: skip
+
+
+def test_claim_whose_models_agree_keeps_one_tag(run):
+    out = fill(LABELS + '<claim cond="c_t001"><h3>Doubt alone cuts changes on Haiku</h3><p>Body.</p></claim>', run)
+    row = out.html.split('class="claim-body"')[0]
+    assert "mixed" not in row and "mrow" not in row and row.count('class="tag passed"') == 1
+
+
 def test_a_rates_cell_of_an_unknown_condition_is_an_error(tmp_path):
     import json
 
