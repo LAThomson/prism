@@ -254,7 +254,7 @@ def write_fixture_log(
     dataset_name: str | None = None,
     created: str | None = None,
     served_model: str | None = None,
-    compactions: int = 0,
+    compactions: int | list[int] = 0,
     overflow: int = 0,
 ) -> str:
     """Write a small **scored** .eval log so the blackout tests have something to leak.
@@ -294,9 +294,10 @@ def write_fixture_log(
     served_model : str | None
         The model name each sample's output reports, as a provider's reply
         would; none by default.
-    compactions : int
+    compactions : int | list[int]
         How many compaction events each sample records, as a compacting
-        agent's log would.
+        agent's log would: one count for every sample, or one per sample in
+        epoch order, e.g. ``[0, 1, 3]``.
     overflow : int
         How many leading samples end on a reply stopped because the context
         window was full (stop reason ``model_length``).
@@ -376,7 +377,10 @@ def write_fixture_log(
                 error=err,
                 model_usage={"mockllm/model": ModelUsage(input_tokens=10, output_tokens=5, total_tokens=15)},
                 **({"output": output} if output else {}),
-                events=[CompactionEvent(tokens_before=100, tokens_after=10) for _ in range(compactions)],
+                events=[
+                    CompactionEvent(tokens_before=100, tokens_after=10)
+                    for _ in range(compactions[i] if isinstance(compactions, list) else compactions)
+                ],
             )
         )
     results = EvalResults(

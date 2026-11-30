@@ -220,7 +220,7 @@ These three categories are not mutually exclusive (a sample can both hit a limit
 
 Two more counts need the full samples, which sample summaries do not carry. The runner takes them in the same single pass that reads the served model names (`execute_evals.sample_details`):
 
-- **Compactions** — events of type `compaction` across the samples (`inspect_ai.event.CompactionEvent`), one per time the agent's history was compacted
+- **Compactions** — events of type `compaction` (`inspect_ai.event.CompactionEvent`), one per time the agent's history was compacted, counted over the completed samples only (those whose `error` field is unset), with how many of them compacted at least once and the median per completed sample
 - **Context-overflow transcripts** — samples whose final output's `stop_reason` is `model_length`, i.e. the reply stopped because the context window was full
 
 ---
@@ -273,7 +273,7 @@ def the_task(..., compaction: str = "<agreed strategy>", compaction_threshold: f
 - **Where it goes.** Science of evals: a shared modification in Step 2c, before the conditions split, so every arm inherits it, the control included. When compaction is the question under study, conditions differ only in these two parameters: set as each copy's defaults (Pattern B), or as `-T` values (Pattern A), where Step 2c's note on `-T` values being visible in `task_args` applies.
 - **Forensics.** The environment is frozen, so compaction is never added as a standing setting. Record whether the eval already compacts. A candidate explanation that involves compaction is tested by adding the switch to that variant only.
 - **Availability.** Only `react()` takes `compaction=` directly. **`basic_agent()` does not: it accepts the argument and silently ignores it**, so preflight passes, nothing compacts, and the Compactions column reads 0. A `basic_agent` eval needs migrating to `react()`, and a custom agent loop needs Inspect's `compaction()` handler wired into it. Both are bigger edits: raise them with the user as a scope question rather than improvising. If the eval's environment has an Inspect without these classes, compaction is unavailable: say so.
-- **Check it fired.** The Executor report's *Compactions* column shows how often, per condition-model pair. An uneven spread across arms is a confound to note. *Context-Overflow* shows episodes that still ran out of room (judged from each episode's final reply only). Zero compactions alongside non-zero Context-Overflow, under agreed compaction, means the switch is not wired in.
+- **Check it fired.** The Executor report's *Compactions* column shows how often, per condition-model pair, over completed episodes only, with how many of them compacted and the median per episode, e.g. `18 (18 of 20 episodes, median 1)`. An uneven spread across arms is a confound to note. *Context-Overflow* shows episodes that still ran out of room (judged from each episode's final reply only). Zero compactions alongside non-zero Context-Overflow, under agreed compaction, means the switch is not wired in.
 
 ---
 

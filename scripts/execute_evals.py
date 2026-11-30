@@ -815,9 +815,16 @@ def sample_details(log_path: str) -> dict[str, Any]:
     (sample summaries carry none of them). The context counts are transcript
     shape, not quality:
 
-    - *compactions*: compaction events, i.e. times the agent's history was
-      summarised, trimmed or edited down because the context was filling.
-      Non-zero only when the eval's agent was built with compaction.
+    - *compactions*: compaction events over the completed episodes (samples
+      without an error), i.e. times the agent's history was summarised,
+      trimmed or edited down because the context was filling. Non-zero only
+      when the eval's agent was built with compaction. Errored samples are
+      left out, so the count can be divided by the completed episodes.
+    - *compacted_episodes* / *completed_episodes*: how many completed
+      episodes compacted at least once, out of how many completed.
+    - *compactions_median*: the median compactions per completed episode,
+      zeros included; an int when whole, else a half (``1.5``); ``None``
+      when no episode completed.
     - *context_overflow*: samples whose final reply stopped because the
       context window was full (stop reason ``model_length``), i.e. episodes
       that ran out of room rather than finishing.
@@ -830,25 +837,44 @@ def sample_details(log_path: str) -> dict[str, Any]:
     Returns
     -------
     dict
-        ``served_models`` (as :func:`served_models`), ``compactions`` and
-        ``context_overflow``. Example: ``{"served_models":
-        ["gpt-5-2025-08-07"], "compactions": 6, "context_overflow": 1}``.
+        ``served_models`` (as :func:`served_models`), the compaction fields
+        above and ``context_overflow``. Example: ``{"served_models":
+        ["gpt-5-2025-08-07"], "compactions": 18, "compacted_episodes": 18,
+        "completed_episodes": 20, "compactions_median": 1,
+        "context_overflow": 1}``.
     """
+    from statistics import median
+
     from inspect_ai.log import read_eval_log_samples
 
     names = set()
-    compactions = 0
+    # Compactions per completed episode; an errored sample's compactions say
+    # nothing about a finished episode, so they would inflate a per-episode
+    # reading of the total
+    per_episode: list[int] = []
     overflow = 0
     for sample in read_eval_log_samples(log_path, all_samples_required=False):
         output = sample.output
         model = getattr(output, "model", None)
         if model:
             names.add(str(model))
-        compactions += sum(1 for e in (sample.events or []) if e.event == "compaction")
+        if sample.error is None:
+            per_episode.append(sum(1 for e in (sample.events or []) if e.event == "compaction"))
         # A sample that errored before any reply has no choices to stop
         if output is not None and output.choices and output.stop_reason == "model_length":
             overflow += 1
-    return {"served_models": sorted(names), "compactions": compactions, "context_overflow": overflow}
+
+    mid = median(per_episode) if per_episode else None
+    if mid is not None and float(mid).is_integer():
+        mid = int(mid)
+    return {
+        "served_models": sorted(names),
+        "compactions": sum(per_episode),
+        "compacted_episodes": sum(1 for n in per_episode if n),
+        "completed_episodes": len(per_episode),
+        "compactions_median": mid,
+        "context_overflow": overflow,
+    }
 
 
 # How often the live counter re-reads each running eval's log, in seconds.
@@ -2578,8 +2604,14 @@ def _apply_shape(entry: dict[str, Any], log_path: str | None) -> None:
         return
     entry["served_models"] = details["served_models"]
     entry["context"] = {
-        "compactions": details["compactions"],
-        "context_overflow": details["context_overflow"],
+        k: details[k]
+        for k in (
+            "compactions",
+            "compacted_episodes",
+            "completed_episodes",
+            "compactions_median",
+            "context_overflow",
+        )
     }
 
 
@@ -3533,6 +3565,38 @@ def _error_kinds_line(kinds: list[dict[str, Any]] | None) -> str | None:
     return "  - **Errors**: " + "; ".join(parts)
 
 
+def _compactions_cell(ctx: dict[str, Any]) -> str:
+    """The termination table's Compactions cell, from a pair's `context`.
+
+    A bare total hides how it is spread: a few episodes compacting many
+    times reads the same as every episode compacting once. So the total over
+    completed episodes comes with how many of them compacted and the median.
+
+    Parameters
+    ----------
+    ctx : dict
+        A pair's ``context`` from ``status.json`` (empty when the full samples
+        could not be read).
+
+    Returns
+    -------
+    str
+        e.g. ``"18 (18 of 20 episodes, median 1)"``; ``"0"`` when nothing
+        compacted; a bare total from a status file written before the spread
+        was recorded; ``"—"`` when there is no count.
+    """
+    total = ctx.get("compactions")
+    if total is None:
+        return "—"
+    if not total or ctx.get("completed_episodes") is None:
+        return str(total)
+    mid = ctx["compactions_median"]
+    mid = str(int(mid)) if float(mid).is_integer() else f"{mid:.1f}"
+    m = ctx["completed_episodes"]
+    noun = "episode" if m == 1 else "episodes"
+    return f"{total} ({ctx['compacted_episodes']} of {m} {noun}, median {mid})"
+
+
 def render_report(data: dict[str, Any]) -> str:
     """Assemble the draft Executor report from a status file.
 
@@ -3787,7 +3851,7 @@ def render_report(data: dict[str, Any]) -> str:
         # Missing when the full samples couldn't be read, or in a status file
         # written before these counts existed
         ctx = e.get("context") or {}
-        compactions = ctx.get("compactions", "—")
+        compactions = _compactions_cell(ctx)
         overflow = ctx.get("context_overflow", "—")
         out.append(
             f"| {e['condition']} | {e['model']} | {t['no_assistant_msg']} | {t['limit_hit']} "

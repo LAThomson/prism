@@ -92,12 +92,42 @@ def test_served_models_lists_the_names_replies_reported(tmp_path):
 
 def test_sample_details_counts_compactions_and_overflows(tmp_path):
     p = write_fixture_log(str(tmp_path / "a.eval"), epochs=3, compactions=2, overflow=1)
-    assert ee.sample_details(p) == {"served_models": ["mockllm/model"], "compactions": 6, "context_overflow": 1}
+    assert ee.sample_details(p) == {
+        "served_models": ["mockllm/model"],
+        "compactions": 6,
+        "compacted_episodes": 3,
+        "completed_episodes": 3,
+        "compactions_median": 2,
+        "context_overflow": 1,
+    }
 
 
 def test_sample_details_is_zero_for_plain_logs(tmp_path):
     p = write_fixture_log(str(tmp_path / "a.eval"), epochs=2, with_error=True)
-    assert ee.sample_details(p) == {"served_models": [], "compactions": 0, "context_overflow": 0}
+    assert ee.sample_details(p) == {
+        "served_models": [],
+        "compactions": 0,
+        "compacted_episodes": 0,
+        "completed_episodes": 1,
+        "compactions_median": 0,
+        "context_overflow": 0,
+    }
+
+
+def test_sample_details_counts_compactions_over_completed_episodes_only(tmp_path):
+    # The errored last sample's 5 compactions are left out; the zero is kept
+    # in the median
+    p = write_fixture_log(str(tmp_path / "a.eval"), epochs=4, compactions=[0, 1, 3, 5], with_error=True)
+    d = ee.sample_details(p)
+    assert (d["compactions"], d["compacted_episodes"], d["completed_episodes"]) == (4, 2, 3)
+    assert d["compactions_median"] == 1
+
+
+def test_sample_details_median_can_be_a_half(tmp_path):
+    p = write_fixture_log(str(tmp_path / "a.eval"), epochs=4, compactions=[0, 1, 2, 4])
+    d = ee.sample_details(p)
+    assert (d["compactions"], d["compacted_episodes"], d["completed_episodes"]) == (7, 3, 4)
+    assert d["compactions_median"] == 1.5
 
 
 def test_sample_shape_reads_shape_only(tmp_path):
@@ -506,7 +536,13 @@ def test_foreground_run_with_preflight_is_score_free(tmp_path, fake_eval_script,
         assert e["state"] == "success", e
         assert e["samples_completed"] == 2
         assert e["termination"] == {"no_assistant_msg": 0, "limit_hit": 0, "error_terminated": 0}
-        assert e["context"] == {"compactions": 0, "context_overflow": 0}
+        assert e["context"] == {
+            "compactions": 0,
+            "compacted_episodes": 0,
+            "completed_episodes": 2,
+            "compactions_median": 0,
+            "context_overflow": 0,
+        }
         assert e["model_usage"]["mockllm/model"]["total_tokens"] == 60
     # Preflight logs were quarantined out of the Analyst's tree.
     assert not (Path(req["experiment_dir"]) / "logs" / "_preflight").exists()
@@ -558,10 +594,44 @@ def test_termination_table_shows_compactions_and_overflow(tmp_path, fake_eval_sc
     run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, overrides={"skip_preflight": True})
     data = ee.Status.load(run_dir).data
     pid = data["pair_order"][0]
-    data["pairs"][pid]["context"] = {"compactions": 4, "context_overflow": 1}
+    data["pairs"][pid]["context"] = {
+        "compactions": 18,
+        "compacted_episodes": 18,
+        "completed_episodes": 20,
+        "compactions_median": 1,
+        "context_overflow": 1,
+    }
     report = ee.render_report(data)
     assert "| Error-Terminated | Compactions | Context-Overflow |" in report
-    assert "| 0 | 0 | 0 | 4 | 1 |" in report
+    assert "| 0 | 0 | 0 | 18 (18 of 20 episodes, median 1) | 1 |" in report
+
+
+def test_termination_table_prints_a_half_median_with_one_decimal(tmp_path, fake_eval_script, monkeypatch):
+    run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, overrides={"skip_preflight": True})
+    data = ee.Status.load(run_dir).data
+    pid = data["pair_order"][0]
+    data["pairs"][pid]["context"] = {
+        "compactions": 7,
+        "compacted_episodes": 3,
+        "completed_episodes": 4,
+        "compactions_median": 1.5,
+        "context_overflow": 0,
+    }
+    assert "| 7 (3 of 4 episodes, median 1.5) | 0 |" in ee.render_report(data)
+
+
+def test_termination_table_keeps_a_bare_zero_without_compaction(tmp_path, fake_eval_script, monkeypatch):
+    run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, overrides={"skip_preflight": True})
+    report = ee.render_report(ee.Status.load(run_dir).data)
+    assert "| treatment | openai/gpt-5 | 0 | 0 | 0 | 0 | 0 |" in report
+
+
+def test_termination_table_shows_a_bare_count_from_an_older_status_file(tmp_path, fake_eval_script, monkeypatch):
+    run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, overrides={"skip_preflight": True})
+    data = ee.Status.load(run_dir).data
+    pid = data["pair_order"][0]
+    data["pairs"][pid]["context"] = {"compactions": 4, "context_overflow": 1}  # written before the spread existed
+    assert "| 0 | 0 | 0 | 4 | 1 |" in ee.render_report(data)
 
 
 def test_termination_table_marks_missing_context_counts(tmp_path, fake_eval_script, monkeypatch):

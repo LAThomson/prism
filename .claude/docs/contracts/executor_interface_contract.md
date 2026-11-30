@@ -262,7 +262,7 @@ Per condition-model pair that reached full execution, a breakdown of transcript 
 - **No-Assistant-Msg**: transcripts in which the model produced no assistant turns.
 - **Limit-Hit**: transcripts that terminated because a token / message / time limit was reached.
 - **Error-Terminated**: transcripts that terminated with a process-level error flag in the log.
-- **Compactions**: compaction events across the pair's transcripts, i.e. times the agent's history was summarised, trimmed or edited down as its context filled. Non-zero only when the eval's agent compacts (`inspect_reference.md §Compaction switch`).
+- **Compactions**: compaction events across the pair's completed episodes, i.e. times the agent's history was summarised, trimmed or edited down as its context filled. **The count covers completed episodes only**: transcripts that ended in an error are left out, so the total can be divided by the episode count beside it. It is followed by its spread: `18 (18 of 20 episodes, median 1)` means 18 compactions, 18 of the 20 completed episodes compacting at least once, and a median of 1 per completed episode (episodes without a compaction included). A plain `0` when nothing compacted. Non-zero only when the eval's agent compacts (`inspect_reference.md §Compaction switch`).
 - **Context-Overflow**: transcripts whose last reply stopped because the context window was full, so the episode ran out of room rather than finishing.
 - `—` in the last two: the full samples could not be read (the pair's *Errors* line says why).
 

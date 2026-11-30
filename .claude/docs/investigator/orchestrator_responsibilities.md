@@ -300,7 +300,7 @@ The report structure is defined in `executor_interface_contract.md §Report Form
 6. **Read Transcript Termination Metadata.** Per-pair counts of transcripts with no assistant messages, limit hits, and error terminations. Before delegating to the Analyst:
    - If a condition has many empty (no-assistant-msg) transcripts, the Analyst will have little behavioural signal to scan. Note it in the Analyst's `execution_notes` (item 7).
    - If limit hits or error terminations differ markedly between conditions, this is a form of differential attrition — flag it as a potential confound.
-   - *Compactions* should be zero unless the Agreed Scope sets compaction. When it does, a markedly uneven count across arms that were meant to compact identically is a confound to flag in the same way.
+   - *Compactions* should be zero unless the Agreed Scope sets compaction. When it does, a markedly uneven count across arms that were meant to compact identically is a confound to flag in the same way. The count covers completed episodes only and comes with its spread, e.g. `18 (18 of 20 episodes, median 1)`: compare arms on that, rather than dividing the total by all samples, errored ones included.
    - A non-zero *Context-Overflow* count without agreed compaction means episodes ran out of room before finishing. That is a scope question for Step 2j (compaction is strategic, below), never something to fix by quietly adding compaction.
    - These counts describe transcript *shape*, not *quality*. A transcript with assistant messages, no limit hit, and no termination error is unremarkable here regardless of whether its content looks strange — content judgement is the Analyst's job.
 
