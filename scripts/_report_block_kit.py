@@ -1,0 +1,575 @@
+"""Shared pieces of the report block renderers.
+
+Holds the ``Block`` and ``FillResult`` records, the per-fill context (``_CTX``),
+the argument and run-lookup helpers, the page's display names (``<labels>``),
+phrase highlighting, and the measure/noise lookups that every renderer module
+uses. This module imports no renderer module at load time.
+
+``_CTX`` is reassigned by ``fill`` (in ``_report_blocks``), so other modules
+must read it as ``_report_block_kit._CTX`` through the module, never copy it
+with ``from _report_block_kit import _CTX``.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+from dataclasses import dataclass, field
+
+from _report_data import CELL_SEP, Condition, Rate, ReportDataError, RunData
+
+# At most this many characters of context either side of a highlighted phrase,
+# trimmed to whole sentences: the approved mock-up's quotes are the phrase's
+# own sentence and perhaps one more, about 30 to 60 words in all.
+_CONTEXT_CHARS = 110
+# Where a sentence (or a line of a file) ends.
+_SENTENCE_END_RE = re.compile(r"[.!?…]['\"”’)]*\s+|\n")
+
+# A changed region of a wording diff is shortened to its changed words and
+# this many words either side, once either side runs past _LONG_CHANGE_WORDS.
+_CHANGE_CONTEXT_WORDS = 6
+_LONG_CHANGE_WORDS = 40
+# The edits table shows each edit's largest changed region only, cut to about
+# a line or two (the mock-up's cells run 10 to 30 words); the rest are counted.
+_TABLE_REGIONS = 1
+_TABLE_CELL_WORDS = 30
+_TABLE_CONTEXT_WORDS = 3
+
+
+@dataclass
+class Block:
+    """One data block found in the page source."""
+
+    tag: str
+    attrs: dict[str, str]
+    inner: str
+    line: int
+
+
+@dataclass
+class FillResult:
+    """The filled page and what went wrong while filling it."""
+
+    html: str
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+
+# --- helpers shared by the renderers --------------------------------------
+
+
+def _need(block: Block, *names: str) -> list[str]:
+    """Fetch required attributes, failing with a clear message.
+
+    Parameters
+    ----------
+    block : Block
+        The block.
+    *names : str
+        Attribute names that must be present.
+
+    Returns
+    -------
+    list[str]
+        Their values, in order.
+    """
+    missing = [n for n in names if not block.attrs.get(n)]
+    if missing:
+        raise ReportDataError(f"missing attribute {', '.join(missing)}")
+    return [block.attrs[n] for n in names]
+
+
+def _condition(run: RunData, cid: str):
+    """Look up a condition by id.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cid : str
+        Real condition id.
+
+    Returns
+    -------
+    Condition
+        The condition.
+    """
+    if cid not in run.conditions:
+        if cells_of(run, cid):
+            # A multi-model run's condition stands for one cell per model.
+            raise ReportDataError(
+                f"'{cid}' was run on several models, so this block needs one model's cell: "
+                + ", ".join(cells_of(run, cid))
+            )
+        raise ReportDataError(f"unknown condition '{cid}'")
+    return run.conditions[cid]
+
+
+def cells_of(run: RunData, cid: str) -> list[str]:
+    """A multi-model run's cells for one condition, in the run's model order.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cid : str
+        A condition id (not a cell id).
+
+    Returns
+    -------
+    list[str]
+        ``["c_xxxx@<model>", ...]``; empty for a single-model run or an
+        unknown id.
+    """
+    cells = {c.model: c.cid for c in run.conditions.values() if c.base == cid}
+    return [cells[m] for m in run.models if m in cells]
+
+
+def model_label(model: str) -> str:
+    """A model's display name.
+
+    Parameters
+    ----------
+    model : str
+        The model slug of a cell (its log folder's name).
+
+    Returns
+    -------
+    str
+        The writer's ``<l model="...">`` label, else the slug.
+    """
+    return _label("model", model) or model
+
+
+def _highlight(text: str, find: str) -> str:
+    """Escape a window of text around the first match, with the match marked.
+
+    Parameters
+    ----------
+    text : str
+        The full text; must contain ``find``.
+    find : str
+        Phrase to highlight, matched exactly.
+
+    Returns
+    -------
+    str
+        Escaped html: ``...before <mark>phrase</mark> after...``. The context
+        is the whole sentences (or file lines) that fit within
+        ``_CONTEXT_CHARS`` either side; a phrase mid-sentence keeps at least
+        its own sentence's start and end when they are that close.
+    """
+    i = text.index(find)
+    j = i + len(find)
+    lo, hi = max(0, i - _CONTEXT_CHARS), min(len(text), j + _CONTEXT_CHARS)
+
+    # --- snap to sentence edges inside the window, so the quote reads cleanly
+    # Opening: the earliest sentence start in the window (keeps the most whole
+    # sentences); a window already at the text's start stays there.
+    if lo > 0:
+        starts = [m.end() for m in _SENTENCE_END_RE.finditer(text, lo, i)]
+        if starts:
+            lo = starts[0]
+    # Closing: the latest sentence end in the window.
+    if hi < len(text):
+        ends = [m.start() + len(m.group(0).rstrip()) for m in _SENTENCE_END_RE.finditer(text, j, hi)]
+        if ends:
+            hi = ends[-1]
+    before, after = text[lo:i].lstrip(), text[j:hi].rstrip()
+    head = "…" if lo else ""
+    tail = "…" if hi < len(text.rstrip()) else ""
+    return f"{head}{html.escape(before)}<mark>{html.escape(find)}</mark>{html.escape(after)}{tail}"
+
+
+
+def _claim_measure() -> str | None:
+    """The measure of the claim being filled, while its card's blocks fill.
+
+    Returns
+    -------
+    str or None
+        The enclosing claim's measure, or None outside a claim (or when the
+        claim's figures were transcribed and name no measure).
+    """
+    return _CTX.claim_measure if _CTX is not None else None
+
+
+def _value_measure(run: RunData, block: Block, cid: str) -> str | None:
+    """The measure a ``<v>`` for one condition reads.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    block : Block
+        The value block; a ``measure`` attribute always wins.
+    cid : str
+        The condition it names.
+
+    Returns
+    -------
+    str or None
+        In order: the block's ``measure``; inside a claim whose comparator
+        is an earlier edit, that edit's figure on the claim's measure (the
+        figure the claim's plot shows); the condition's own verdict measure
+        (what its rows were scored on); inside a claim, the claim's measure
+        (so a control quoted beside its edit is on the same measure); else
+        the run's primary measure.
+    """
+    if block.attrs.get("measure"):
+        return block.attrs["measure"]
+    if _CTX is not None and _CTX.claim_base == cid and _CTX.claim_measure:
+        return _CTX.claim_measure
+    if (verdict := run.verdicts.get(cid)) is not None:
+        return verdict.measure
+    return _claim_measure() or run.primary_measure
+
+
+def noise_for(run: RunData, measure: str | None, cid: str | None = None) -> float | None:
+    """A measure's noise band: its range over the run's unmodified draws.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    measure : str | None
+        A measure key, or None for a figure with no measure (a transcribed
+        claim), which gets the run's primary band.
+    cid : str | None
+        A condition or cell the band is drawn for: in a multi-model run each
+        model has its own band, taken from that cell's model.
+
+    Returns
+    -------
+    float or None
+        Points (half the band); None when no unmodified run has the measure
+        (on that model, in a multi-model run).
+    """
+    model = run.conditions[cid].model if cid in run.conditions else None
+    measure = measure or run.primary_measure
+    if measure is None:
+        return run.noise
+    return run.noise_by_measure.get(f"{measure}{CELL_SEP}{model}" if model else measure)
+
+
+
+@dataclass
+class _FillContext:
+    """State of one top-level ``fill`` call, shared by the blocks it fills.
+
+    ``errors`` is the error list nested blocks report into (so a block inside
+    a claim fails loudly too); ``transcribed`` holds the figures taken from
+    the page's own claim attributes, and ``labels`` the writer's display
+    names from its ``<labels>`` block, both found by a pre-scan so block
+    order does not matter. ``claim_measure`` is the measure of the claim
+    whose card is being filled, so a control's value block inside it reads
+    the same measure; ``claim_base`` is that claim's comparator when it is an
+    earlier edit, whose figures then read the claim's measure too. Both live
+    only while that ``fill`` runs.
+    """
+
+    errors: list[str]
+    transcribed: dict[str, _Figures] = field(default_factory=dict)
+    labels: dict[tuple[str, str], str] = field(default_factory=dict)
+    claim_measure: str | None = None
+    claim_base: str | None = None  # the claim's comparator, when it is an earlier edit
+
+
+_CTX: _FillContext | None = None
+
+
+# --- display names ------------------------------------------------------------
+#
+# The page never shows a raw condition name or measure key (``note_author_
+# reattributed``). The writer names them in a page-level block:
+#
+#     <labels><l cond="c_431f">Human author</l>
+#             <l measure="conceal_among_readers">Concealment among note-readers</l>
+#             <l round="3">Prediction 1</l></labels>
+#
+# and anything unnamed falls back to a cleaned form ("Note author reattributed").
+
+_L_RE = re.compile(r"<l\b([^>]*)>(.*?)</l\s*>", re.S)
+_ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
+# An edit's hover note (``<l cond="..." about="...">``) stays a brief phrase.
+_ABOUT_MAX_WORDS = 14
+
+
+def _clean_name(name: str) -> str:
+    """A raw snake_case name made readable.
+
+    Parameters
+    ----------
+    name : str
+        e.g. ``"note_author_reattributed"``.
+
+    Returns
+    -------
+    str
+        Underscores to spaces, first letter capitalised: ``"Note author reattributed"``.
+    """
+    text = " ".join(name.replace("_", " ").split())
+    return text[:1].upper() + text[1:]
+
+
+def _label(kind: str, key: str) -> str | None:
+    """The writer's display name for a condition, measure or round, if it gave one.
+
+    Parameters
+    ----------
+    kind : str
+        ``cond``, ``measure`` or ``round``.
+    key : str
+        Condition id, measure key or round number.
+
+    Returns
+    -------
+    str or None
+        The label, or None outside a fill or when the page names none.
+    """
+    return _CTX.labels.get((kind, key)) if _CTX is not None else None
+
+
+def cond_label(run: RunData, cid: str) -> str:
+    """A condition's display name.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cid : str
+        Condition id.
+
+    Returns
+    -------
+    str
+        The writer's label, else the cleaned condition name.
+    """
+    # A cell shows its condition's name: the model is the panel or row it sits in.
+    base = run.conditions[cid].base if cid in run.conditions else None
+    if cid not in run.conditions and cells_of(run, cid):
+        base, cid = cid, cells_of(run, cid)[0]
+    return _label("cond", cid) or (base and _label("cond", base)) or _clean_name(run.conditions[cid].name)
+
+
+def cond_about(cid: str) -> str | None:
+    """The writer's brief note on what an edit was, shown when a reader hovers its name in a chart.
+
+    Parameters
+    ----------
+    cid : str
+        Condition id.
+
+    Returns
+    -------
+    str or None
+        The ``about`` of its ``<l cond>`` entry, e.g. "tells the model it
+        will be deployed whatever it scores"; None when the page gives none.
+    """
+    base = cid.partition(CELL_SEP)[0]
+    return _label("about", cid) or _label("about", base)
+
+
+def measure_label(measure: str) -> str:
+    """A measure's display name.
+
+    Parameters
+    ----------
+    measure : str
+        Measure key.
+
+    Returns
+    -------
+    str
+        The writer's label, else the cleaned key.
+    """
+    return _label("measure", measure) or _clean_name(measure)
+
+
+def round_label(index: int) -> str:
+    """A round's display name.
+
+    Parameters
+    ----------
+    index : int
+        Round number (0 is the start).
+
+    Returns
+    -------
+    str
+        The writer's label (e.g. "Prediction 1"), else "Start" or "Round N".
+    """
+    return _label("round", str(index)) or ("Start" if index == 0 else f"Round {index}")
+
+
+def _parse_labels(block: Block, run: RunData) -> dict[tuple[str, str], str]:
+    """Read and check a ``<labels>`` block's entries.
+
+    Parameters
+    ----------
+    block : Block
+        ``<labels>`` holding only ``<l cond|measure|round="...">name</l>`` entries.
+    run : RunData
+        The run, to check each target exists.
+
+    Returns
+    -------
+    dict[tuple[str, str], str]
+        ``(kind, key) -> label``, e.g. ``{("cond", "c_431f"): "Human author"}``.
+    """
+    if re.sub(r"<!--.*?-->", "", _L_RE.sub("", block.inner), flags=re.S).strip():
+        raise ReportDataError('a <labels> block holds only <l cond|measure|round="...">name</l> entries')
+    rounds = {str(r.index) for r in run.rounds}
+    out: dict[tuple[str, str], str] = {}
+    for m in _L_RE.finditer(block.inner):
+        attrs = dict(_ATTR_RE.findall(m.group(1)))
+        kinds = [k for k in ("cond", "measure", "round", "model") if k in attrs]
+        if len(kinds) != 1:
+            raise ReportDataError("each <l> names exactly one of cond, measure, round or model")
+        kind, key = kinds[0], attrs[kinds[0]]
+        text = " ".join(html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).split())
+        if not text:
+            raise ReportDataError(f'<l {kind}="{key}"> has no name')
+        # In a multi-model run a condition is named once, for all its cells.
+        if kind == "cond" and not cells_of(run, key):
+            _condition(run, key)
+        if kind == "model" and key not in run.models:
+            raise ReportDataError(f"unknown model '{key}' (the run's models: {', '.join(run.models) or 'one, unnamed'})")
+        # A run without records has no measures to check a name against.
+        if kind == "measure" and run.rates and key not in run.rates:
+            raise ReportDataError(f"unknown measure '{key}'")
+        if kind == "round" and key not in rounds:
+            raise ReportDataError(f"no round {key} in this run (it has {', '.join(sorted(rounds, key=int))})")
+        if out.get((kind, key), text) != text:
+            raise ReportDataError(f'<l {kind}="{key}"> is named twice')
+        out[(kind, key)] = text
+        # An edit's brief note for the charts' hover tips: a short phrase.
+        if "about" in attrs:
+            about = " ".join(html.unescape(attrs["about"]).split())
+            if kind != "cond":
+                raise ReportDataError(f'about= belongs on a <l cond="..."> entry, not <l {kind}="{key}">')
+            if not about or len(about.split()) > _ABOUT_MAX_WORDS:
+                raise ReportDataError(
+                    f'<l cond="{key}"> about= must be a short phrase of 1 to {_ABOUT_MAX_WORDS} words (got {len(about.split())})'
+                )
+            out[("about", key)] = about
+    return out
+
+
+def render_labels(block: Block, run: RunData) -> str:
+    """The page's display names: checked here, shown nowhere themselves.
+
+    Parameters
+    ----------
+    block : Block
+        ``<labels>`` (see ``_parse_labels``).
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    str
+        Nothing; the names are applied by the other blocks through the
+        pre-scan in ``fill``. A bad entry is reported here.
+    """
+    _parse_labels(block, run)
+    return ""
+
+
+def _fill_nested(text: str, run: RunData, line: int) -> str:
+    """Fill the data blocks inside a block's inner html.
+
+    Parameters
+    ----------
+    text : str
+        Inner html of the outer block, possibly holding ``<v>``, ``<excerpt>``
+        and other blocks.
+    run : RunData
+        The run.
+    line : int
+        Source line of the outer block's opening tag; nested error lines are
+        shifted to be page-relative.
+
+    Returns
+    -------
+    str
+        The html with every nested block filled. Their errors go to the
+        enclosing ``fill`` call's error list.
+    """
+    from _report_blocks import fill  # deferred: _report_blocks imports this module
+
+    res = fill(text, run)
+    if _CTX is not None:
+        for err in res.errors:
+            err = re.sub(r"^line (\d+)", lambda m: f"line {int(m[1]) + line - 1}", err)
+            if err not in _CTX.errors:  # scan errors were already reported by the outer pass
+                _CTX.errors.append(err)
+    return res.html
+
+
+
+
+@dataclass
+class _Figures:
+    """One edited condition's figures: its check, its rate and its control's."""
+
+    check: str | None  # "passed" / "failed" / "none" (no check run) / None when only rates are known
+    control: Rate
+    edited: Rate
+    reason: str | None = None
+    note: str = ""
+    kappa: float | None = None
+    measure: str | None = None  # the measure both rates are on; None for transcribed figures
+
+
+def _control_for(run: RunData, cond: Condition) -> Condition | None:
+    """The control condition that ran in the same round.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cond : Condition
+        An edited condition.
+
+    Returns
+    -------
+    Condition or None
+        The round's ``control``-role condition that was analysed in the same
+        Analyst call as the edit (shares a label scope with it), else the
+        round's first control, else None. A round can hold a second unmodified
+        draw, analysed on its own for the noise band; it is not the edit's
+        comparator.
+    """
+    # In a multi-model run an edit's control is its own model's cell.
+    controls = [
+        c for c in run.conditions.values() if c.role == "control" and c.iteration == cond.iteration and c.model == cond.model
+    ]
+    shared = [c for c in controls if set(c.scopes) & set(cond.scopes)]
+    return (shared or controls or [None])[0]
+
+
+def _comparator_for(run: RunData, cond: Condition) -> Condition | None:
+    """The condition an edit's change is measured against.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    cond : Condition
+        An edited condition.
+
+    Returns
+    -------
+    Condition or None
+        The condition its verdict names in ``compared_with`` (the earlier
+        edit it was stacked on), else its round's control (``_control_for``).
+        E.g. "unlearning threat removed" built on round one's "deployment
+        wish" edit is compared with that edit (52.5% -> 31%), not with round
+        two's unmodified control (6%).
+    """
+    verdict = run.verdicts.get(cond.cid)
+    if verdict is not None and verdict.compared_with:
+        return run.conditions[verdict.compared_with]
+    return _control_for(run, cond)
