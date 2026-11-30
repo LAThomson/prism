@@ -9,6 +9,7 @@ runs Inspect's own `mockllm` model through the default model factory.
 from __future__ import annotations
 
 import json
+import os
 import re
 
 import pytest
@@ -423,6 +424,41 @@ def test_json_logs_are_read_like_eval_logs(tmp_path):
     assert not problems
     episodes, _ = sc.load_episodes(loaded)
     assert sorted(e.key for e in episodes) == ["c/j0/1", "c/j1/1", "c/j2/1"]
+
+
+def _restatus(src_dir, dest_dir, status: str, errored: int = 0) -> str:
+    """Copy a condition's log with a new status and its first ``errored`` samples marked errored."""
+    from inspect_ai.log import EvalError, read_eval_log, write_eval_log
+
+    (src,) = sc.inspect_log_files(str(src_dir))
+    log = read_eval_log(src)
+    log.status = status
+    for s in log.samples[:errored]:
+        s.error = EvalError(message="cancelled", traceback="", traceback_ansi="")
+    dest_dir.mkdir()
+    dest = str(dest_dir / os.path.basename(src))
+    write_eval_log(log, dest)
+    return dest
+
+
+def test_finished_episodes_of_a_log_the_lead_stopped_are_read(tmp_path, logs):
+    # A stopped batch leaves a "cancelled" log: its finished episodes count, its
+    # cut-off ones are skipped as errors; a log that failed outright stays out.
+    stopped = _restatus(logs / "cond_a", tmp_path / "stopped", "cancelled", errored=2)
+    _restatus(logs / "cond_b", tmp_path / "failed", "error")
+    spec = {"transcripts": {"s": str(tmp_path / "stopped"), "f": str(tmp_path / "failed")},
+            "checks": [{"id": "F", "question": "q", "view": "final"}],
+            "scanner": {"model": "anthropic/x"}, "validator": {"model": "openai/y"}}
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps(spec))
+    loaded, _ = sc.load_spec(str(path))
+    episodes, left_out = sc.load_episodes(loaded)
+    assert {e.condition for e in episodes} == {"s"} and len(episodes) == N_PER_COND - 2
+    assert left_out["stopped_logs"] == [{"log": stopped, "kept": N_PER_COND - 2}]
+    assert left_out["errored_samples"]["s"] == 2
+    assert len(left_out["skipped_logs"]) == 1 and left_out["skipped_logs"][0].endswith("(error)")
+    text = sc.format_summary({"checks": {}, "left_out": left_out}, str(path))
+    assert f"stopped early, finished episodes kept: {os.path.basename(stopped)} ({N_PER_COND - 2})" in text
 
 
 def test_an_episode_too_long_to_send_is_counted_not_sent(tmp_path, logs):

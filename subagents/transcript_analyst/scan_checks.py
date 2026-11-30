@@ -53,8 +53,10 @@ A JSON file::
 
 - ``transcripts``: condition label to a log directory or one log file
   (``.eval``, or a timestamped ``.json`` from older Inspect).
-  Only logs whose status is ``success`` are read; samples with an error are
-  skipped and counted.
+  Logs whose status is ``success`` are read, and so are ``cancelled`` ones (a
+  batch the lead stopped early): their finished episodes count and the summary
+  lists them as stopped early. Logs in any other state are skipped. Samples
+  with an error, including those a stop cut off, are skipped and counted.
 - ``scanner`` / ``validator``: an Inspect model string, optionally with
   ``model_args`` (an OpenRouter provider pin, say). The two must come from
   different author families (``openrouter/`` and any pin ignored) unless the
@@ -526,7 +528,9 @@ def load_episodes(spec: dict[str, Any], limit: int | None = None) -> tuple[list[
     -------
     tuple[list[Episode], dict]
         The episodes, and what was left out: ``{"skipped_logs": [...],
-        "errored_samples": {cond: n}, "duplicates": {cond: n}}``.
+        "stopped_logs": [{"log": path, "kept": n}], "errored_samples": {cond: n},
+        "duplicates": {cond: n}}``. ``stopped_logs`` are cancelled logs whose
+        finished episodes were kept, ``kept`` counting those taken from each.
     """
     from inspect_ai.log import read_eval_log  # lazy: the statistics need no inspect_ai
 
@@ -537,16 +541,19 @@ def load_episodes(spec: dict[str, Any], limit: int | None = None) -> tuple[list[
         for key, windows in (c.get("_windows") or {}).items():
             slices_by_key[key].update((c["view"], *w["messages"]) for w in windows)
     episodes: list[Episode] = []
-    left_out: dict[str, Any] = {"skipped_logs": [], "errored_samples": {}, "duplicates": {}}
+    left_out: dict[str, Any] = {"skipped_logs": [], "stopped_logs": [], "errored_samples": {}, "duplicates": {}}
     for cond, src in spec["transcripts"].items():
         files = sorted(inspect_log_files(src), key=os.path.getmtime)
         by_key: dict[str, Episode] = {}
         errored = dupes = 0
         for f in reversed(files):  # newest first, so a retried pair's latest log wins
             log = read_eval_log(f)
-            if log.status != "success":
+            # A cancelled log is a batch stopped early (by the lead, say): the
+            # episodes that finished are as good as any; the cut-off ones carry errors
+            if log.status not in ("success", "cancelled"):
                 left_out["skipped_logs"].append(f"{f} ({log.status})")
                 continue
+            kept_before = len(by_key)
             for s in log.samples or []:
                 if s.error:
                     errored += 1
@@ -559,6 +566,8 @@ def load_episodes(spec: dict[str, Any], limit: int | None = None) -> tuple[list[
                     key, cond, {v: render(s, v) for v in views},
                     {(v, a, b): render(s, v, (a, b)) for v, a, b in slices_by_key.get(key, ())},
                 )
+            if log.status == "cancelled":
+                left_out["stopped_logs"].append({"log": f, "kept": len(by_key) - kept_before})
         kept = sorted(by_key.values(), key=lambda e: _natural(e.key))
         episodes += kept[:limit] if limit else kept
         left_out["errored_samples"][cond] = errored
@@ -1081,8 +1090,10 @@ def format_summary(summary: dict[str, Any], checks_path: str) -> str:
         if v and v["disagreements"]:
             lines.append(f"    disagreements: {len(v['disagreements'])} (scan_checks.py show {checks_path} <key> --check {cid})")
     left = summary.get("left_out") or {}
+    for stopped in left.get("stopped_logs") or []:
+        lines.append(f"stopped early, finished episodes kept: {os.path.basename(stopped['log'])} ({stopped['kept']})")
     if left.get("skipped_logs"):
-        lines.append(f"skipped logs (not success): {len(left['skipped_logs'])}")
+        lines.append(f"skipped logs (not success or stopped early): {len(left['skipped_logs'])}")
     if any((left.get("errored_samples") or {}).values()):
         lines.append(f"errored samples skipped: {left['errored_samples']}")
     return "\n".join(lines)
