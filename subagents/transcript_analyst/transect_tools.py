@@ -71,7 +71,16 @@ def environment_pins() -> dict[str, str]:
     dict[str, str]
         e.g. ``{"transect": "0.7.0", "inspect_ai": "0.3.292", ...}``.
     """
-    dists = {"transect": "transect", "inspect_ai": "inspect-ai", "inspect_scout": "inspect-scout", "pandas": "pandas"}
+    # Every package ENV_PREFIX installs or Transect resolves that the
+    # instrument's numbers depend on, so a rebuild pinning them all matches
+    dists = {
+        "transect": "transect",
+        "inspect_ai": "inspect-ai",
+        "inspect_scout": "inspect-scout",
+        "pandas": "pandas",
+        "anthropic": "anthropic",
+        "openai": "openai",
+    }
     return {name: version(dist) for name, dist in dists.items()}
 
 

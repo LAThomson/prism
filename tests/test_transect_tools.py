@@ -417,4 +417,5 @@ def _window_items(log_dir, tid, load):
 
 
 def test_environment_pins_names_transect():
-    assert set(environment_pins()) >= {"transect", "inspect_ai", "inspect_scout", "pandas"}
+    # every package the environment is built with, so a rebuild pins them all
+    assert set(environment_pins()) >= {"transect", "inspect_ai", "inspect_scout", "pandas", "anthropic", "openai"}

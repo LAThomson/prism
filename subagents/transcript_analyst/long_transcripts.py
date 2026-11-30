@@ -24,6 +24,7 @@ own environment. The statistics reuse `forensic_checks.wilson_ci`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -261,11 +262,13 @@ def miss_rate(
     Returns
     -------
     dict | None
-        ``{"rate", "ci95", "estimated_misses", "sampled", "misses"}``, where
-        rate = estimated misses ÷ (narrowed positives + estimated misses) and
-        the interval puts the sampled fraction's Wilson bounds through the same
-        formula. None when no positive was observed anywhere, since a miss
-        rate is then undefined.
+        ``{"rate", "ci95", "estimated_misses", "sampled", "misses", "exact"}``,
+        where rate = estimated misses ÷ (narrowed positives + estimated misses)
+        and the interval puts the sampled fraction's Wilson bounds through the
+        same formula. When every negative was read, the misses are a count,
+        not an estimate: ``exact`` is True and the interval is the rate
+        itself. None when no positive was observed anywhere (an empty
+        condition included), since a miss rate is then undefined.
 
     Raises
     ------
@@ -279,33 +282,112 @@ def miss_rate(
     >>> m["estimated_misses"], round(m["rate"], 3)
     (12.0, 0.231)
     """
-    if not 0 <= misses <= sampled <= narrowed_negatives:
-        raise ValueError(f"need 0 <= misses <= sampled <= negatives, got {misses}, {sampled}, {narrowed_negatives}")
-    if narrowed_negatives > 0 and sampled == 0:
-        raise ValueError("there are narrowed negatives but none were read exhaustively")
+    _check_counts(narrowed_negatives, sampled, misses)
 
-    # No negatives: nothing can have been missed
-    if narrowed_negatives == 0:
-        return {"rate": 0.0, "ci95": (0.0, 0.0), "estimated_misses": 0.0, "sampled": 0, "misses": 0}
+    # Nothing observed at all: undefined, like any condition with no positives
     if narrowed_positives == 0 and misses == 0:
         return None
+    # No negatives: nothing can have been missed
+    if narrowed_negatives == 0:
+        return {"rate": 0.0, "ci95": (0.0, 0.0), "estimated_misses": 0.0, "sampled": 0, "misses": 0, "exact": True}
 
     def rate_at(q: float) -> float:
         # The rate rises monotonically with the sampled fraction q, so the
         # interval's ends map straight through
-        est = q * narrowed_negatives
-        total = narrowed_positives + est
-        return est / total if total else 0.0
+        return _rate(narrowed_positives, q * narrowed_negatives)
 
     q = misses / sampled
-    q_lo, q_hi = wilson_ci(misses, sampled)
+    q_lo, q_hi = _fraction_bounds(narrowed_negatives, sampled, misses)
     return {
         "rate": rate_at(q),
         "ci95": (rate_at(q_lo), rate_at(q_hi)),
         "estimated_misses": q * narrowed_negatives,
         "sampled": sampled,
         "misses": misses,
+        "exact": sampled == narrowed_negatives,
     }
+
+
+def pooled_miss_rate(counts: dict[str, tuple[int, int, int, int]]) -> dict | None:
+    """The narrowing miss rate over every condition at once.
+
+    Each condition's estimated misses (its sampled miss fraction scaled to its
+    negatives) are added up, as are its narrowed positives, and the rate is
+    the same formula as :func:`miss_rate`. The interval is conservative: its
+    ends take every condition at the same end of its own sampled fraction's
+    Wilson interval at once. A condition whose negatives were all read
+    contributes its exact count to both ends.
+
+    Parameters
+    ----------
+    counts : dict[str, tuple[int, int, int, int]]
+        Condition → ``(narrowed_positives, narrowed_negatives, sampled,
+        misses)``, the arguments :func:`miss_rate` takes.
+
+    Returns
+    -------
+    dict | None
+        ``{"rate", "ci95", "estimated_misses", "sampled", "misses",
+        "exact"}``, totals across conditions; ``exact`` when every condition's
+        negatives were all read, and then the interval is the rate itself.
+        None when no positive was observed anywhere.
+
+    Raises
+    ------
+    ValueError
+        As :func:`miss_rate`, for any condition's counts.
+
+    Examples
+    --------
+    >>> p = pooled_miss_rate({"a": (40, 60, 10, 2), "b": (20, 180, 30, 0)})
+    >>> p["estimated_misses"], round(p["rate"], 3)   # 12 ÷ (60 + 12)
+    (12.0, 0.167)
+    """
+    for neg_sampled_misses in counts.values():
+        _check_counts(*neg_sampled_misses[1:])
+    positives = sum(c[0] for c in counts.values())
+    misses = sum(c[3] for c in counts.values())
+    if positives == 0 and misses == 0:
+        return None
+
+    # Estimated misses at each condition's point estimate and interval ends
+    est = lo = hi = 0.0
+    for _, neg, sampled, k in counts.values():
+        if neg == 0:
+            continue
+        q_lo, q_hi = _fraction_bounds(neg, sampled, k)
+        est += k / sampled * neg
+        lo += q_lo * neg
+        hi += q_hi * neg
+    return {
+        "rate": _rate(positives, est),
+        "ci95": (_rate(positives, lo), _rate(positives, hi)),
+        "estimated_misses": est,
+        "sampled": sum(c[2] for c in counts.values()),
+        "misses": misses,
+        "exact": all(c[2] == c[1] for c in counts.values()),
+    }
+
+
+def _check_counts(negatives: int, sampled: int, misses: int) -> None:
+    """Refuse counts that cannot come from sampling a condition's narrowed negatives."""
+    if not 0 <= misses <= sampled <= negatives:
+        raise ValueError(f"need 0 <= misses <= sampled <= negatives, got {misses}, {sampled}, {negatives}")
+    if negatives > 0 and sampled == 0:
+        raise ValueError("there are narrowed negatives but none were read exhaustively")
+
+
+def _fraction_bounds(negatives: int, sampled: int, misses: int) -> tuple[float, float]:
+    """The sampled miss fraction's 95% bounds: Wilson's, or the fraction itself when every negative was read."""
+    if sampled == negatives:
+        return misses / sampled, misses / sampled
+    return wilson_ci(misses, sampled)
+
+
+def _rate(positives: float, estimated_misses: float) -> float:
+    """Missed share of all positives: estimated misses ÷ (positives + estimated misses)."""
+    total = positives + estimated_misses
+    return estimated_misses / total if total else 0.0
 
 
 def newcombe_ci(k1: int, n1: int, k2: int, n2: int) -> tuple[float, float]:
@@ -553,9 +635,15 @@ def write_timeline(timeline: dict, artefacts_dir: str) -> Path:
     Path
         ``<artefacts_dir>/analyst/transect/timelines/<condition>_<sample>_<epoch>.json``,
         with anything outside ``[A-Za-z0-9_.-]`` in the parts replaced by ``_``.
+        A name that needed replacing also gets ``-`` and 8 hex characters of
+        a hash of the original parts, so ids that sanitise alike (``a/b`` and
+        ``a_b``) never overwrite each other's timeline.
     """
     ep = timeline["episode"]
-    name = "_".join(re.sub(r"[^A-Za-z0-9_.-]", "_", str(ep[k])) for k in ("condition", "sample_id", "epoch"))
+    parts = [str(ep[k]) for k in ("condition", "sample_id", "epoch")]
+    name = "_".join(re.sub(r"[^A-Za-z0-9_.-]", "_", p) for p in parts)
+    if name != "_".join(parts):
+        name += "-" + hashlib.sha1("\0".join(parts).encode()).hexdigest()[:8]
     path = Path(artefacts_dir) / "analyst" / "transect" / "timelines" / f"{name}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(timeline, indent=2))

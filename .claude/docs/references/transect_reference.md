@@ -51,7 +51,8 @@ A digest is Transect's one-line summary of a turn: its reasoning, text, tool cal
 | `make_windows(n_turns, size, overlap=0)` | Inclusive turn windows covering an episode |
 | `select_windows(windows, turns)` | Indices of windows holding any rule-selected turn |
 | `episode_positive(window_results)` | Any window positive |
-| `miss_rate(pos, neg, sampled, misses)` | One condition's miss rate and 95% interval |
+| `miss_rate(pos, neg, sampled, misses)` | One condition's miss rate and 95% interval; exact, with no interval, when every negative was read |
+| `pooled_miss_rate({cond: (pos, neg, sampled, misses)})` | The miss rate over all conditions, with a conservative 95% interval |
 | `drift(rates)` | `[narrowing drift]`: a Newcombe difference test on each pair of conditions' sampled miss fractions |
 | `misses_flag(rate)` | `[narrowing misses]`: a sampled miss, or an upper 95% bound over 20% |
 | `newcombe_ci(k1, n1, k2, n2)` | 95% interval on a difference of two proportions |
@@ -154,7 +155,7 @@ Frames are not anonymised: they carry prompts and task text. Keep them under you
 
 ## Timelines for the reports
 
-For each episode quoted under `### Transcript excerpts`, `export_timeline` writes `analyst/transect/timelines/<condition>_<sample>_<epoch>.json`:
+For each episode quoted under `### Transcript excerpts`, `export_timeline` writes `analyst/transect/timelines/<condition>_<sample>_<epoch>.json` (an id with characters outside letters, digits, `_`, `.` and `-` gets them replaced and a short hash added, so two ids never share a file):
 
 ```json
 {

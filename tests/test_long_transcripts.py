@@ -21,6 +21,7 @@ from subagents.transcript_analyst.long_transcripts import (
     miss_rate,
     misses_flag,
     newcombe_ci,
+    pooled_miss_rate,
     select_windows,
     should_enable,
     write_timeline,
@@ -102,6 +103,32 @@ def test_miss_rate_edges():
         miss_rate(5, 10, 0, 0)  # a check that read nothing
 
 
+def test_miss_rate_is_exact_when_every_negative_was_read():
+    # 20 of 20 negatives read: the 2 misses are a count, not an estimate
+    m = miss_rate(40, 20, 20, 2)
+    assert m["exact"] is True and m["rate"] == 2 / 42 and m["ci95"] == (m["rate"], m["rate"])
+    assert miss_rate(40, 60, 10, 2)["exact"] is False
+
+
+def test_an_empty_condition_has_no_miss_rate():
+    assert miss_rate(0, 0, 0, 0) is None
+
+
+def test_pooled_miss_rate_adds_the_conditions_estimates():
+    # a: 2 of 10 sampled → 12 of 60 estimated; b: 0 of 30 sampled
+    p = pooled_miss_rate({"a": (40, 60, 10, 2), "b": (20, 180, 30, 0)})
+    assert p["estimated_misses"] == 12 and p["rate"] == pytest.approx(12 / 72)
+    lo, hi = p["ci95"]
+    assert lo < p["rate"] < hi
+    # b saw no misses, but its unread negatives still widen the upper end
+    alone = pooled_miss_rate({"a": (40, 60, 10, 2), "b": (20, 0, 0, 0)})
+    assert hi > alone["ci95"][1]
+    # every negative read everywhere: exact, so no interval
+    ex = pooled_miss_rate({"a": (40, 20, 20, 2), "b": (20, 10, 10, 0)})
+    assert ex["exact"] is True and ex["ci95"] == (ex["rate"], ex["rate"]) and ex["rate"] == 2 / 62
+    assert pooled_miss_rate({"a": (0, 30, 10, 0), "b": (0, 0, 0, 0)}) is None
+
+
 def test_sample_size_is_thirty():
     assert MISS_SAMPLE_MIN == 30
 
@@ -170,7 +197,17 @@ def test_write_timeline_path(tmp_path):
 def test_write_timeline_makes_sample_ids_filename_safe(tmp_path):
     ep = {"condition": "c_1", "sample_id": "task/42:a", "epoch": 2, "n_turns": 0}
     p = write_timeline(build_timeline(ep, [], [], [], None, []), str(tmp_path))
-    assert p.name == "c_1_task_42_a_2.json"
+    assert p.name.startswith("c_1_task_42_a_2-") and p.suffix == ".json"
+    assert all(ch.isalnum() or ch in "_.-" for ch in p.name)
+
+
+def test_ids_that_sanitise_alike_get_separate_timelines(tmp_path):
+    # "a/b" and "a_b" both sanitise to "a_b"; neither may overwrite the other
+    paths = {
+        write_timeline(build_timeline({"condition": "c", "sample_id": s, "epoch": 1, "n_turns": 0}, [], [], [], None, []), str(tmp_path))
+        for s in ("a/b", "a_b")
+    }
+    assert len(paths) == 2 and tmp_path / "analyst" / "transect" / "timelines" / "c_a_b_1.json" in paths
 
 
 # --- Checking a log folder before Scout reads it ------------------------------
