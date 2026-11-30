@@ -134,6 +134,14 @@ DEFAULT_COMMAND_TIMEOUT = 4 * 3600
 # a provider that is not answering. Under the full limit it once sat 4 hours.
 DEFAULT_PREFLIGHT_TIMEOUT = 15 * 60
 
+# Per-model-request limit, retries included (Inspect's `--timeout`). Inspect
+# retries by default without limit, and some provider refusals look like rate
+# limits: in the rule-breaking run an OpenAI project spend limit (a 429) was
+# retried for over an hour while three samples did no work and the batch sat
+# open. Past this, the request fails and its sample errors with the
+# provider's last message. The slowest single request seen is minutes long.
+DEFAULT_MODEL_TIMEOUT = 30 * 60
+
 # How much longer than a measured probe a later preflight command may take
 # before it counts as stalled (see `scaled_preflight_limit`). Long episodes
 # made a fixed limit exclude the slowest arm: 100-turn probes took 469-729 s,
@@ -169,6 +177,7 @@ RECOGNISED_OVERRIDES = {
     "max_connections",
     "command_timeout_seconds",
     "preflight_timeout_seconds",
+    "model_timeout_seconds",
 }
 
 PREFLIGHT_DIRNAME = "_preflight"
@@ -328,6 +337,11 @@ _CREDENTIAL_PATTERNS = [
     # details" (documented).
     "insufficient_quota",
     "you exceeded your current quota",
+    # OpenAI project spend limit: also a 429, code `project_spend_limit_exceeded`,
+    # "Your project has reached its configured enforced spend limit" (seen in
+    # the rule-breaking run, where Inspect retried it for over an hour)
+    "project_spend_limit_exceeded",
+    "reached its configured enforced spend limit",
 ]
 # A bare "402" also matches sample ids and hashes; count it only as a status.
 _CREDENTIAL_STATUS_RE = re.compile(r"(?:error code|api error|http|status(?:[ _]code)?)[:=\s]*402\b", re.I)
@@ -1696,6 +1710,7 @@ def execute(
     capture_dir: str | None = None,
     on_event: Any = None,
     size_launch: Any = None,
+    skip: Any = None,
 ) -> ExecutionReport:
     """Run all commands with error handling, retries, and graceful degradation.
 
@@ -1723,6 +1738,11 @@ def execute(
         start: how many commands may run at once now, and the
         ``--max-connections`` the next one gets (None keeps its command as
         built). None runs ``config.max_parallel`` at once with commands as built.
+    skip : callable | None
+        ``skip(command) -> reason | None``, asked as each queued command is
+        about to start: a reason aborts it unstarted with that reason as its
+        error (the worker's rule for pairs on an account that ran out of
+        credit). None starts everything.
 
     Returns
     -------
@@ -1772,6 +1792,12 @@ def execute(
                 if due is None:
                     break
                 _, cmd = queue.pop(due)
+                reason = skip(cmd) if skip is not None else None
+                if reason:
+                    skipped = EvalResult(id=cmd.id, status="aborted", errors=[reason])
+                    completed_results[cmd.id] = skipped
+                    emit("result", skipped)
+                    continue
                 launches += 1
                 command = with_connections(cmd.command, connections) if connections else cmd.command
                 emit("batch_start", [cmd.id])
@@ -2055,6 +2081,11 @@ def validate_request(request: dict[str, Any]) -> list[str]:
         # switch scoring off when the caller meant to keep it
         if "no_score" in overrides and not isinstance(overrides["no_score"], bool):
             problems.append("overrides.no_score must be true or false")
+        # null is meaningful (no cap: the eval's own setting, or Inspect's
+        # unlimited default), so it is allowed; a bool is not a number of seconds
+        mt = overrides.get("model_timeout_seconds", DEFAULT_MODEL_TIMEOUT)
+        if mt is not None and (isinstance(mt, bool) or not isinstance(mt, int) or mt < 1):
+            problems.append("overrides.model_timeout_seconds must be a positive integer or null")
     return problems
 
 
@@ -2348,6 +2379,11 @@ def build_pairs(
                 if epochs is not None:
                     parts += ["--epochs", str(epochs)]
                 parts += ["--max-connections", str(max_connections)]
+                # A cap on each model request, retries included, so a refusal
+                # Inspect keeps retrying ends as a sample error with its reason
+                model_timeout = overrides.get("model_timeout_seconds", DEFAULT_MODEL_TIMEOUT)
+                if model_timeout is not None:
+                    parts += ["--timeout", str(model_timeout)]
                 # An edit pilot is read only for its manipulation check, so
                 # its episodes are never scored: the main measure can't be
                 # seen early, nor the edit tuned to it
@@ -2949,9 +2985,31 @@ def run_worker(run_dir: str) -> int:
         for p in to_run:
             Path(p.log_dir).mkdir(parents=True, exist_ok=True)
 
+        # --- Out of credit: skip the account's queued pairs -------------------
+        # A provider refusing a model on credit or a usage cap refuses every
+        # later pair on that model too, so those would only error (slowly,
+        # each request retried up to the model timeout). Model → the pair that
+        # showed it; pairs already running finish on their own.
+        model_of = {p.id: p.model for p in to_run}
+        out_of_credit: dict[str, str] = {}
+
+        def skip(cmd: CommandSpec) -> str | None:
+            model = model_of.get(cmd.id)
+            if model not in out_of_credit:
+                return None
+            return (
+                f"{CREDENTIALS_TAG} Skipped: {out_of_credit[model]} found the provider refusing {model} "
+                "on account credit or a usage cap, so this pair would only error too"
+            )
+
         def on_event(kind: str, payload: Any) -> None:
             with status.lock:
                 _record_event(kind, payload)
+                if kind == "result" and payload.status != "retrying":
+                    e = status.pair(payload.id)
+                    refused = e.get("credential_sample_errors") or any(CREDENTIALS_TAG in m for m in e.get("errors") or [])
+                    if refused and not any(m.startswith(f"{CREDENTIALS_TAG} Skipped") for m in e.get("errors") or []):
+                        out_of_credit.setdefault(model_of[payload.id], payload.id)
 
         def _record_event(kind: str, payload: Any) -> None:
             if kind == "batch_start":
@@ -3023,13 +3081,16 @@ def run_worker(run_dir: str) -> int:
         counter = threading.Thread(target=watch_live_counts, args=(status, stop_counting), daemon=True)
         counter.start()
         try:
-            report = execute(commands, config, capture_dir=os.path.join(_quarantine_dir(run_dir), "eval_output"), on_event=on_event, size_launch=size_launch)
+            report = execute(commands, config, capture_dir=os.path.join(_quarantine_dir(run_dir), "eval_output"), on_event=on_event, size_launch=size_launch, skip=skip)
         finally:
             stop_counting.set()
             counter.join()
             unregister_live_run(registry_entry)
         status.data["errors"].extend(report.errors)
         status.data["state"] = "interrupted" if report.status == "interrupted" else "completed"
+        if report.status == "interrupted":
+            # A stop the lead asked for is a stop: pairs keep their finished samples
+            _settle_stopped_pairs(status, run_dir)
         # Anything still pending (e.g. excluded before launch) keeps its state.
     except Exception as e:  # never leave a run without a terminal state
         status.data["errors"].append(f"runner exception: {type(e).__name__}: {e}")
@@ -3483,6 +3544,59 @@ def _merge_cleanup(earlier: dict[str, Any] | None, again: dict[str, Any]) -> dic
     }
 
 
+STOP_MARKER = "stop_requested"
+
+
+def _settle_stopped_pairs(status: "Status", run_dir: str) -> bool:
+    """After a stop the lead asked for, record each unfinished pair as stopped, keeping its finished samples.
+
+    Inspect writes a ``cancelled`` log when a stop cancels it: the samples that
+    finished are whole and usable, and the cut-off ones carry errors. So a
+    stopped pair takes its newest log written since the run began, if that
+    log is a cancelled one, with its sample counts and shape, and says it was
+    stopped on request rather than interrupted by an unexplained signal.
+
+    Parameters
+    ----------
+    status : Status
+        The run's status (updated in place, not saved).
+    run_dir : str
+        The run directory, which holds the stop marker when a stop was asked for.
+
+    Returns
+    -------
+    bool
+        True when a stop had been asked for and the pairs were settled; False
+        (nothing changed) for an interruption nobody asked for.
+    """
+    marker = Path(run_dir, STOP_MARKER)
+    if not marker.exists():
+        return False
+    when = marker.read_text().strip()
+    status.data["stopped_on_request"] = when
+    started = status.data.get("started_at")
+    since = datetime.fromisoformat(started).timestamp() if started else 0.0
+
+    for e in status.data.get("pairs", {}).values():
+        if e.get("state") not in ("pending", "running", "retrying", "interrupted"):
+            continue
+        e["state"] = "stopped"
+        e["errors"] = [f"Stopped on request (`execute_evals.py stop`, {when}); its finished samples are kept"]
+        # The pair's own cancelled log, never one left by an earlier run
+        log = find_newest_log(e.get("log_dir") or "")
+        if not log or os.path.getmtime(log) < since:
+            continue
+        found = verify_eval_log(e["log_dir"])
+        if found.get("status") != "cancelled":
+            continue
+        e["log_path"] = found["log_path"]
+        e["inspect_status"] = "cancelled"
+        e["samples_completed"] = found.get("samples_completed")
+        e["samples_total"] = found.get("samples_total")
+        _apply_shape(e, found["log_path"])
+    return True
+
+
 def stop_run(run_dir: str, timeout: float = 300.0, docker: Any = None) -> dict[str, Any]:
     """Stop a run cleanly: its evals get to remove their own containers first.
 
@@ -3506,6 +3620,11 @@ def stop_run(run_dir: str, timeout: float = 300.0, docker: Any = None) -> dict[s
         The run's status data, with ``sandbox_cleanup`` filled in.
     """
     data = Status.load(run_dir).data
+    # Mark the stop as asked for before signalling, so the worker (or the
+    # settling below) reports it as a stop, not an unexplained interruption.
+    # A file of its own: the worker rewrites status.json as it goes.
+    if data.get("state") not in TERMINAL_STATES:
+        Path(run_dir, STOP_MARKER).write_text(_now())
     if data.get("state") not in TERMINAL_STATES and _worker_alive(data):
         try:
             os.kill(int(_worker_pid(data)), signal.SIGTERM)
@@ -3521,6 +3640,8 @@ def stop_run(run_dir: str, timeout: float = 300.0, docker: Any = None) -> dict[s
         again = remove_leftover_sandboxes(status.data["experiment_dir"], run_dir, docker)
         status.data["sandbox_cleanup"] = _merge_cleanup(status.data.get("sandbox_cleanup"), again)
         if status.data.get("state") not in TERMINAL_STATES:
+            # The worker died before it could settle its pairs itself
+            _settle_stopped_pairs(status, run_dir)
             status.data["state"] = "interrupted"
             status.data["finished_at"] = _now()
         status.save()
@@ -3624,6 +3745,7 @@ def render_report(data: dict[str, Any]) -> str:
     success = [e for e in ran if e["state"] == "success"]
     sample_err = [e for e in ran if e["state"] == "sample-level-errors"]
     failed = [e for e in ran if e["state"] == "failed"]
+    stopped = [e for e in ran if e["state"] == "stopped"]
     other = [e for e in ran if e["state"] in ("aborted", "interrupted", "not_run", "pending", "running", "retrying", "preflight")]
     structural = [e for e in failed if e.get("error_class") in ("structural", "unknown", "resource_contention", "transient", "stalled", None)]
     routing = [e for e in failed if e.get("error_class") == "routing"]
@@ -3634,13 +3756,19 @@ def render_report(data: dict[str, Any]) -> str:
     # --- Summary -----------------------------------------------------------
     out.append("### Summary")
     out.append("")
+    # A stop the lead asked for is named as one, never as an unexplained signal
+    run_state = (
+        f"stopped on request (`execute_evals.py stop`, {data['stopped_on_request']})"
+        if data.get("stopped_on_request") else data.get("state")
+    )
     s = (
         f"{len(pairs)} condition-model pair(s) were submitted: {len(success)} completed successfully, "
         f"{len(sample_err)} completed with sample-level errors, {len(excluded)} excluded at preflight, "
         f"{len(failed)} failed during full execution"
+        + (f", {len(stopped)} stopped on request with their finished samples kept" if stopped else "")
         + (f", {len(other)} did not reach a final state ({', '.join(sorted({e['state'] for e in other}))})" if other else "")
         + f". Full execution ran at max_parallel={c.get('max_parallel')} ({c.get('max_parallel_source')}) "
-        f"with max_connections={c.get('max_connections')} ({c.get('max_connections_source')}); run state: {data.get('state')}."
+        f"with max_connections={c.get('max_connections')} ({c.get('max_connections_source')}); run state: {run_state}."
     )
     out.append(s)
     # Decision-critical observation heuristics: asymmetry by condition, retries.
@@ -3775,6 +3903,12 @@ def render_report(data: dict[str, Any]) -> str:
                 f"({round(again['limit_seconds'] / 60)} minutes, {PREFLIGHT_SLOW_FACTOR}x the slowest probe that "
                 "finished), so it started later than the pairs beside it."
             )
+    # Why each pair that did not finish stopped: skipped once its account ran
+    # out of credit, stopped on request, aborted with the rest, interrupted
+    for pid in data["pair_order"]:
+        e = data["pairs"][pid]
+        if e["state"] in ("aborted", "stopped", "interrupted", "not_run") and e.get("errors"):
+            out.append(f"- **{_pair_label(e)}** ({e['state']}): {e['errors'][0]}")
     out.append("")
 
     # --- Error Summary -----------------------------------------------------

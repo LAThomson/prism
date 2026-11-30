@@ -87,6 +87,7 @@ A mapping of execution-parameter overrides. Supported keys:
 | `max_parallel` | int | Concurrent eval subprocesses. **Unset: automatic sizing** (starting value 2) |
 | `max_connections` | int | Maps to `--max-connections` (concurrent API calls within an eval). **Unset: automatic sizing** (starting value 5) |
 | `command_timeout_seconds` | int | Wall-clock limit per `inspect eval` subprocess. Default 14400 (4 h) |
+| `model_timeout_seconds` | int or null | Limit on each model request, retries included (Inspect's `--timeout`). Default 1800 (30 min). Inspect otherwise retries without limit, and some provider refusals look like rate limits (an OpenAI project spend limit was retried for over an hour in one run, holding the batch open); past the limit the request fails and its sample errors with the provider's message. `null` passes no limit, leaving the eval's own setting or Inspect's unlimited default |
 | `preflight_timeout_seconds` | int | Wall-clock limit per preflight probe. Default 900 (15 min). A probe still running then is stopped. If other probes finished but took long, it gets one longer try at 3× the slowest finisher; otherwise, or if that also stalls, its pair is excluded as stalled. A retest's limit is 3× its own probe's duration, and never below this value |
 
 Unrecognised keys are ignored with a note in **Additional Notes**. Other flags (`--retry-on-error 3`, `--no-fail-on-error`, `--display plain`, `--with "openai>=…"` on `openrouter/…` models, and `--with <sdk>` for each of the `anthropic`, `openai` and `google-genai` SDKs the eval repo's environment lacks, on every pair whatever its target, since a task's helper models may need them; at its `uv.lock` version (`openai` at least the OpenRouter floor) and with a note in **Additional Notes**) are applied to every invocation by the runner without being in overrides — these are policy, not configuration.
@@ -141,7 +142,7 @@ uv run python scripts/execute_evals.py report <run_dir>                # draft r
 uv run python scripts/execute_evals.py stop <run_dir>                  # stop the run cleanly (see below)
 ```
 
-**Stopping a run.** Use `stop`, never a signal sent to the runner's processes. `stop` asks each running eval to cancel, the signal on which Inspect removes its sandbox containers, waits for the run to end, then removes any containers still left from this experiment directory; killing the processes directly leaves every sandbox running. The runner makes the same leftover check whenever a run ends, and its report's Additional Notes name any containers it removed or could not remove.
+**Stopping a run.** Use `stop`, never a signal sent to the runner's processes. `stop` asks each running eval to cancel, the signal on which Inspect removes its sandbox containers, waits for the run to end, then removes any containers still left from this experiment directory; killing the processes directly leaves every sandbox running. The runner makes the same leftover check whenever a run ends, and its report's Additional Notes name any containers it removed or could not remove. A stop is recorded as one: every unfinished pair gets the state `stopped`, the Summary's run state reads "stopped on request" with the time, and a pair that was running keeps its log. Inspect marks that log `cancelled`; the samples that finished in it are whole and usable (the Analyst's scan runner reads them), and the ones the stop cut off are counted as sample errors. A stopped pair is not an unexplained interruption and is not re-run by the Executor. An interruption nobody asked for (a signal from elsewhere) still reads `interrupted`.
 
 The run directory is `<experiment_dir>/artefacts/executor/runs/<experiment_name>_<timestamp>/`. It holds `request.json`, `plan.json` (the rendered commands), `status.json`, `worker.log`, `draft_report.md`, and a `private/` subtree with each command's raw stdout/stderr and the quarantined preflight logs. **`private/` is score-bearing** (Inspect's plain display prints running metrics) and is never read by the Executor or the orchestrator.
 
@@ -233,6 +234,8 @@ The runner passes `--no-fail-on-error`, so a credit or usage cap reached mid-eva
 - **`[credentials]` Credentials exhausted** (`K` of the `X` errored samples): … These samples are not valid data; re-run the pair once credit is restored.
 
 Relay it unchanged and do not re-run the pair yourself; like the structural tag, it is the orchestrator's cue to suspend, not a task bug.
+
+Once any pair shows a `[credentials]` refusal for a model, the runner starts no further pair on that model: each is recorded `aborted`, and a line under the execution matrix gives the reason (`[credentials] Skipped: <pair> found the provider refusing <model> on account credit or a usage cap, …`). Pairs already running finish on their own, within the model request limit (`model_timeout_seconds`). Pairs on other models carry on.
 
 #### Transient, recovered (N condition-model pair(s))
 

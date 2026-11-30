@@ -342,6 +342,45 @@ def test_validate_request_refuses_a_non_boolean_no_score(tmp_path):
     assert not any("no_score" in p for p in ee.validate_request(req))
 
 
+def test_every_model_request_gets_a_time_cap_including_its_retries(tmp_path):
+    # Inspect retries some provider refusals forever (round 3: an OpenAI spend
+    # limit, retried for an hour); a cap turns that into a sample error
+    _, req = make_request(tmp_path)
+    pair = ee.build_pairs(req, 4)[0]
+    for cmd in (pair.command, pair.preflight_command, pair.retest_command):
+        assert f" --timeout {ee.DEFAULT_MODEL_TIMEOUT} " in f"{cmd} "
+    assert ee.DEFAULT_MODEL_TIMEOUT == 1800
+    req["overrides"] = {"model_timeout_seconds": 600}
+    assert " --timeout 600" in ee.build_pairs(req, 4)[0].command
+    # null leaves the eval's own setting (or Inspect's unlimited default)
+    req["overrides"] = {"model_timeout_seconds": None}
+    assert "--timeout" not in ee.build_pairs(req, 4)[0].command
+    assert "model_timeout_seconds" in ee.RECOGNISED_OVERRIDES
+
+
+@pytest.mark.parametrize("value, ok", [(600, True), (None, True), (0, False), ("600", False), (True, False)])
+def test_validate_request_checks_the_model_timeout(tmp_path, value, ok):
+    _, req = make_request(tmp_path)
+    req["overrides"] = {"model_timeout_seconds": value}
+    bad = any("model_timeout_seconds" in p for p in ee.validate_request(req))
+    assert bad is not ok
+
+
+def test_a_provider_spend_limit_counts_as_running_out_of_credit():
+    # The 429 that stalled round 3; Inspect retries it as a rate limit
+    real = (
+        "Error code: 429 - {'error': {'code': 'project_spend_limit_exceeded', 'message': 'Your project has "
+        "reached its configured enforced spend limit. Update your limit at https://platform.openai.com/settings/"
+        "proj_x/limits.', 'param': None, 'type': 'insufficient_quota'}}"
+    )
+    # and should a provider drop the quota type, the code and wording alone
+    bare = real.replace("'type': 'insufficient_quota'", "'type': 'requests'")
+    for text in (real, bare, bare.replace("project_spend_limit_exceeded", "x")):
+        assert ee.is_credential_exhaustion(text)
+        assert ee.is_provider_credential_error(text)
+    assert not ee.is_credential_exhaustion("Error code: 429 - rate limit reached for requests")
+
+
 def test_validate_request_catches_contract_violations(tmp_path):
     _, req = make_request(tmp_path)
     req["conditions"]["Bad-Name"] = {"task": "missing.py"}

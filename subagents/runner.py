@@ -552,6 +552,11 @@ CREDENTIAL_PATTERNS: tuple[str, ...] = (
     # not observed in the archive).
     "insufficient_quota",
     "you exceeded your current quota",
+    # OpenAI project spend limit, also a 429: code `project_spend_limit_exceeded`,
+    # "Your project has reached its configured enforced spend limit" (observed
+    # in the rule-breaking run, retried by Inspect for over an hour).
+    "project_spend_limit_exceeded",
+    "reached its configured enforced spend limit",
 )
 
 # A bare "402" also matches sample ids and hashes, so the status code counts

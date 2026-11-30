@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import execute_evals as ee
 from conftest import make_request, substitute_fake_eval
@@ -244,6 +245,23 @@ def test_the_same_structural_failure_across_the_run_aborts_the_rest(tmp_path, mo
     assert any("aborting remaining commands" in e for e in report.errors)
 
 
+def test_a_command_the_skip_rule_names_is_aborted_with_its_reason_not_started(tmp_path, monkeypatch):
+    # The worker's rule: once a pair's provider refused on credit, queued pairs
+    # on that account would only error too, so they never start
+    seen = _engine(monkeypatch, {"a": 0.05})
+    done: set[str] = set()
+
+    def on_event(kind, payload):
+        if kind == "result":
+            done.add(payload.id)
+
+    skip = lambda cmd: "[credentials] skipped: a ran out of credit" if "a" in done and cmd.id in "cd" else None  # noqa: E731
+    report = ee.execute(_commands(tmp_path, list("abcd")), _config(1), on_event=on_event, skip=skip)
+    assert [r.status for r in report.results] == ["success", "success", "aborted", "aborted"]
+    assert report.results[2].errors == ["[credentials] skipped: a ran out of credit"]
+    assert [cid for cid, _, _ in seen["started"]] == ["a", "b"]
+
+
 def test_retries_wait_out_their_backoff_without_holding_up_others(tmp_path, monkeypatch):
     flaky = [(1, "ConnectionError: Connection reset by peer"), (0, "")]
     seen = _engine(monkeypatch, {"b": 0.05}, outputs={"a": flaky})
@@ -280,6 +298,49 @@ def test_a_run_with_no_override_is_sized_automatically_and_says_so(tmp_path, fak
     assert "automatic" in ee.render_status(data)
     # The run left the machine's registry when it ended
     assert ee.count_live_runs() == 1 and not os.listdir(os.environ["PRISM_RUN_REGISTRY"])
+
+
+def test_once_a_model_runs_out_of_credit_its_queued_pairs_are_skipped(tmp_path, fake_eval_script, monkeypatch):
+    # Every sample errors on an OpenAI spend limit; one condition at a time,
+    # so each model's second condition is still queued when its first returns
+    monkeypatch.setenv("FAKE_EVAL_MODE", "sample_error")
+    monkeypatch.setenv("FAKE_EVAL_ERROR", "Error code: 429 - {'error': {'code': 'project_spend_limit_exceeded', 'type': 'insufficient_quota'}}")
+    path, _ = make_request(
+        tmp_path, models=["openai/gpt-x", "anthropic/claude-y"],
+        overrides={"epochs": 2, "max_parallel": 1, "skip_preflight": True},
+    )
+    run_dir, problems = ee.prepare_run(path)
+    assert not problems, problems
+    substitute_fake_eval(run_dir, fake_eval_script)
+    ee.run_worker(run_dir)
+    pairs = ee.Status.load(run_dir).data["pairs"]
+    for model in ("openai-gpt-x", "anthropic-claude-y"):
+        first, second = pairs[f"baseline__{model}"], pairs[f"treatment__{model}"]
+        assert first["state"] == "sample-level-errors" and first["credential_sample_errors"]
+        # skipped unstarted, saying which pair showed the account was out
+        assert second["state"] == "aborted" and second["attempts"] == 0
+        (reason,) = second["errors"]
+        assert reason.startswith(ee.CREDENTIALS_TAG) and f"baseline__{model}" in reason
+    # the draft report says why each skipped pair never ran
+    report = ee.render_report(ee.Status.load(run_dir).data)
+    assert report.count(f"{ee.CREDENTIALS_TAG} Skipped") == 2
+
+
+def test_the_draft_names_a_stop_from_the_lead_as_a_stop(tmp_path, fake_eval_script, monkeypatch):
+    path, _ = make_request(tmp_path, overrides={"epochs": 2, "skip_preflight": True})
+    run_dir, _ = ee.prepare_run(path)
+    substitute_fake_eval(run_dir, fake_eval_script)
+    ee.run_worker(run_dir)
+    # As if the lead had stopped the batch while the second pair was going
+    status = ee.Status.load(run_dir)
+    status.data["pairs"]["treatment__openai-gpt-5"]["state"] = "running"
+    Path(run_dir, ee.STOP_MARKER).write_text("2026-11-26T04:40:20+00:00")
+    assert ee._settle_stopped_pairs(status, run_dir)
+    report = ee.render_report(status.data)
+    assert "1 stopped on request with their finished samples kept" in report
+    assert "run state: stopped on request (`execute_evals.py stop`, 2026-11-26T04:40:20+00:00)" in report
+    assert "(stopped): Stopped on request" in report
+    assert "interrupted by signal" not in report
 
 
 def test_a_requested_number_turns_automatic_sizing_off(tmp_path, fake_eval_script, monkeypatch):

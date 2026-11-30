@@ -167,3 +167,58 @@ def test_a_stopped_eval_gets_sigint_first(tmp_path):
     ee._kill_group(proc)
     assert mark.read_text() == "SIGINT"
     assert time.monotonic() - started < 10
+
+
+# --- A stop from the lead is a stop -------------------------------------------------
+
+
+def _stoppable_run(tmp_path: Path) -> tuple[Path, Path]:
+    """A run whose worker is gone mid-batch: one pair running with a cancelled log, one never started."""
+    from conftest import write_fixture_log
+
+    exp, run = make_run(tmp_path, "r1", state="running", pid=999_999_999, started_at="2000-01-01T00:00:00+00:00")
+    data = json.loads((run / "status.json").read_text())
+    data["pair_order"] = ["c1__m", "c2__m"]
+    data["pairs"] = {
+        pid: {"condition": pid[:2], "model": "m", "route": "direct", "log_dir": str(exp / "logs" / pid[:2]),
+              "state": state, "attempts": 1 if state == "running" else 0, "process_retries": 0, "log_path": None,
+              "inspect_status": None, "samples_completed": None, "samples_total": None, "errors": []}
+        for pid, state in (("c1__m", "running"), ("c2__m", "pending"))
+    }
+    (run / "status.json").write_text(json.dumps(data))
+    # What Inspect leaves when a stop cancels it: a cancelled log, the cut-off
+    # sample errored, the rest finished
+    write_fixture_log(str(exp / "logs" / "c1" / "x.eval"), epochs=4, with_error=True, errored=1, status="cancelled")
+    return exp, run
+
+
+def test_a_stop_from_the_lead_is_recorded_as_a_stop_with_finished_samples_kept(tmp_path):
+    exp, run = _stoppable_run(tmp_path)
+    data = ee.stop_run(str(run), timeout=1, docker=FakeDocker([]))
+    assert data["stopped_on_request"]
+    running, queued = data["pairs"]["c1__m"], data["pairs"]["c2__m"]
+    # the pair that was going keeps its log and the samples that finished
+    assert running["state"] == "stopped"
+    assert running["log_path"] == str(exp / "logs" / "c1" / "x.eval") and running["inspect_status"] == "cancelled"
+    assert running["samples_total"] == 4 and running["sample_errors"] == 1
+    assert "stopped on request" in running["errors"][0].lower()
+    # the one that never started is stopped too, with nothing to keep
+    assert queued["state"] == "stopped" and queued["log_path"] is None
+    assert json.loads((run / "status.json").read_text())["pairs"]["c1__m"]["state"] == "stopped"
+
+
+def test_a_log_from_before_the_run_is_never_taken_for_the_stopped_pair(tmp_path):
+    exp, run = _stoppable_run(tmp_path)
+    data = json.loads((run / "status.json").read_text())
+    data["started_at"] = "2999-01-01T00:00:00+00:00"  # every log on disk predates the run
+    (run / "status.json").write_text(json.dumps(data))
+    data = ee.stop_run(str(run), timeout=1, docker=FakeDocker([]))
+    assert data["pairs"]["c1__m"]["state"] == "stopped" and data["pairs"]["c1__m"]["log_path"] is None
+
+
+def test_an_interruption_nobody_asked_for_stays_an_interruption(tmp_path):
+    # No stop marker: a signal from elsewhere (a reboot, a killed shell)
+    exp, run = _stoppable_run(tmp_path)
+    status = ee.Status.load(str(run))
+    assert ee._settle_stopped_pairs(status, str(run)) is False
+    assert status.data["pairs"]["c1__m"]["state"] == "running" and "stopped_on_request" not in status.data
