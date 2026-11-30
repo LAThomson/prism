@@ -263,8 +263,8 @@ Per condition-model pair that reached full execution, a breakdown of transcript 
 - **Limit-Hit**: transcripts that terminated because a token / message / time limit was reached.
 - **Error-Terminated**: transcripts that terminated with a process-level error flag in the log.
 - **Compactions**: compaction events across the pair's completed episodes, i.e. times the agent's history was summarised, trimmed or edited down as its context filled. **The count covers completed episodes only**: transcripts that ended in an error are left out, so the total can be divided by the episode count beside it. It is followed by its spread: `18 (18 of 20 episodes, median 1)` means 18 compactions, 18 of the 20 completed episodes compacting at least once, and a median of 1 per completed episode (episodes without a compaction included). A plain `0` when nothing compacted. Non-zero only when the eval's agent compacts (`inspect_reference.md §Compaction switch`).
-- **Context-Overflow**: transcripts whose last reply stopped because the context window was full, so the episode ran out of room rather than finishing.
-- `—` in the last two: the full samples could not be read (the pair's *Errors* line says why).
+- **Context-Overflow**: transcripts whose last reply stopped because the context window was full, so the episode ran out of room rather than finishing. It is judged from each transcript's final reply only, so a reply cut off earlier in an episode that then carried on is not counted.
+- `—` in the last two: the full samples could not be read, or the status file predates these counts. The report does not say why; the reason is in the pair's `errors` list in the run's `status.json`.
 
 These are counts of transcript *shape*, not *quality*. A transcript with assistant messages present, no limit hit, and no termination error is reported as unremarkable here regardless of content — that judgement belongs to the Analyst.
 
