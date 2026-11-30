@@ -274,6 +274,19 @@ def test_unfinished_alive_invocation_is_not_relaunched(tmp_path, monkeypatch, ca
     assert out.index("analyst iter2 #1") < out.index("still running") < out.index("analyst iter2 #2") < out.index(relaunch)
 
 
+def test_unfinished_report_subagent_points_at_the_page_build(tmp_path, capsys):
+    """A failed report writer is listed, but rerun through the builder, never relaunched alone."""
+    inv = tmp_path / "inv"
+    r = _receipt(inv, "report", 1, request={"page": "p"}, state="finished", exit_code=2, started="2026-10-01T10:00:00+00:00")
+    write_json(Path(r["receipt"]), {**r, "role": "report_writer"})
+
+    [entry] = ls.unfinished(str(inv))
+    assert entry["builder_only"] and entry["relaunch"] is None
+    assert ls.main(["list", str(inv), "--unfinished"]) == 0
+    out = capsys.readouterr().out
+    assert "rerun scripts/build_report.py" in out and "relaunch (from the target root)" not in out
+
+
 def test_unfinished_empty_prints_a_line(tmp_path, capsys):
     inv = tmp_path / "inv"
     _receipt(inv, "iter2", 1, request={"topic": "t"}, state="finished", exit_code=0, started="2026-10-01T10:00:00+00:00")

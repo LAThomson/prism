@@ -79,6 +79,9 @@ ROLES: dict[str, str] = {
     "report_line_editor": "report_line_editor",
 }
 
+# Roles only `scripts/build_report.py` launches, each fed the previous one's output.
+BUILDER_ROLES = frozenset({"report_writer", "report_reader", "report_line_editor"})
+
 # Environment variable through which `subagents/runner.py` learns where to
 # write its cost sidecar for this invocation.
 COST_FILE_ENV = "PRISM_COST_FILE"
@@ -650,7 +653,8 @@ def unfinished(investigation: str) -> list[dict[str, Any]]:
     list[dict]
         One entry per unfinished invocation, oldest first: ``receipt``,
         ``alive`` (still running — let it finish, launch nothing over it),
-        and ``relaunch`` (argv, None while alive).
+        ``relaunch`` (argv, None while alive or for a report sub-agent) and
+        ``builder_only`` (a report sub-agent: rerun ``build_report.py``).
     """
     receipts = list_receipts(investigation)
     clean = [
@@ -674,7 +678,12 @@ def unfinished(investigation: str) -> list[dict[str, Any]]:
         if superseded:
             continue
         alive = r.get("state") not in ("finished", "failed") and _receipt_alive(r)
-        out.append({"receipt": r, "alive": alive, "relaunch": None if alive else relaunch_command(r)})
+        # The report sub-agents belong to the page builder, which feeds each
+        # one the previous one's output: relaunching one alone would bypass
+        # it, so the remedy is rerunning the build.
+        builder_only = r.get("role") in BUILDER_ROLES
+        relaunch = None if alive or builder_only else relaunch_command(r)
+        out.append({"receipt": r, "alive": alive, "relaunch": relaunch, "builder_only": builder_only})
     return out
 
 
@@ -770,6 +779,8 @@ def main(argv: list[str] | None = None) -> int:
             print(describe(e["receipt"]))
             if e["alive"]:
                 print("  -> still running: let it finish; do not relaunch over it")
+            elif e["builder_only"]:
+                print("  -> part of the report page build: rerun scripts/build_report.py rather than relaunching it")
             else:
                 print("  -> relaunch (from the target root): " + shlex.join(e["relaunch"]))
         return 0
