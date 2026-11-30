@@ -32,7 +32,7 @@ uv run python scripts/launch_subagent.py list investigations/<name> [--unfinishe
 
 ### Optional: `subagent_max_turns` (all agents)
 
-The Agent SDK turn cap the sub-agent runs under (default 100). Raise it for a work order known to need more turns (a many-condition Analyst ladder), or lower it to bound a cheap check. A sub-agent that hits the cap returns no report and the runner's error names it (`subtype=error_max_turns`).
+The Agent SDK turn cap the sub-agent runs under (default 100). Raise it for a work order known to need more turns (a many-condition Analyst ladder), or lower it to bound a cheap check. A sub-agent that hits the cap is resumed for one short stretch with every tool blocked, to write up what it has: its report then starts with a `PARTIAL REPORT:` line and an "Unfinished work" section, and its cost sidecar says `"partial_report": true` (the `subtype` stays `error_max_turns`). Treat what it lists as unfinished as not done: re-ask for just those parts, with a higher cap if the whole order was too big. Only if that resume also fails does the sub-agent return no report, with the runner's error naming the cap (`subtype=error_max_turns`).
 
 **Mode-conditional required fields (Red-Teaming Critic only).** Every other agent validates a flat list of required fields at exit code 1. The Critic's only flat requirement is `mode`; each mode's further fields are validated when the prompt is built. A bad `mode`, or a mode missing one of its fields, therefore surfaces as an **agent error (exit code 2)** — check the request against `critic_interface_contract.md §Modes` before reading a Critic exit 2 as an API failure.
 

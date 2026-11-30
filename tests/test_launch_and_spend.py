@@ -358,8 +358,102 @@ def test_no_output_error_names_the_subtype(monkeypatch):
 
     monkeypatch.setattr(runner, "ClaudeAgentOptions", FakeOptions)
     monkeypatch.setattr(runner, "query", fake_query)
-    with pytest.raises(RuntimeError, match=r"subtype=error_max_turns.*num_turns=100.*max_turns=100"):
+    with pytest.raises(RuntimeError, match=r"subtype=error_max_turns.*num_turns=100.*max_turns=100.*No partial report"):
         asyncio.run(runner.run_agent("p", "s", ["Bash"], [], "Analyst"))
+
+
+# --- partial reports after the turn cap ---------------------------------------------
+
+
+def _capped(**kw):
+    from claude_agent_sdk import ResultMessage
+
+    base = dict(subtype="error_max_turns", duration_ms=10, duration_api_ms=8, is_error=True, num_turns=100,
+                session_id="sess-1", stop_reason=None, result=None, total_cost_usd=2.0,
+                usage={"input_tokens": 1000, "output_tokens": 100})  # fmt: skip
+    return ResultMessage(**{**base, **kw})
+
+
+def test_turn_cap_salvages_a_partial_report(tmp_path, monkeypatch, capsys):
+    """A capped run is resumed in its own session, tools blocked, and its report comes back marked partial."""
+    from subagents import runner
+
+    calls = []
+
+    async def fake_query(prompt, options):
+        calls.append((prompt, options))
+        if options.resume is None:
+            yield _capped()
+        else:
+            yield _capped(subtype="success", is_error=False, num_turns=1, total_cost_usd=0.25, stop_reason="end_turn",
+                          usage={"input_tokens": 10, "output_tokens": 50}, result="Unfinished work\n- condition B\n\n### Summary\nA is up.")  # fmt: skip
+
+    cost = tmp_path / "cost_iter1_analyst_1.json"
+    monkeypatch.setenv(runner.COST_FILE_ENV, str(cost))
+    monkeypatch.setattr(runner, "query", fake_query)
+    out = asyncio.run(runner.run_agent("p", "s", ["Bash", "Read"], [], "Transcript Analyst", max_turns=100))
+
+    # The report says up front that it is partial and why, then the agent's own text.
+    assert out.startswith("PARTIAL REPORT: Transcript Analyst reached its turn cap (100 turns)")
+    assert out.endswith("Unfinished work\n- condition B\n\n### Summary\nA is up.")
+    # The resume reuses the capped session, a short cap, and blocks every tool.
+    (prompt, resumed) = calls[1]
+    assert resumed.resume == "sess-1" and resumed.max_turns == runner.SALVAGE_MAX_TURNS
+    assert "Unfinished work" in prompt and "cannot use any more tools" in prompt
+    [matcher] = resumed.hooks["PreToolUse"]
+    assert matcher.matcher is None
+    verdict = asyncio.run(matcher.hooks[0]({"tool_name": "Read", "tool_input": {}}, "t1", {}))
+    assert verdict["decision"] == "block" and "Turn limit reached" in verdict["reason"]
+    # One sidecar holds both stretches, still saying the cap was hit.
+    data = json.loads(cost.read_text())
+    assert data["partial_report"] is True and data["subtype"] == "error_max_turns" and data["is_error"] is False
+    assert data["num_turns"] == 101 and data["total_cost_usd"] == 2.25
+    assert data["usage"] == {"input_tokens": 1010, "output_tokens": 150}
+    assert "partial_report=yes" in capsys.readouterr().err
+
+
+def test_failed_salvage_keeps_the_turn_cap_error_and_counts_its_cost(tmp_path, monkeypatch):
+    from subagents import runner
+
+    async def fake_query(prompt, options):
+        yield _capped(num_turns=100 if options.resume is None else 3, total_cost_usd=2.0 if options.resume is None else 0.5)
+
+    cost = tmp_path / "cost.json"
+    monkeypatch.setenv(runner.COST_FILE_ENV, str(cost))
+    monkeypatch.setattr(runner, "query", fake_query)
+    with pytest.raises(RuntimeError, match=r"error_max_turns.*No partial report could be salvaged \(subtype=error_max_turns\)"):
+        asyncio.run(runner.run_agent("p", "s", ["Bash"], [], "Analyst"))
+    data = json.loads(cost.read_text())
+    assert data["partial_report"] is False and data["num_turns"] == 103 and data["total_cost_usd"] == 2.5
+
+
+def test_salvage_crash_leaves_the_original_error(monkeypatch):
+    from subagents import runner
+
+    async def fake_query(prompt, options):
+        if options.resume is not None:
+            raise ValueError("boom")
+        yield _capped()
+
+    monkeypatch.setattr(runner, "query", fake_query)
+    with pytest.raises(RuntimeError, match=r"error_max_turns.*No partial report could be salvaged: ValueError: boom"):
+        asyncio.run(runner.run_agent("p", "s", ["Bash"], [], "Analyst"))
+
+
+def test_other_failures_are_not_salvaged(monkeypatch):
+    """Only the turn cap is salvaged: an API error result is raised as before, with no resume."""
+    from subagents import runner
+
+    resumes = []
+
+    async def fake_query(prompt, options):
+        resumes.append(options.resume)
+        yield _capped(subtype="error_during_execution", result="overloaded")
+
+    monkeypatch.setattr(runner, "query", fake_query)
+    with pytest.raises(RuntimeError, match="error_during_execution"):
+        asyncio.run(runner.run_agent("p", "s", ["Bash"], [], "Analyst"))
+    assert resumes == [None]
 
 
 def test_executor_agent_reads_max_turns_and_persists_request(tmp_path, monkeypatch):

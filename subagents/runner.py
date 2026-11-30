@@ -1,5 +1,6 @@
 """Shared Agent SDK runner for all sub-agents."""
 
+import dataclasses
 import fnmatch
 import functools
 import glob
@@ -10,6 +11,7 @@ import os
 import re
 import shlex
 import sys
+import types
 from datetime import datetime, timezone
 from types import ModuleType
 from typing import Any
@@ -1491,8 +1493,23 @@ async def run_agent(
             _write_cost_sidecar(agent_name, resolved_model, route, result_message)
         raise RuntimeError(f"{agent_name}: {kind}: {exc}") from exc
 
+    # --- Turn cap: salvage a partial report rather than lose the work ---
+    # A sub-agent that runs out of turns returns nothing, and a whole round
+    # of an Analyst's work was lost that way. Resume its session for a short
+    # tool-free stretch to write up what it has, marked as partial.
+    salvage_note = ""
+    cost_record: Any = result_message  # what the sidecar records: the run plus any salvage attempt
+    if result_message is not None and result_message.subtype == "error_max_turns" and result_message.session_id:
+        partial, salvage_message, salvage_note = await _salvage_partial_report(options, result_message.session_id, agent_name)
+        if partial is not None:
+            _write_cost_sidecar(
+                agent_name, resolved_model, route, _merged_results(result_message, salvage_message), partial_report=True
+            )
+            return _partial_banner(agent_name, options.max_turns) + partial
+        cost_record = _merged_results(result_message, salvage_message)
+
     if result_message is not None:
-        _write_cost_sidecar(agent_name, resolved_model, route, result_message)
+        _write_cost_sidecar(agent_name, resolved_model, route, cost_record)
 
     # An API failure can also arrive as an error result with the provider's
     # text in `result` and no exception; that text is not a report, so it is
@@ -1506,7 +1523,7 @@ async def run_agent(
             f"{agent_name}: the run ended in an error result "
             f"(subtype={result_message.subtype}, stop_reason={result_message.stop_reason}, "
             f"num_turns={result_message.num_turns}, max_turns={options.max_turns}): "
-            f"{result_message.result}"
+            f"{result_message.result}{salvage_note}"
         )
 
     if not result:
@@ -1519,9 +1536,155 @@ async def run_agent(
                 f" (subtype={result_message.subtype}, stop_reason={result_message.stop_reason}, "
                 f"num_turns={result_message.num_turns}, max_turns={options.max_turns})"
             )
-        raise RuntimeError(f"{agent_name} agent produced no output{detail}.")
+        raise RuntimeError(f"{agent_name} agent produced no output{detail}.{salvage_note}")
 
     return result
+
+
+# --- Partial reports after the turn cap ----------------------------------------
+
+# Turns the salvage resume may take: one to write the report, with room for a
+# tool call it tries anyway (every tool is denied) before it writes.
+SALVAGE_MAX_TURNS = 3
+
+SALVAGE_PROMPT = """\
+You have reached your turn limit and cannot use any more tools. Write your \
+final report now, from the work you have already done, in the format your \
+instructions require. Start it with a section headed "Unfinished work" that \
+lists each part of your task you did not finish or did not check, and says \
+which results in the report rest on incomplete work. Do not report results \
+for steps you did not run."""
+
+
+async def _salvage_partial_report(
+    options: ClaudeAgentOptions, session_id: str, agent_name: str
+) -> tuple[str | None, ResultMessage | None, str]:
+    """Resume a sub-agent that hit its turn cap, for a tool-free partial report.
+
+    The resumed session keeps the agent's whole context, so the extra turn is
+    mostly cache reads. Every tool call is blocked, which also keeps the
+    blinding hooks' guarantees: nothing new can be read.
+
+    Parameters
+    ----------
+    options : ClaudeAgentOptions
+        The capped run's options (model, route, cwd and env are reused).
+    session_id : str
+        The capped run's session, from its result message.
+    agent_name : str
+        Human-readable role name, for the denial message.
+
+    Returns
+    -------
+    tuple
+        (report text or None, the resume's result message or None, a note
+        for the error message when no report came back, else "").
+    """
+    async def no_more_tools(input_data: dict, tool_use_id: str, context: dict) -> dict:
+        return {
+            "decision": "block",
+            "reason": f"[{agent_name}] Turn limit reached: no more tool calls. Write your report now from what you already have.",
+        }
+
+    text: str | None = None
+    message: ResultMessage | None = None
+    # Best effort: any failure here leaves the original turn-cap error standing.
+    try:
+        resumed = dataclasses.replace(
+            options,
+            resume=session_id,
+            max_turns=SALVAGE_MAX_TURNS,
+            hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[no_more_tools])]},
+        )
+        async for m in query(prompt=SALVAGE_PROMPT, options=resumed):
+            if isinstance(m, ResultMessage):
+                text, message = m.result, m
+    except Exception as exc:  # noqa: BLE001 - see above
+        return None, message, f" No partial report could be salvaged: {type(exc).__name__}: {exc}"
+    if message is None or message.is_error or not (text or "").strip():
+        why = f"subtype={message.subtype}" if message is not None else "no result"
+        return None, message, f" No partial report could be salvaged ({why})."
+    return text, message, ""
+
+
+def _partial_banner(agent_name: str, max_turns: int | None) -> str:
+    """The line the runner puts above a salvaged report, so no reader takes it as complete.
+
+    Parameters
+    ----------
+    agent_name : str
+        Human-readable role name.
+    max_turns : int | None
+        The cap the run hit.
+
+    Returns
+    -------
+    str
+        e.g. ``"PARTIAL REPORT: Transcript Analyst reached its turn cap (100
+        turns) before finishing. …\\n\\n"``.
+    """
+    return (
+        f"PARTIAL REPORT: {agent_name} reached its turn cap ({max_turns} turns) before finishing. "
+        "It wrote this report in one extra stretch without tools, from the work it had done; "
+        'its "Unfinished work" section lists what it did not finish. Treat anything listed there as not done.\n\n'
+    )
+
+
+def _sum_usage(a: Any, b: Any) -> Any:
+    """Add two usage values: numbers add, dicts add key by key, None yields the other.
+
+    Parameters
+    ----------
+    a, b : Any
+        Usage fields of two result messages (``usage``, ``model_usage`` or a
+        number inside them).
+
+    Returns
+    -------
+    Any
+        The sum, e.g. ``{"input_tokens": 3}`` + ``{"input_tokens": 2,
+        "output_tokens": 1}`` -> ``{"input_tokens": 5, "output_tokens": 1}``;
+        for anything else (a string, say), ``b``.
+    """
+    if a is None:
+        return b
+    if b is None:
+        return a
+    if isinstance(a, dict) and isinstance(b, dict):
+        return {k: _sum_usage(a.get(k), b.get(k)) for k in {**a, **b}}
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool):
+        return a + b
+    return b
+
+
+def _merged_results(capped: ResultMessage, salvage: ResultMessage | None) -> Any:
+    """One result record for a capped run and its salvage resume, for the cost sidecar.
+
+    Parameters
+    ----------
+    capped : ResultMessage
+        The run that hit the turn cap.
+    salvage : ResultMessage | None
+        The resume's result, if one arrived.
+
+    Returns
+    -------
+    Any
+        An object with the sidecar's fields: turns, durations, cost and usage
+        summed; ``subtype`` kept from the capped run (it did hit the cap);
+        ``is_error`` and ``stop_reason`` from the salvage.
+    """
+    if salvage is None:
+        return capped
+    add = ("num_turns", "duration_ms", "duration_api_ms", "total_cost_usd", "usage", "model_usage")
+    merged = {k: _sum_usage(getattr(capped, k, None), getattr(salvage, k, None)) for k in add}
+    return types.SimpleNamespace(
+        **merged,
+        subtype=capped.subtype,
+        is_error=salvage.is_error,
+        stop_reason=salvage.stop_reason,
+        permission_denials=[*(capped.permission_denials or []), *(salvage.permission_denials or [])],
+    )
 
 
 def _raise_if_credentials_exhausted(
@@ -1576,6 +1739,7 @@ def _write_cost_sidecar(
     route: str | None,
     message: ResultMessage | None,
     failure_class: str | None = None,
+    partial_report: bool = False,
 ) -> None:
     """Record the invocation's SDK usage and cost.
 
@@ -1597,6 +1761,9 @@ def _write_cost_sidecar(
         before one (usage fields are then recorded as null).
     failure_class : str | None
         A recognised failure class (``"credentials_exhausted"``), else None.
+    partial_report : bool
+        The run hit its turn cap and a resume salvaged a partial report;
+        ``message`` then holds both stretches' usage, summed.
     """
     def field(name: str) -> Any:
         return getattr(message, name, None) if message is not None else None
@@ -1618,11 +1785,13 @@ def _write_cost_sidecar(
         "usage": field("usage"),
         "model_usage": field("model_usage"),
         "permission_denials": field("permission_denials"),
+        "partial_report": partial_report,
     }
     print(
         f"[cost] agent={agent_name!r} model={model} total_cost_usd={field('total_cost_usd')} "
         f"turns={field('num_turns')} subtype={field('subtype')}"
-        + (f" failure_class={failure_class} route={route or 'direct'}" if failure_class else ""),
+        + (f" failure_class={failure_class} route={route or 'direct'}" if failure_class else "")
+        + (" partial_report=yes" if partial_report else ""),
         file=sys.stderr,
     )
     path = os.environ.get(COST_FILE_ENV)
