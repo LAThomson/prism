@@ -9,6 +9,8 @@ rules are pinned without the network.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 import openrouter_endpoints as oe
@@ -170,3 +172,44 @@ def test_list_reports_no_match_and_rejects_ambiguous_use(monkeypatch, capsys):
     for argv in ([], ["openai/gpt-5", "--list", "openai/"]):
         with pytest.raises(SystemExit):
             oe.main(argv)
+
+
+# --- `--pick`: the few lines a lead needs, instead of the full JSON report ---
+
+
+def test_pick_prints_the_choice_endpoints_and_a_pasteable_routing_entry(catalogue, capsys):
+    oe.main([MODEL, "--pick"])
+    lines = capsys.readouterr().out.strip().splitlines()
+
+    assert lines[0].startswith("pick: meta (Meta), fp8: model author's own endpoint")
+    assert any(line.startswith("warning: Endpoints for this model disagree") for line in lines)
+    # One row per endpoint, best first, excluded ones named with their reason.
+    rows = lines[lines.index("endpoints, best first:") + 1:-2]
+    assert [row.split()[0] for row in rows] == ["meta", "deepinfra", "novitaai", "together", "?"]
+    assert "excluded: upcast" in rows[3] and "excluded: no resolvable provider slug" in rows[4]
+    assert "$0.15/M in" in rows[1] and "uptime 99.0%" in rows[1]
+
+    # The last line is the Executor request's model_routing entry, ready to paste.
+    assert lines[-2] == "model_routing entry for the Executor request:"
+    assert json.loads(lines[-1]) == {
+        f"openrouter/{BASE}": {
+            "route": "openrouter",
+            "provider_slug": "meta",
+            "model_args": {
+                "provider": {"order": ["meta"], "allow_fallbacks": False, "require_parameters": True},
+                "default_headers": {"X-OpenRouter-Metadata": "enabled"},
+            },
+        }
+    }
+
+
+def test_pick_with_nothing_pinnable_gives_an_unpinned_entry(monkeypatch, capsys):
+    payload = {
+        f"{oe.OPENROUTER_API}/models/{BASE}/endpoints": {"data": {"endpoints": [_endpoint("Mystery Host", "fp8")]}},
+        f"{oe.OPENROUTER_API}/providers": {"data": []},
+    }
+    monkeypatch.setattr(oe, "_get_json", lambda url, timeout: payload[url])
+    oe.main([BASE, "--pick"])
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert lines[0].startswith("pick: none pinnable")
+    assert json.loads(lines[-1])[f"openrouter/{BASE}"]["provider_slug"] is None

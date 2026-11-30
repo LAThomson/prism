@@ -20,8 +20,13 @@ before any key check.
 
 Usage:
     uv run --no-project python scripts/openrouter_endpoints.py <model-id> \
-        [--prefer fidelity|cost] [--timeout SECONDS]
+        [--prefer fidelity|cost] [--timeout SECONDS] [--pick]
     uv run --no-project python scripts/openrouter_endpoints.py --list <id-prefix>
+
+`--pick` prints only what a lead needs to pin a model: the recommended
+provider and why, any warnings, one line per endpoint (precision, price,
+uptime, exclusion) and the `model_routing` entry to paste into the Executor
+request. Without it the output is the full JSON report.
 
 `--list` prints the live catalogue models whose id starts with the prefix
 (e.g. `google/gemini`), newest first, with prompt/completion price per million
@@ -838,6 +843,96 @@ def format_model_list(models: list[dict[str, Any]]) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Short pick (--pick)
+# ---------------------------------------------------------------------------
+
+
+def routing_entry(report: dict[str, Any]) -> dict[str, Any]:
+    """The Executor request's `model_routing` entry for the recommended pin.
+
+    Parameters
+    ----------
+    report : dict
+        Output of `select`.
+
+    Returns
+    -------
+    dict
+        ``{"openrouter/<id>": {"route": "openrouter", "provider_slug": <slug
+        or None>, "model_args": {...}}}``, the shape
+        `executor_interface_contract.md §Model routing` takes; the slug is
+        None (an unpinned route) when nothing could be pinned.
+    """
+    rec = report["recommended"]
+    return {
+        report["model"]: {
+            "route": "openrouter",
+            "provider_slug": rec["provider_slug"] if rec else None,
+            "model_args": report["recommended_model_args"],
+        }
+    }
+
+
+def format_pick(report: dict[str, Any]) -> str:
+    """Render `select`'s report as a few lines: the pick, warnings, endpoints, routing.
+
+    Lead agents re-ran the full JSON report about 30 times across eight
+    sessions, trimming it with `head`, `tail`, `grep` or inline Python to find
+    the same three things. This prints just those.
+
+    Parameters
+    ----------
+    report : dict
+        Output of `select`.
+
+    Returns
+    -------
+    str
+        e.g.::
+
+            pick: deepinfra (DeepInfra), fp8: native precision (fp8) per ...
+            endpoints, best first:
+              deepinfra  fp8     $0.20/M in  $0.20/M out  uptime 99.9%  max out 8192
+              novita     fp4     $0.10/M in  $0.10/M out  uptime 99.9%  max out 8192  no tools
+              ?          fp8     ...  excluded: no resolvable provider slug to pin to
+            model_routing entry for the Executor request:
+            {"openrouter/meta-llama/...": {"route": "openrouter", "provider_slug": "deepinfra", ...}}
+    """
+    def price(v: float | None) -> str:
+        return "?" if v is None else f"${v:.2f}/M"
+
+    rec = report["recommended"]
+    lines = [
+        f"pick: {rec['provider_slug']} ({rec['provider_name']}), "
+        f"{rec['quantization'] or 'unknown precision'}: {rec['rationale']}"
+        if rec else "pick: none pinnable; unpinned route (report it as a caveat)"
+    ]
+    lines += [f"warning: {w}" for w in report["warnings"]]
+
+    # One line per pinnable choice; a provider's duplicate endpoints add nothing.
+    rows = [e for e in report["endpoints"] if not e.get("duplicate_of_slug")]
+    width = max((len(e["provider_slug"] or "?") for e in rows), default=1)
+    lines.append("endpoints, best first:")
+    for e in rows:
+        uptime = e["uptime_last_30m"]
+        line = (
+            f"  {(e['provider_slug'] or '?').ljust(width)}  {(e['quantization'] or '?').ljust(7)} "
+            f"{price(e['prompt_usd_per_mtok'])} in  {price(e['completion_usd_per_mtok'])} out  "
+            f"uptime {'?' if uptime is None else f'{uptime:.1f}%'}  "
+            f"max out {e['max_completion_tokens'] or '?'}"
+        )
+        # Agentic evals need tool calling; an endpoint without it fails every sample.
+        if "tools" not in e["supported_parameters"]:
+            line += "  no tools"
+        if e["excluded"]:
+            line += f"  excluded: {e['exclusion_reason']}"
+        lines.append(line)
+    lines.append("model_routing entry for the Executor request:")
+    lines.append(json.dumps(routing_entry(report)))
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -869,6 +964,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--timeout", type=float, default=30.0, help="Per-request timeout in seconds."
     )
+    parser.add_argument(
+        "--pick",
+        action="store_true",
+        help="Print only the recommended provider, warnings, a one-line-per-endpoint table "
+        "and the ready-to-paste model_routing entry, instead of the full JSON report.",
+    )
     args = parser.parse_args(argv)
     if (args.list is None) == (args.model is None):
         parser.error("give either a model id or --list PREFIX")
@@ -887,10 +988,13 @@ def main(argv: list[str] | None = None) -> None:
     try:
         report = select(args.model, args.prefer, args.timeout)
     except RuntimeError as exc:
-        print(json.dumps({"status": "error", "error": str(exc)}, indent=2))
+        if args.pick:
+            print(f"openrouter_endpoints: {exc}", file=sys.stderr)
+        else:
+            print(json.dumps({"status": "error", "error": str(exc)}, indent=2))
         sys.exit(1)
 
-    print(json.dumps(report, indent=2))
+    print(format_pick(report) if args.pick else json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
