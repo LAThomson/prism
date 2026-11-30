@@ -196,7 +196,7 @@ def num(x: float) -> str:
     return f"{x:.1f}".removesuffix(".0")
 
 
-def pct(p: float, unit: bool = True) -> str:
+def pct(p: float, unit: bool = True, near_zero: bool = True) -> str:
     """A rate as drawn beside a mark: whole numbers from 10 up, one decimal below.
 
     Parameters
@@ -205,16 +205,29 @@ def pct(p: float, unit: bool = True) -> str:
         Percentage, 0-100.
     unit : bool
         Append "%".
+    near_zero : bool
+        Keep a tiny non-zero value off zero (rates and interval ends); a
+        difference passes False, since a few hundredths of a point is 0.
 
     Returns
     -------
     str
-        e.g. ``70%``, ``8.5%``, ``2%``.
+        e.g. ``70%``, ``8.5%``, ``2%``; ``0.02%`` and ``<0.01%`` for tiny
+        non-zero values (an interval's lower end on a near-zero rate).
     """
     s = f"{p:.0f}" if abs(p) >= 10 else f"{p:.1f}".removesuffix(".0")
-    # Never round a rate short of the extreme onto it: 199 of 200 is "99.5", not "100".
-    if s in ("100", "-100") and abs(p) < 100:
-        s = f"{p:.1f}"
+    # Never round a value short of an extreme onto it: 199 of 200 is "99.5",
+    # not "100", and a 95% interval's lower end of 0.02% is not 0%. Add
+    # decimals until it parts from the extreme, else say which side it is on.
+    for extreme in (0.0, 100.0, -100.0) if near_zero else (100.0, -100.0):
+        # (A Wilson end for 0 of n can land a float's width off 0: that is 0.)
+        if abs(p - extreme) > 1e-9 and float(s) == extreme:
+            s = next(
+                (t for t in (f"{p:.1f}", f"{p:.2f}") if float(t) != extreme),
+                # Just above the extreme it is "<extreme+0.01", just below ">extreme−0.01".
+                f"<{extreme + 0.01:g}" if p > extreme else f">{extreme - 0.01:g}",
+            )
+            break
     return s + ("%" if unit else "")
 
 
@@ -231,7 +244,8 @@ def signed(d: float) -> str:
     str
         Signed text using a true minus sign.
     """
-    s = pct(abs(d), unit=False)
+    # A difference of a few hundredths of a point is no difference: it rounds to 0.
+    s = pct(abs(d), unit=False, near_zero=False)
     if s in ("0", "0.0"):
         return "0"
     return ("+" if d > 0 else "−") + s

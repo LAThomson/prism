@@ -354,9 +354,14 @@ def _rc_value(p: float) -> str:
     Returns
     -------
     str
-        e.g. ``70``, ``8.5``, ``2``.
+        e.g. ``70``, ``8.5``, ``2``, ``0.02``: the figure kit's ``pct``
+        without its unit, so a near-zero interval end is never shown as 0
+        nor a near-100 one as 100.
     """
-    return f"{p:.0f}" if p >= 10 else f"{p:.1f}".removesuffix(".0")
+    # Imported here: the figure kit imports this module's legend tips.
+    from _report_figkit import pct
+
+    return pct(p, unit=False)
 
 
 def _rc_marker(kind: str, x: float, y: float) -> str:
@@ -801,7 +806,7 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
         name = f'<text x="{_n(x0 - 8)}" y="{_n(cy + 4)}" text-anchor="end">{html.escape(shown)}</text>'
         # The hover tip is brief: what the edit was, then the count and interval
         # (the name and rate are already on screen beside it).
-        counts = f'{r["k"]} of {r["n"]}; 95% interval {r["lo"]:.1f}–{r["hi"]:.1f}%'
+        counts = f'{r["k"]} of {r["n"]}; 95% interval {_rc_value(r["lo"])}–{_rc_value(r["hi"])}%'
         tip = f'{r["about"]}; {counts}' if r.get("about") else counts
         hit = f'<rect class="hit" x="0" y="{_n(ry)}" width="{_n(_BC_FIG_W)}" height="{_BC_ROW}" rx="3"/>'
         groups.append(f'<g class="row tipped" tabindex="0"><title>{html.escape(tip)}</title>{hit}{bar}{whisker}{value}{name}</g>')

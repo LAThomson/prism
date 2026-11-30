@@ -72,6 +72,19 @@ def test_nice_ticks_and_signed_differences():
     assert signed(12.4) == "+12" and signed(-3.46) == "−3.5" and signed(0.01) == "0"
 
 
+def test_pct_never_rounds_a_value_onto_zero_or_100():
+    from _report_figkit import pct
+    from _report_svg import _rc_value
+
+    assert [pct(p) for p in (70.4, 8.53, 2.0, 0.0, 100.0)] == ["70%", "8.5%", "2%", "0%", "100%"]
+    # An interval end of a near-zero rate stays above zero; one near 100 stays below it.
+    assert pct(0.03) == "0.03%" and pct(0.004) == "<0.01%" and pct(-0.02) == "-0.02%"
+    assert pct(99.5) == "99.5%" and pct(99.97) == "99.97%" and pct(99.999) == ">99.99%"
+    assert pct(0.049, unit=False) == "0.05" and pct(0.3) == "0.3%" and pct(1e-15) == "0%"
+    # The round chart's labels and tips use the same rule.
+    assert _rc_value(0.03) == "0.03" and _rc_value(12.4) == "12"
+
+
 def test_difference_interval_matches_newcombe():
     # Newcombe (1998), table II, example (a): 56/70 vs 48/80 -> 0.2, (0.0524, 0.3339).
     d, lo, hi = diff_ci(56, 70, 48, 80)
