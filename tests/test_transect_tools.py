@@ -22,14 +22,16 @@ pytest.importorskip("transect")
 from inspect_ai import Task  # noqa: E402
 from inspect_ai import eval as inspect_eval  # noqa: E402
 from inspect_ai.dataset import Sample  # noqa: E402
-from inspect_ai.model import ModelOutput, get_model  # noqa: E402
-from inspect_ai.solver import generate, use_tools  # noqa: E402
+from inspect_ai.log import read_eval_log, write_eval_log  # noqa: E402
+from inspect_ai.model import CompactionSummary, ModelOutput, compaction, execute_tools, get_model  # noqa: E402
+from inspect_ai.solver import generate, solver, use_tools  # noqa: E402
 from inspect_ai.tool import tool  # noqa: E402
 from inspect_ai.agent import react  # noqa: E402
 from inspect_scout import TranscriptContent, llm_scanner, scan, scan_results_df, transcripts_from  # noqa: E402
 from transect.scan_status import ScanError  # noqa: E402
 
 from subagents.transcript_analyst.transect_tools import (  # noqa: E402
+    agent_turn,
     environment_pins,
     episode_table,
     export_timeline,
@@ -214,7 +216,8 @@ def test_scan_errors_become_exclusions(long_logs, tmp_path):
 def test_export_timeline_round_trip(long_logs, tmp_path):
     res = structural_scan(str(long_logs / "cond_a"), str(tmp_path / "s"))
     tid = episode_table(res, "cond_a")[0]["transcript_id"]
-    p = export_timeline(res, tid, "cond_a", [{"turn": 10, "message_index": 21, "label": "q"}], str(tmp_path))
+    idx = turn_index(str(long_logs / "cond_a"), "cond_a")
+    p = export_timeline(res, tid, "cond_a", [{"turn": 10, "message_index": 21, "label": "q"}], str(tmp_path), index=idx)
     t = json.loads(p.read_text())
     assert t["quotes"][0]["position"] == f"turn 10 of {N_TURNS}"
     assert len(t["turns"]) == N_TURNS and t["phases"] is None
@@ -231,7 +234,8 @@ def test_export_timeline_survives_unreported_fields(long_logs, tmp_path):
     fl = frames["flushes"].reindex(range(1)).assign(transcript_id=tid, turn=3, tokens_before=None, tokens_after=None)
     sa = frames["subagents"].reindex(range(1)).assign(transcript_id=tid, agent_lane="helper", anchor_turn=None, end_turn=None)
     patched = SimpleNamespace(frames=lambda: {**frames, "token_timeline": tt, "flushes": fl, "subagents": sa})
-    t = json.loads(export_timeline(patched, tid, "cond_a", [], str(tmp_path)).read_text())
+    idx = turn_index(str(long_logs / "cond_a"), "cond_a")
+    t = json.loads(export_timeline(patched, tid, "cond_a", [], str(tmp_path), index=idx).read_text())
     assert t["turns"][0]["tokens"] is None
     assert t["compactions"] == [{"turn": 3, "tokens_before": None, "tokens_after": None}]
     assert t["lanes"] == [{"lane": "helper", "start_turn": None, "end_turn": None}]
@@ -313,6 +317,83 @@ def test_react_submit_turn_keeps_its_messages(tmp_path):
     res = structural_scan(log_dir, str(tmp_path / "s"))
     (ep,) = episode_table(res, "c", idx)
     assert ep["unplaced_turns"] == 0
+
+
+# --- Compaction: summariser calls are not agent turns ---------------------------
+
+# A hand-written agent loop with Inspect's compaction handler, as the
+# rule-breaking run's task used: Transect counts each summary compaction's
+# summariser call there as an orchestrator turn of its own
+N_AGENT_TURNS = 30
+
+
+@solver
+def _compacting_loop():
+    async def solve(state, generate):
+        model = get_model()
+        prefix = [m for m in state.messages if m.role == "system" or m.source == "input"]
+        compact = compaction(strategy=CompactionSummary(threshold=1500), prefix=prefix, tools=state.tools, model=model)
+        for _ in range(N_AGENT_TURNS):
+            history, summary = await compact.compact_input(list(state.messages))
+            if summary is not None:
+                state.messages.append(summary)
+            output = await model.generate(history, state.tools)
+            await compact.record_output(history, output)
+            state.messages.append(output.message)
+            if output.message.tool_calls:
+                state.messages.extend((await execute_tools([output.message], state.tools)).messages)
+        return state
+
+    return solve
+
+
+def _write_compacted_log(log_dir: str) -> None:
+    """One episode of N_AGENT_TURNS echo calls, compacted by summary several times."""
+    # Summariser calls draw on the same mock outputs, so leave plenty spare
+    outs = [ModelOutput.for_tool_call("mockllm/model", "echo", {"text": f"step {i} " * 30}) for i in range(N_AGENT_TURNS + 30)]
+    task = Task(dataset=[Sample(input="go", id="k1")], solver=[use_tools(echo()), _compacting_loop()])
+    (log,) = inspect_eval(task, model=get_model("mockllm/model", custom_outputs=outs), log_dir=log_dir, display="none")
+    # Newer Inspect tags each model call's origin, which tells Transect a
+    # summariser call is not a turn; the run's logs (older Inspect) carry no
+    # tag, so take it off to give the shape Transect miscounts
+    log = read_eval_log(log.location)
+    for sample in log.samples:
+        for event in sample.events:
+            if event.event == "model":
+                event.origin = None
+    write_eval_log(log, log.location)
+
+
+@pytest.fixture(scope="module")
+def compacted_log(tmp_path_factory):
+    log_dir = str(tmp_path_factory.mktemp("compacted"))
+    _write_compacted_log(log_dir)
+    return log_dir
+
+
+def test_summariser_calls_are_not_counted_as_agent_turns(compacted_log, tmp_path):
+    idx = turn_index(compacted_log, "c")
+    res = structural_scan(compacted_log, str(tmp_path / "s"))
+    (ep,) = episode_table(res, "c", idx)
+    assert ep["n_compactions"] >= 2  # the fixture really compacts, more than once
+    # one row per agent turn, numbered 0..N-1 with nothing left unplaced
+    assert [r["turn"] for r in idx] == list(range(N_AGENT_TURNS))
+    assert ep["n_turns"] == N_AGENT_TURNS and ep["unplaced_turns"] == 0
+    assert all(r["message_end"] is not None for r in idx)
+    # each compaction marks the agent turn it lands before
+    assert sum(r["compaction_before"] for r in idx) == ep["n_compactions"]
+
+
+def test_frame_turns_translate_to_agent_turns(compacted_log, tmp_path):
+    idx = turn_index(compacted_log, "c")
+    res = structural_scan(compacted_log, str(tmp_path / "s"))
+    tid = idx[0]["transcript_id"]
+    flushes = res.frames()["flushes"]
+    landed = [r["turn"] for r in idx if r["compaction_before"]]
+    assert [agent_turn(idx, tid, int(t)) for t in sorted(flushes["turn"])] == landed
+    # the timeline uses agent turns too
+    t = json.loads(export_timeline(res, tid, "c", [], str(tmp_path), index=idx).read_text())
+    assert len(t["turns"]) == N_AGENT_TURNS and [c["turn"] for c in t["compactions"]] == landed
 
 
 def test_episode_table_reports_largest_context(long_logs, tmp_path):

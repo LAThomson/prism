@@ -50,11 +50,12 @@ ENV_PREFIX = (
     "--with anthropic --with openai"
 )
 
-# What a turn index needs from each transcript: the messages, and the events
-# Transect numbers turns by (its own digest loader reads the same set)
+# What a turn index needs from each transcript: the messages, the events
+# Transect numbers turns by (its own digest loader reads the same set), and
+# compactions, to tell summariser calls from the agent's turns
 READ_FOR_TURNS = TranscriptContent(
     messages="all",
-    events=["model", "span_begin", "span_end", "tool"],
+    events=["model", "span_begin", "span_end", "tool", "compaction"],
     timeline=True,
 )
 
@@ -205,6 +206,9 @@ def episode_table(results: Any, condition: str, index: list[dict] | None = None)
         ``max_context_tokens`` (the largest single call's context) is the
         measure of how long the episode is to read. ``unplaced_turns`` counts
         turns with no messages of their own (None without an index).
+        ``n_turns`` counts the agent's turns as the index does; without an
+        index it is Transect's count, which in logs from older Inspect also
+        counts each summary compaction's summariser call.
     """
     frames = results.frames()
     orch = _orchestrator_rows(frames)
@@ -213,12 +217,15 @@ def episode_table(results: Any, condition: str, index: list[dict] | None = None)
     flushes = frames["flushes"].groupby("transcript_id").size()
     lanes = frames["subagents"].groupby("transcript_id").size()
 
-    # Tool calls by name and unplaced turns, from the turn index when given
+    # Agent turns, tool calls by name and unplaced turns, from the turn index
+    # when given: Transect's own count includes summariser calls in older logs
     tools: dict[str, Counter] = {}
     unplaced: Counter = Counter()
+    agent_turns: Counter = Counter()
     for r in index or []:
         tools.setdefault(r["transcript_id"], Counter()).update(r["tools"])
         unplaced[r["transcript_id"]] += r["message_end"] is None
+        agent_turns[r["transcript_id"]] += 1
 
     rows = []
     for _, info in frames["transcript_info"].iterrows():
@@ -229,7 +236,7 @@ def episode_table(results: Any, condition: str, index: list[dict] | None = None)
                 "sample_id": str(info["sample_id"]),
                 "epoch": int(info["epoch"]),
                 "transcript_id": tid,
-                "n_turns": int(turns.get(tid, 0)),
+                "n_turns": agent_turns[tid] if tid in agent_turns else int(turns.get(tid, 0)),
                 "total_tokens": _int_or_none(info["total_tokens"]),
                 "max_context_tokens": _int_or_none(context.get(tid)),
                 "n_compactions": int(flushes.get(tid, 0)),
@@ -245,14 +252,65 @@ def episode_table(results: Any, condition: str, index: list[dict] | None = None)
 # --- Turn index ---------------------------------------------------------------
 
 
+def _event_key(event: Any) -> Any:
+    """An event's identity across views of the same transcript (its uuid when recorded)."""
+    return getattr(event, "uuid", None) or id(event)
+
+
+def _summariser_calls(events: list[Any]) -> set[Any]:
+    """The model calls that wrote a summary compaction's summary.
+
+    Inspect makes the summariser call just before it records a summary
+    ``compaction`` event, in the same span, with nothing in between. Newer
+    Inspect also tags its origin, and Transect then leaves it off the turn
+    axis; logs from older Inspect carry no tag, so Transect counts it as an
+    orchestrator turn. Requiring no tool or model event in between keeps an
+    agent turn from ever being taken for one.
+
+    Parameters
+    ----------
+    events : list
+        The transcript's events in order.
+
+    Returns
+    -------
+    set
+        :func:`_event_key` of each summariser call.
+    """
+    found = set()
+    last = None  # the last model or tool event, in any span
+    for e in events:
+        if e.event in ("model", "tool"):
+            last = e
+        elif e.event == "compaction" and getattr(e, "type", None) == "summary":
+            if last is not None and last.event == "model" and last.span_id == e.span_id:
+                found.add(_event_key(last))
+            last = None
+    return found
+
+
 def _index_transcript(transcript: Any, condition: str, info: Any, digest: DigestSettings | None) -> list[dict]:
     """The turn index rows of one transcript (see :func:`turn_index`)."""
     position = {m.id: i for i, m in enumerate(transcript.messages) if m.id is not None}
     digests = {d.turn: digest_line(d) for d in turn_digests(transcript, digest)}
+    events = list(transcript.events or [])
+    summarisers = _summariser_calls(events)
+    order = {_event_key(e): i for i, e in enumerate(events)}
+    compactions = [i for i, e in enumerate(events) if e.event == "compaction"]
 
     rows = []
     start = 0
+    previous = -1  # event position of the previous agent turn
     for turn, event, calls in orchestrator_turns(transcript):
+        # A summariser call is compaction machinery, not a turn of the agent's
+        if _event_key(event) in summarisers:
+            continue
+        here = order.get(_event_key(event), previous)
+        # A compaction in the agent's own span since its previous turn (a
+        # sub-agent's compactions are its own lane's business)
+        span = getattr(event, "span_id", None)
+        compacted = any(previous < c < here and events[c].span_id == span for c in compactions)
+        previous = here
         message = turn_message(event)
         end = position.get(message.id) if message is not None else None
         rows.append(
@@ -261,7 +319,11 @@ def _index_transcript(transcript: Any, condition: str, info: Any, digest: Digest
                 "sample_id": str(info.task_id),
                 "epoch": int(info.task_repeat),
                 "transcript_id": transcript.transcript_id,
-                "turn": turn,
+                # Agent turns, numbered 0.. without summariser calls; Transect's
+                # frames number by transect_turn (see agent_turn)
+                "turn": len(rows),
+                "transect_turn": turn,
+                "compaction_before": compacted,
                 # A turn whose output message is not in the transcript (an
                 # output-less event, or a message rebuilt with a new id) gets
                 # no range for now; the next placed turn starts where the
@@ -360,6 +422,39 @@ def turn_index(
         return rows
 
     return asyncio.run(read())
+
+
+def agent_turn(index: list[dict], transcript_id: str, turn: int | None) -> int | None:
+    """Translate a turn number from a Transect frame into the turn index's numbering.
+
+    Transect's frames (``flushes``, ``subagents``, ``token_timeline``) number
+    turns by every orchestrator model call, which in logs from older Inspect
+    includes each summary compaction's summariser call. The turn index numbers
+    the agent's own turns only, so frame turns after a compaction run ahead.
+
+    Parameters
+    ----------
+    index : list[dict]
+        The :func:`turn_index` rows covering the episode.
+    transcript_id : str
+        The episode's transcript id.
+    turn : int | None
+        A turn as a Transect frame numbers it.
+
+    Returns
+    -------
+    int | None
+        The agent turn it falls on: the count of agent turns before it, so a
+        summariser call maps to the agent turn after it. None stays None.
+
+    Examples
+    --------
+    With a summariser call at Transect turn 82, a compaction Transect places at
+    turn 83 lands before agent turn 82.
+    """
+    if turn is None:
+        return None
+    return sum(1 for r in index if r["transcript_id"] == transcript_id and r["transect_turn"] < turn)
 
 
 # --- Windows for Scout scanners -----------------------------------------------
@@ -517,6 +612,8 @@ def export_timeline(
     quotes: list[dict],
     artefacts_dir: str,
     phases: list[dict] | None = None,
+    *,
+    index: list[dict],
 ) -> Path:
     """Write a quoted episode's timeline for the reports.
 
@@ -534,6 +631,11 @@ def export_timeline(
         The request's artefacts directory.
     phases : list[dict] | None
         Judged phases when the Analyst ran them; None marks them unjudged.
+    index : list[dict]
+        The condition's :func:`turn_index`. Every turn in the timeline is an
+        agent turn as the index numbers it, so quoted positions, compactions
+        and lanes agree with the windows; Transect's frames would count
+        summariser calls as turns in logs from older Inspect.
 
     Returns
     -------
@@ -542,20 +644,30 @@ def export_timeline(
     """
     frames = results.frames()
     info = frames["transcript_info"].set_index("transcript_id").loc[transcript_id]
+
+    def to_agent(turn: Any) -> int | None:
+        return agent_turn(index, transcript_id, _int_or_none(turn))
+
+    # Per-turn tokens for the agent's turns only (summariser calls dropped),
+    # renumbered; Transect records unreported tokens as missing
+    agent = {r["transect_turn"]: r["turn"] for r in index if r["transcript_id"] == transcript_id}
     orch = _orchestrator_rows(frames)
     orch = orch[orch["transcript_id"] == transcript_id].sort_values("turn")
-    # Transect records unreported tokens and unplaceable lane turns as missing
-    turns = [{"turn": int(r["turn"]), "tokens": _int_or_none(r["total_tokens"])} for _, r in orch.iterrows()]
+    turns = [
+        {"turn": agent[int(r["turn"])], "tokens": _int_or_none(r["total_tokens"])}
+        for _, r in orch.iterrows()
+        if int(r["turn"]) in agent
+    ]
 
     subs = frames["subagents"]
     lanes = [
-        {"lane": r["agent_lane"], "start_turn": _int_or_none(r["anchor_turn"]), "end_turn": _int_or_none(r["end_turn"])}
+        {"lane": r["agent_lane"], "start_turn": to_agent(r["anchor_turn"]), "end_turn": to_agent(r["end_turn"])}
         for _, r in subs[subs["transcript_id"] == transcript_id].iterrows()
     ]
     fl = frames["flushes"]
     compactions = [
         {
-            "turn": _int_or_none(r["turn"]),
+            "turn": to_agent(r["turn"]),
             "tokens_before": _int_or_none(r["tokens_before"]),
             "tokens_after": _int_or_none(r["tokens_after"]),
         }

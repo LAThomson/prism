@@ -30,6 +30,7 @@ If the environment cannot be built (offline, a resolver failure), under `auto` f
 ## Turns
 
 - A **turn** is Transect's unit: the 0-based count of the orchestrator's model events that produced output, in event order. A sub-agent's own model calls are not turns; sub-agents are separate *lanes* placed by wall-clock time.
+- **Summariser calls are not turns.** Under summary compaction, Inspect makes one extra model call to write each summary. In logs from older Inspect, which do not tag that call, Transect counts it as a turn, so its frames (`token_timeline`, `flushes`, `subagents`) run one turn ahead after each compaction. `turn_index` leaves those calls out and numbers the agent's own turns 0, 1, 2, …; each row keeps Transect's number as `transect_turn` and says with `compaction_before` whether a compaction landed just before it. `episode_table`, windows and `export_timeline` all use the index's numbering. **Convert any turn read from a Transect frame with `agent_turn(index, transcript_id, turn)`** before comparing it with the index or quoting it.
 - No Transect frame says which messages a turn covers. `transect_tools.turn_index` maps them: a turn spans from the message after the previous turn's output through its own output message. Ranges are contiguous, so a window's messages are one slice of `transcript.messages`. Tool results after the last turn's output belong to the last turn. A turn whose output message is missing from the transcript gets `None` bounds and is skipped by windows.
 - **Merge frames on the identity prefix plus turn** (`sample_id`, `task_set`, `epoch`, `transcript_id`, `turn`), never on `turn` alone: every episode has a turn 0.
 - Positions in reports are written "turn T of N" with 0-based T.
@@ -63,12 +64,13 @@ A digest is Transect's one-line summary of a turn: its reasoning, text, tool cal
 |---|---|
 | `structural_scan(log_dir, scans_dir)` | Free structural scan of one condition |
 | `episode_table(results, condition, index=None)` | One row per episode, with its largest context; pass the turn index for tool calls by name and unplaced turns |
-| `turn_index(log_dir, condition, digest=None, exclusions=None)` | One row per turn: message range, tools, digest; pass a list as `exclusions` to collect episodes it cannot read |
+| `turn_index(log_dir, condition, digest=None, exclusions=None)` | One row per agent turn: message range, tools, digest, `transect_turn`, `compaction_before`; pass a list as `exclusions` to collect episodes it cannot read |
+| `agent_turn(index, transcript_id, turn)` | A turn from a Transect frame, in the index's numbering |
 | `scan_exclusions(results)` | Episodes the scan could not parse, for `### Transcript exclusions` |
 | `runner_windows(windows, index)` | The scan runner's windows file: episode key → each window's turns and message range |
 | `windowed_scanner(make_scanner, windows, index, name)` | **The** way to hand-build a Scout scanner that reads windows, for what the runner cannot express |
 | `window_loader(windows, index)` | The Scout loader `windowed_scanner` uses |
-| `export_timeline(results, transcript_id, condition, quotes, artefacts_dir, phases=None)` | A quoted episode's timeline |
+| `export_timeline(results, transcript_id, condition, quotes, artefacts_dir, phases=None, *, index)` | A quoted episode's timeline, in the index's turn numbering |
 | `environment_pins()` | Versions to record and store |
 
 ## A worked script
@@ -136,7 +138,7 @@ Window items carry the id `"<transcript_id>:window-<first>-<last>"`, which is ho
 
 A rule is a function from one episode's turn-index rows to the set of turns to read, saved as `analyst/transect/narrowing/<scanner>/rule.py` with a `rule.json` saying in words what it selects. Apply the same rule to every condition. Preference order:
 
-1. **Structure.** Select on `tools`, on `message` ranges around compactions (`flushes` frame), on turns overlapping a sub-agent lane (`subagents` frame), or on grep hits in the transcript. A deterministic rule cannot mislabel a turn.
+1. **Structure.** Select on `tools`, on turns around compactions (`compaction_before`), on turns overlapping a sub-agent lane (`subagents` frame, its turns converted with `agent_turn`), or on grep hits in the transcript. A deterministic rule cannot mislabel a turn.
 2. **A cheap screen.** Transect's guidance is that "did X happen" belongs in a per-turn layer, not a phase label, because phase judges see only clipped digests. Build it as a custom layer: `transect.cohort_llm_scanner` over `transect.digest_turns(batch=N)` with an inexpensive model and a recall-oriented question. Batching judges N turns per call.
 3. **Judged phases**, when the behaviour belongs to a stage of the run. Draft the vocabulary yourself, from the structural tables and a sample of digests, as `transect.Spec.model_validate({"context": "...", "phases": [{"label": "...", "description": "..."}]})`. Phase judgements are the `phases` and `phase_turns` frames. Report Transect's agreement statistics (`transect.reliability`) as reliability: high agreement can be judges sharing a bias.
 
