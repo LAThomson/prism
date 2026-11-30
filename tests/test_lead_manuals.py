@@ -361,3 +361,27 @@ def test_requested_measures_documented_and_reach_prompt(tmp_path, monkeypatch):
     for bad in (["x"], {}):
         with pytest.raises(RuntimeError, match="rates_measures"):
             asyncio.run(analyst.run_transcript_analyst(**base, behaviour_spec=spec, rates_measures=bad))
+
+
+def test_both_leads_get_the_use_this_instead_list():
+    """The shared invocation reference maps refused habits and hand-built chores to commands.
+
+    A profile of eight lead sessions found about 20 refused commands (loops,
+    bare `python3`, heredocs, `find -exec`, `timeout`) and chores rebuilt by
+    hand every run: Analyst labels, provider pins, baseline-log reads. Both
+    skills load the invocation reference, so the list lives there once, and
+    each skill points at it.
+
+    Returns
+    -------
+    None
+    """
+    doc = (MANUALS / "subagent_invocation.md").read_text()
+    section = doc.split("## Use this instead", 1)[1].split("\n## ", 1)[0]
+    for habit in ("python3", "for", "<<EOF", "find … -exec", "timeout"):
+        assert habit in section, f"Use this instead does not cover {habit}"
+    for command in ("dump_transcripts.py <log or dir> --summary", "openrouter_endpoints.py <model> --pick", "assign_labels.py"):
+        assert command in section, f"Use this instead does not name {command}"
+    for skill in ("diagnose", "orchestrate"):
+        text = (REPO_ROOT / ".claude" / "skills" / skill / "SKILL.md").read_text()
+        assert "*Use this instead*" in text, f"{skill} does not point at the list"

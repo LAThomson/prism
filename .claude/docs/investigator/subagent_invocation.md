@@ -4,6 +4,17 @@ Sub-agents are CLI scripts on the Agent SDK, always run through the detached lau
 
 **Where the input JSON is drafted.** Write every request (and any file it is built from, such as a candidate ledger exported by `ledger_to_json.py`) with the Write tool under `investigations/<name>/requests/drafts/` — never a session scratchpad (wiped on restart) and never a sibling directory such as `request_drafts/`. The Analyst's file firewall denies `investigations/*/requests/` and everything beneath it, so a hypothesis in an Explorer request or a ledger in a Critic request cannot reach it from there; elsewhere it could.
 
+## Use this instead
+
+Past leads lost turns to commands the run's settings refuse, and to chores rebuilt by hand each run:
+
+- `python` / `python3` → `uv run python` (Inspect and the eval's packages) or `uv run --no-project python` (scripts whose usage says so).
+- `for` / `while` loops → one command over several paths (`head -n 40 a b c`, `grep -n X a b c`), or a script written with Write and run with `uv run python <file>`. Cost and receipt files: `scripts/spend.py`, `launch_subagent.py list`.
+- `cat > f <<EOF`, `>> f` → the Write and Edit tools. `find … -exec` → `find …` alone, or `… | sort | xargs sha256sum`. `timeout <cmd>` → the Bash tool's own timeout.
+- Reading a log's setup (`inspect log dump` is denied; inline `read_eval_log`) → `uv run python scripts/dump_transcripts.py <log or dir> --summary`: task, arguments, model and routing, samples and completions, tokens per model. Scores only with `--with-scores`, where the blackout allows.
+- Pinning an OpenRouter model → `uv run --no-project python scripts/openrouter_endpoints.py <model> --pick`: the provider, warnings, one line per endpoint, and the `model_routing` entry to paste.
+- Analyst labels → `uv run --no-project python scripts/assign_labels.py <label map> <tag> <ids…> --logs <iteration>/logs --request <draft>`: shuffles, files `analyst_labels[<tag>]`, writes `transcript_source` (`--note <id>=<text>` adds labelled `execution_notes`). `--show` de-blinds the map. Then `check_blinding.py` as usual.
+
 ## General Pattern
 
 **Launch every sub-agent through the detached launcher**, never with a bare `uv run … main.py` in the foreground or a `nohup … &`:
@@ -187,7 +198,7 @@ uv run python scripts/dump_transcripts.py <logs dir or .eval> --out <dir>
 
 - `transcript_source` values must all be existing directories containing `.eval` log files
 - `topic` must be a **neutral description** — never the hypothesis
-- Use **opaque condition labels** (condition_A, condition_B), with the mapping to conditions randomised, pointing at directories named by opaque condition ids — never by a real condition name or a role word
+- Use **opaque condition labels** (condition_A, condition_B), with the mapping to conditions randomised, pointing at directories named by opaque condition ids — never by a real condition name or a role word. `scripts/assign_labels.py` draws the mapping, files it in the label map and writes the `transcript_source` (*Use this instead*, above)
 - **Before every launch, run `uv run python scripts/check_blinding.py <CONDITION_LABEL_MAP_iter<N>.json> <request.json>`; a non-zero exit blocks the invocation.** Exit 1 lists each blocking hit (channel — label, path, symlink target, file name, `task_file`, tags, metadata — file, and offending token); exit 2 is a usage error; warnings (a differing `task_args`, mixed-iteration layouts) print without changing the exit code and are recorded in the log and the report's caveats
 - `scanning_model`, `constraints`, and `artefacts_dir` are optional. Omit `scanning_model` unless you have a reason to set it (a cross-family scanner for a Claude target, say): the Analyst then uses the project default, Haiku 5.5 where it validates and Sonnet 5.5 where it doesn't (`analyst_interface_contract.md §Scanning model`). An `openrouter/…` scanning model gets its route pinned like a target model's — the scanner is an instrument held constant across conditions, and unpinned routing lets it drift between condition scans indistinguishably from a real effect
 - `subagent_model` is the model the Analyst agent runs on — **distinct from `scanning_model`**, the model the scanners call

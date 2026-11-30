@@ -58,6 +58,7 @@ The pipeline is not optional and is not a default you may opt out of when the ev
 - **Never read or source `.env`** — no `cat`, `grep`, `source`, or `dotenv` one-liner, through any interpreter. Check keys with `uv run --no-project python scripts/check_keys.py` (presence only, never values); the launcher and Inspect load `.env` themselves.
 - **Write and append files with the Write/Edit tools**, never shell redirection (`cat > file <<EOF`, `>> INVESTIGATION-LOG.md`).
 - **No shell loops** (`for`/`while` are denied): one command per item, or a script. Mint opaque ids with `uv run --no-project python scripts/new_ids.py <N> --map investigations/<name>`.
+- **No bare `python`/`python3`**: `uv run python …`. The invocation reference's *Use this instead* list gives the command for each refused habit and for the chores past leads rebuilt by hand (log summaries, provider pins, Analyst labels).
 - **Request drafts live under `investigations/<name>/requests/drafts/`** — never in a session scratchpad or another directory the Analyst could read; the hypothesis is in the Explorer's request.
 - **Hash with `sha256sum <files>`** (or `find … | sort | xargs sha256sum`), never `find -exec`.
 

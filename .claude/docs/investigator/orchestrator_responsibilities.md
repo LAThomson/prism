@@ -62,7 +62,7 @@ The user presents a research question. The orchestrator helps articulate it as t
    Resolve each model to the first applicable tier:
 
    1. **Direct first-party.** The model's own provider key is present in `.env` (e.g. `anthropic/…` with `ANTHROPIC_API_KEY`). Fewest layers, no routing ambiguity, native prompt caching. Prefer this whenever it is available.
-   2. **OpenRouter, provider pinned.** Otherwise route via `openrouter/…` with a hard pin. Run `uv run --no-project python scripts/openrouter_endpoints.py <model-id>` to enumerate the live endpoints and get a recommended provider slug plus ready-to-use model args. Add `--prefer cost` if the user asked for a cost-first posture.
+   2. **OpenRouter, provider pinned.** Otherwise route via `openrouter/…` with a hard pin. Run `uv run --no-project python scripts/openrouter_endpoints.py <model-id> --pick` to enumerate the live endpoints and get a recommended provider slug plus the ready-to-paste `model_routing` entry (drop `--pick` for the full JSON report). Add `--prefer cost` if the user asked for a cost-first posture.
    3. **OpenRouter, unpinned.** Last resort, when no endpoint can be pinned. Permitted only with router metadata enabled so routing is at least *recorded*, and it must appear as an explicit caveat in the final report.
 
    **Never guess a provider slug.** `provider.order` takes slugs, the endpoints API reports display names, and the mapping is not mechanical. A wrong slug combined with `allow_fallbacks: false` does not degrade gracefully — it hard-fails every sample. Always enumerate.
@@ -359,7 +359,7 @@ This is the orchestrator's most important cognitive task.
 
 1. **Construct the request** following the format in `analyst_interface_contract.md`:
    - **Topic**: The neutral topic from Step 2f.
-   - **Transcript source**: A mapping from opaque condition labels to log directory paths (e.g., `{"condition_A": "<iteration_dir>/logs/c_3f9a/", "condition_B": "<iteration_dir>/logs/c_8b21/"}`). Randomise the mapping between condition labels and condition ids, and record it under `analyst_labels` in the iteration's label map.
+   - **Transcript source**: A mapping from opaque condition labels to log directory paths (e.g., `{"condition_A": "<iteration_dir>/logs/c_3f9a/", "condition_B": "<iteration_dir>/logs/c_8b21/"}`). Randomise the mapping between condition labels and condition ids, and record it under `analyst_labels` in the iteration's label map: `uv run --no-project python scripts/assign_labels.py <label map> <request tag> <ids…> --logs <iteration_dir>/logs --request <draft>` does both and writes this field.
    - **Scanning model** (optional): Override the default scanning model if needed.
    - **Construal checks** (when Step 2b specified any): the round's checks as one de-identified `construal_checks` list with opaque ids (`M1`, `M2`, …) and no indication of which condition each bears on. The check → condition mapping and intended directions stay in the log, beside the label mapping.
    - **Constraints** (optional): Limit transcript count, concurrency, etc.

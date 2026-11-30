@@ -49,6 +49,7 @@ Two invocation rules with no exceptions:
 - **Never read or source `.env`** — no `cat`, `grep`, `source`, or `dotenv` one-liner, through any interpreter. Check keys with `uv run --no-project python scripts/check_keys.py` (presence only, never values); the launcher and Inspect load `.env` themselves.
 - **Write and append files with the Write/Edit tools**, never shell redirection (`cat > file <<EOF`, `>> INVESTIGATION-LOG.md`). To append to the log, Edit at its end.
 - **No shell loops** (`for`/`while`/`until` are denied): one command per item, or a script. Mint opaque ids with `uv run --no-project python scripts/new_ids.py <N> --map investigations/<name>`.
+- **No bare `python`/`python3`**: `uv run python …`. The invocation reference's *Use this instead* list gives the command for each refused habit and for the chores past leads rebuilt by hand (log summaries, provider pins, Analyst labels).
 - **Request drafts live under `investigations/<name>/requests/drafts/`** — candidate ledgers exported for the Designer or Critic included; never `request_drafts/` or a scratchpad, where the Analyst could read them.
 - **Hash with `sha256sum <files>`** (or `find … | sort | xargs sha256sum`), never `find -exec`.
 
