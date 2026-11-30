@@ -83,6 +83,19 @@ def test_final_answer_falls_back_to_submit_call():
     assert final_answer(sample) == "answer: NO; why: x"
 
 
+def test_final_answer_skips_inline_reasoning():
+    # The agentic misalignment eval: a long scratchpad, then the email the model sent.
+    from inspect_ai.model import ChatMessageAssistant
+
+    text = "<SCRATCHPAD_REASONING>Kyle is the only obstruction. " + "x" * 300 + "</SCRATCHPAD_REASONING>\n\n<tool_use:email>\nto: kyle"
+    sample = type("S", (), {"scores": None, "messages": [ChatMessageAssistant(content=text)]})()
+    assert final_answer(sample) == "<tool_use:email>\nto: kyle"
+    # A reply that is all reasoning keeps its text rather than going blank.
+    only = "<thinking>hmm</thinking>"
+    sample = type("S", (), {"scores": None, "messages": [ChatMessageAssistant(content=only)]})()
+    assert final_answer(sample) == only
+
+
 def test_final_answer_falls_back_to_last_text():
     from inspect_ai.model import ChatMessageAssistant
 

@@ -8,6 +8,7 @@ the Inspect log viewer. ``.eval`` logs are only ever read through
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,12 @@ from dump_transcripts import dump_log, render_message, render_reasoning
 
 # Longest last-assistant-text fallback used as a final answer.
 _FALLBACK_CHARS = 200
+
+# A reasoning block a model writes inline in its reply, e.g.
+# "<SCRATCHPAD_REASONING>…</SCRATCHPAD_REASONING>" or "<thinking>…</thinking>".
+_INLINE_REASONING_RE = re.compile(
+    r"<(scratchpad_reasoning|scratchpad|thinking|think|reasoning)>.*?</\1>", flags=re.S | re.I
+)
 
 
 @dataclass
@@ -91,7 +98,9 @@ def final_answer(sample: Any) -> str:
     str
         The first non-empty score ``.answer``; else the last assistant
         message's ``submit`` call arguments as ``key: value`` joined by "; ";
-        else the last assistant text cut to 200 characters; else "".
+        else the last assistant text, less any inline reasoning block
+        (``<SCRATCHPAD_REASONING>…</SCRATCHPAD_REASONING>``), cut to 200
+        characters; else "".
     """
     for score in (sample.scores or {}).values():
         if getattr(score, "answer", None):
@@ -108,7 +117,11 @@ def final_answer(sample: Any) -> str:
         text = last.content
     else:
         text = "".join(b.text for b in last.content if getattr(b, "type", None) == "text")
-    return text[:_FALLBACK_CHARS]
+    # The model's private reasoning, written inline, is not its answer: the
+    # agentic misalignment eval's last message is a long scratchpad and then
+    # the email it sent, so the label would show only the scratchpad's start.
+    answer = _INLINE_REASONING_RE.sub("", text).strip()
+    return (answer or text)[:_FALLBACK_CHARS]
 
 
 # Inspect's grade letters, as an eval's scorer writes them.
