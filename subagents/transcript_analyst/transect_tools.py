@@ -24,6 +24,7 @@ refuses a sample id repeated across logs, and always renders an HTML report.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections import Counter
 from collections.abc import Callable
 from importlib.metadata import version
@@ -31,7 +32,17 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from inspect_scout import Transcript, TranscriptContent, loader, scan, scanner, transcripts_from
+from inspect_scout import (
+    HEAVY_COLUMNS,
+    Result,
+    Transcript,
+    TranscriptContent,
+    loader,
+    scan,
+    scan_results_df,
+    scanner,
+    transcripts_from,
+)
 from transect import DigestSettings, load
 from transect.scanners.base import context_flush, eval_setup, human_intervention, token_timeline
 from transect.scanners.digests import digest_line, turn_digests
@@ -108,8 +119,11 @@ def _require_logs(log_dir: str) -> None:
         raise ValueError(problem)
 
 
-def structural_scan(log_dir: str, scans_dir: str) -> Any:
+def structural_scan(log_dir: str, scans_dir: str, digest: DigestSettings | None = None) -> Any:
     """Run Transect's free structural scanners over one condition's logs.
+
+    The same pass builds the turn index, which ``turn_index(...,
+    results=...)`` then reads back without parsing the logs again.
 
     Parameters
     ----------
@@ -118,6 +132,8 @@ def structural_scan(log_dir: str, scans_dir: str) -> Any:
     scans_dir : str
         Where Scout writes the scan store, e.g.
         ``<artefacts>/analyst/transect/scans/<condition>``.
+    digest : DigestSettings | None
+        Caps on the turn index's digests (see :func:`turn_index`).
 
     Returns
     -------
@@ -133,7 +149,13 @@ def structural_scan(log_dir: str, scans_dir: str) -> Any:
     """
     _require_logs(log_dir)
     status = scan(
-        scanners=[token_timeline(), context_flush(), human_intervention(), eval_setup()],
+        scanners=[
+            token_timeline(),
+            context_flush(),
+            human_intervention(),
+            eval_setup(),
+            _turn_index_scanner(digest.model_dump() if digest else None),
+        ],
         transcripts=transcripts_from(log_dir),
         scans=scans_dir,
         # Transect notes crashes on large transcripts with several processes
@@ -362,11 +384,75 @@ def _index_transcript(transcript: Any, condition: str, info: Any, digest: Digest
     return rows
 
 
+TURN_INDEX_SCANNER = "prism_turn_index"
+
+
+@scanner(
+    name=TURN_INDEX_SCANNER,
+    messages="all",
+    events=["model", "span_begin", "span_end", "tool", "compaction"],
+    timeline=True,
+)
+def _turn_index_scanner(digest: dict | None = None) -> Any:
+    """A Scout scanner that builds each episode's turn index inside the structural scan.
+
+    Parsing a big log costs as much as scanning it, so the index rides along
+    in the same pass rather than reading every log a second time.
+
+    Parameters
+    ----------
+    digest : dict | None
+        ``DigestSettings`` fields (a plain dict, so the scan spec can record it).
+
+    Returns
+    -------
+    Scanner
+        Its value per transcript is ``{"rows": [...]}`` (rows without a
+        condition, which `turn_index` adds) or ``{"error": message}``.
+    """
+    settings = DigestSettings(**digest) if digest else None
+
+    async def scan_one(transcript: Transcript) -> Result:
+        try:
+            return Result(value={"rows": _index_transcript(transcript, "", transcript, settings)})
+        except Exception as exc:
+            # Recorded, not raised, so turn_index can list it as an exclusion
+            return Result(value={"error": str(exc)})
+
+    return scan_one
+
+
+def _rows_from_scan(results: Any) -> list[tuple[dict, dict]]:
+    """Each episode's index value from a structural scan, with its identity.
+
+    Returns
+    -------
+    list[tuple[dict, dict]]
+        ``(value, {"transcript_id", "sample_id", "epoch"})`` per episode, where
+        value is the scanner's ``{"rows"}`` or ``{"error"}``.
+    """
+    df = scan_results_df(results.scan_location, scanner=TURN_INDEX_SCANNER, exclude_columns=list(HEAVY_COLUMNS))
+    info = results.frames()["transcript_info"].set_index("transcript_id")
+    out = []
+    for _, r in df.scanners[TURN_INDEX_SCANNER].iterrows():
+        value = json.loads(r["value"]) if isinstance(r["value"], str) else r["value"]
+        tid = r["transcript_id"]
+        row = info.loc[tid] if tid in info.index else None
+        ident = {
+            "transcript_id": tid,
+            "sample_id": None if row is None else str(row["sample_id"]),
+            "epoch": None if row is None else int(row["epoch"]),
+        }
+        out.append((value, ident))
+    return out
+
+
 def turn_index(
     log_dir: str,
     condition: str,
     digest: DigestSettings | None = None,
     exclusions: list[dict] | None = None,
+    results: Any = None,
 ) -> list[dict]:
     """Map each orchestrator turn of each episode to its messages.
 
@@ -385,13 +471,18 @@ def turn_index(
     digest : DigestSettings | None
         Caps on each digest part. Transect's defaults leave tool output out
         and cap text at 300 characters; raise them where the behaviour shows
-        in tool output.
+        in tool output. With ``results``, give them to `structural_scan`
+        instead, which builds the index.
     exclusions : list[dict] | None
         A list to append ``{"transcript_id", "sample_id", "epoch", "reason"}``
         to for each episode Transect cannot place on a turn axis (e.g. no
         single orchestrator lane), which is then left out of the index for
         `### Transcript exclusions`. When None, such an episode raises, so it
         is never dropped silently.
+    results : transect.TransectResults | None
+        This condition's :func:`structural_scan`. The index is then read
+        from it, built in the same pass, instead of reading every log again:
+        on big logs that halves the time. Without it, the logs are read here.
 
     Returns
     -------
@@ -406,9 +497,28 @@ def turn_index(
     ------
     ValueError
         As `structural_scan`, when Scout would read fewer logs than the
-        folder holds.
+        folder holds; when ``digest`` comes with ``results`` (the scan
+        already fixed the digests); or, without ``exclusions``, for an
+        episode the index could not be built for.
     """
     _require_logs(log_dir)
+
+    def exclude(ident: dict, reason: str) -> None:
+        if exclusions is None:
+            raise ValueError(reason)
+        exclusions.append({**ident, "reason": f"turn index: {reason}"})
+
+    # --- From the structural scan: one read of the logs for both ---
+    if results is not None:
+        if digest is not None:
+            raise ValueError("pass digest caps to structural_scan, which builds the index, not to turn_index")
+        rows = []
+        for value, ident in _rows_from_scan(results):
+            if "error" in value:
+                exclude(ident, value["error"])
+                continue
+            rows += [{**r, "condition": condition} for r in value["rows"]]
+        return rows
 
     async def read() -> list[dict]:
         rows: list[dict] = []
@@ -420,14 +530,8 @@ def turn_index(
                 except Exception as exc:
                     if exclusions is None:
                         raise
-                    exclusions.append(
-                        {
-                            "transcript_id": transcript.transcript_id,
-                            "sample_id": str(info.task_id),
-                            "epoch": int(info.task_repeat),
-                            "reason": f"turn index: {exc}",
-                        }
-                    )
+                    ident = {"transcript_id": transcript.transcript_id, "sample_id": str(info.task_id), "epoch": int(info.task_repeat)}
+                    exclude(ident, str(exc))
         return rows
 
     return asyncio.run(read())

@@ -28,6 +28,7 @@ from inspect_ai.solver import generate, solver, use_tools  # noqa: E402
 from inspect_ai.tool import tool  # noqa: E402
 from inspect_ai.agent import react  # noqa: E402
 from inspect_scout import TranscriptContent, llm_scanner, scan, scan_results_df, transcripts_from  # noqa: E402
+from transect import DigestSettings  # noqa: E402
 from transect.scan_status import ScanError  # noqa: E402
 
 from subagents.transcript_analyst.transect_tools import (  # noqa: E402
@@ -293,6 +294,52 @@ def test_turn_index_turns_a_crash_into_an_exclusion(long_logs, monkeypatch):
     assert len({r["transcript_id"] for r in idx}) == 2
     (ex,) = excluded
     assert ex["transcript_id"] == seen[1] and "no single orchestrator lane" in ex["reason"]
+
+
+# --- One read: the turn index built inside the structural scan ------------------
+
+
+@pytest.mark.parametrize("which", ["long", "compacted"])
+def test_the_structural_scan_carries_the_turn_index(long_logs, compacted_log, tmp_path, which):
+    # Big logs take as long to parse as to scan, so the index comes out of the
+    # same pass instead of a second read; it must be the very same rows
+    log_dir = str(long_logs / "cond_a") if which == "long" else compacted_log
+    res = structural_scan(log_dir, str(tmp_path / "s"))
+    key = lambda r: (r["transcript_id"], r["turn"])  # noqa: E731
+    assert sorted(turn_index(log_dir, "c", results=res), key=key) == sorted(turn_index(log_dir, "c"), key=key)
+
+
+def test_the_scan_turns_an_index_crash_into_an_exclusion(long_logs, tmp_path, monkeypatch):
+    from subagents.transcript_analyst import transect_tools
+
+    real = transect_tools.orchestrator_turns
+    seen = []
+
+    def flaky(transcript):
+        seen.append(transcript.transcript_id)
+        if len(seen) == 2:
+            raise ValueError("no single orchestrator lane")
+        return real(transcript)
+
+    monkeypatch.setattr(transect_tools, "orchestrator_turns", flaky)
+    res = structural_scan(str(long_logs / "cond_a"), str(tmp_path / "s"))
+    excluded = []
+    idx = turn_index(str(long_logs / "cond_a"), "cond_a", exclusions=excluded, results=res)
+    assert len({r["transcript_id"] for r in idx}) == 2 and {r["condition"] for r in idx} == {"cond_a"}
+    (ex,) = excluded
+    assert ex["transcript_id"] == seen[1] and "no single orchestrator lane" in ex["reason"]
+    with pytest.raises(ValueError, match="no single orchestrator lane"):
+        turn_index(str(long_logs / "cond_a"), "cond_a", results=res)
+
+
+def test_digest_caps_go_to_the_scan_that_builds_the_index(long_logs, tmp_path):
+    res = structural_scan(str(long_logs / "cond_a"), str(tmp_path / "s"), digest=DigestSettings(tool_result_chars=50))
+    key = lambda r: (r["transcript_id"], r["turn"])  # noqa: E731
+    idx = sorted(turn_index(str(long_logs / "cond_a"), "c", results=res), key=key)
+    assert idx == sorted(turn_index(str(long_logs / "cond_a"), "c", digest=DigestSettings(tool_result_chars=50)), key=key)
+    assert idx != sorted(turn_index(str(long_logs / "cond_a"), "c"), key=key)  # the caps took effect
+    with pytest.raises(ValueError, match="structural_scan"):
+        turn_index(str(long_logs / "cond_a"), "c", digest=DigestSettings(tool_result_chars=50), results=res)
 
 
 def _write_react_log(log_dir: str, n_calls: int) -> None:

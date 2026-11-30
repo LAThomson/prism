@@ -37,7 +37,7 @@ If the environment cannot be built (offline, a resolver failure), under `auto` f
 
 ## Digests
 
-A digest is Transect's one-line summary of a turn: its reasoning, text, tool calls and sub-agent tasks, each capped. `transect_tools.turn_index` puts each turn's digest in its `digest` field. Defaults (`transect.DigestSettings`): text 300 characters, the last text turn 4000, tool-call arguments 200, **tool output 0 (left out)**. Raise the caps (`turn_index(..., digest=DigestSettings(tool_result_chars=500))`) when the behaviour shows in tool output. Turns with nothing to digest get an empty string.
+A digest is Transect's one-line summary of a turn: its reasoning, text, tool calls and sub-agent tasks, each capped. `transect_tools.turn_index` puts each turn's digest in its `digest` field. Defaults (`transect.DigestSettings`): text 300 characters, the last text turn 4000, tool-call arguments 200, **tool output 0 (left out)**. Raise the caps (`structural_scan(..., digest=DigestSettings(tool_result_chars=500))`, which builds the index; or `turn_index(..., digest=...)` when reading the logs separately) when the behaviour shows in tool output. Turns with nothing to digest get an empty string.
 
 ---
 
@@ -63,9 +63,9 @@ A digest is Transect's one-line summary of a turn: its reasoning, text, tool cal
 
 | Function | Use |
 |---|---|
-| `structural_scan(log_dir, scans_dir)` | Free structural scan of one condition |
+| `structural_scan(log_dir, scans_dir, digest=None)` | Free structural scan of one condition; builds the turn index in the same pass (digest caps go here) |
 | `episode_table(results, condition, index=None)` | One row per episode, with its largest context; pass the turn index for tool calls by name and unplaced turns |
-| `turn_index(log_dir, condition, digest=None, exclusions=None)` | One row per agent turn: message range, tools, digest, `transect_turn`, `compaction_before`; pass a list as `exclusions` to collect episodes it cannot read |
+| `turn_index(log_dir, condition, digest=None, exclusions=None, results=None)` | One row per agent turn: message range, tools, digest, `transect_turn`, `compaction_before`; pass the structural scan as `results` to read the index it built instead of parsing every log again (on big logs that halves the time), and a list as `exclusions` to collect episodes it cannot read |
 | `agent_turn(index, transcript_id, turn)` | A turn from a Transect frame, in the index's numbering |
 | `scan_exclusions(results)` | Episodes the scan could not parse, for `### Transcript exclusions` |
 | `runner_windows(windows, index)` | The scan runner's windows file: episode key → each window's turns and message range |
@@ -87,7 +87,7 @@ episodes, index, excluded = [], [], []
 for cond, log_dir in {"condition_A": "./logs/a", "condition_B": "./logs/b"}.items():
     res = tt.structural_scan(log_dir, f"{art}/analyst/transect/scans/{cond}")
     excluded += tt.scan_exclusions(res)
-    idx = tt.turn_index(log_dir, cond, exclusions=excluded)
+    idx = tt.turn_index(log_dir, cond, exclusions=excluded, results=res)  # built in the scan: no second read
     episodes += tt.episode_table(res, cond, idx)
     index += idx
 
