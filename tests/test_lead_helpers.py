@@ -2,7 +2,8 @@
 
 `check_keys.py` replaces reading `.env` by hand (the smoke-run lead read it via
 `.venv/bin/python` + `dotenv`); `new_ids.py` replaces shell loops for minting
-opaque condition ids. The settings tests pin the autonomy rule: no `ask` rules
+opaque condition ids; `assign_labels.py` replaces the hand-shuffled Analyst
+labels and label-map edits. The settings tests pin the autonomy rule: no `ask` rules
 ship (an `ask` stalls an unattended run on a prompt), and Bash routes to
 `.env` are denied.
 """
@@ -16,6 +17,7 @@ import pytest
 
 import check_keys as ck
 import new_ids as ni
+import assign_labels as al
 from conftest import REPO_ROOT
 
 SECRET = "sk-ant-SHOULD-NEVER-BE-PRINTED"
@@ -220,6 +222,102 @@ def test_new_ids_default_and_shape(capsys):
 def test_new_ids_usage_errors(tmp_path, capsys):
     assert ni.main(["0"]) == 2
     assert ni.main(["1", "--map", str(tmp_path / "missing.json")]) == 2
+
+
+# --- assign_labels.py ------------------------------------------------------------
+
+
+def _label_map(tmp_path, n: int = 1, labels: dict | None = None):
+    """A label map with three conditions, plus a logs folder per condition."""
+    path = tmp_path / f"CONDITION_LABEL_MAP_iter{n}.json"
+    path.write_text(json.dumps({
+        "iteration": n,
+        "conditions": {
+            "c_8b21": {"name": "concurrent_control", "role": "control"},
+            "c_3f9a": {"name": "prohibition_removed", "role": "variant"},
+            "c_77aa": "legacy_bare_name",
+        },
+        "analyst_labels": labels or {},
+    }))
+    for cid in ("c_8b21", "c_3f9a", "c_77aa"):
+        (tmp_path / "logs" / cid).mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def test_assign_labels_files_shuffled_labels_and_prints_the_source(tmp_path, monkeypatch, capsys):
+    path = _label_map(tmp_path)
+    # A fixed "shuffle" (reverse) makes the assignment checkable.
+    monkeypatch.setattr(al, "shuffled", lambda items: list(reversed(items)))
+    assert al.main([str(path), "iter_01_analyst_1", "c_8b21", "c_3f9a", "--logs", str(tmp_path / "logs")]) == 0
+    out = capsys.readouterr().out
+
+    assert json.loads(path.read_text())["analyst_labels"] == {
+        "iter_01_analyst_1": {"condition_A": "c_3f9a", "condition_B": "c_8b21"}
+    }
+    # The pasteable source is the last line: each label at its absolute log folder.
+    source = json.loads(out.strip().splitlines()[-1])
+    assert source == {
+        "condition_A": f"{(tmp_path / 'logs' / 'c_3f9a').resolve()}/",
+        "condition_B": f"{(tmp_path / 'logs' / 'c_8b21').resolve()}/",
+    }
+    assert "condition_A -> c_3f9a  (prohibition_removed, variant)" in out
+    assert "warning" not in out
+
+
+def test_assign_labels_writes_the_request_and_labelled_notes(tmp_path, monkeypatch, capsys):
+    path = _label_map(tmp_path)
+    monkeypatch.setattr(al, "shuffled", lambda items: list(reversed(items)))
+    request = tmp_path / "requests" / "drafts" / "iter_01_analyst.json"
+    request.parent.mkdir(parents=True)
+    request.write_text(json.dumps({"topic": "how the agent handles its tickets", "execution_notes": ["stale"]}))
+    assert al.main([
+        str(path), "iter_01_analyst_1", "c_8b21", "c_3f9a/openai-gpt-5", "--logs", str(tmp_path / "logs"),
+        "--request", str(request), "--note", "c_8b21=2 of 20 samples errored",
+    ]) == 0
+    written = json.loads(request.read_text())
+    assert written["topic"] == "how the agent handles its tickets"
+    # A model sub-folder is kept in the source, which the report builder reads as one cell.
+    assert written["transcript_source"]["condition_A"].endswith("/logs/c_3f9a/openai-gpt-5/")
+    assert written["execution_notes"] == ["condition_B: 2 of 20 samples errored"]
+    out = capsys.readouterr().out
+    # The model folder does not exist in the fixture, so the script says so without failing.
+    assert "warning: no such folder yet" in out and "c_3f9a/openai-gpt-5" in out
+
+
+def test_assign_labels_labels_beyond_z():
+    assert al.label_names(28)[-3:] == ["condition_Z", "condition_AA", "condition_AB"]
+
+
+def test_assign_labels_shuffle_keeps_every_source():
+    items = [f"c_{i:04x}" for i in range(20)]
+    assert sorted(al.shuffled(items)) == items
+
+
+@pytest.mark.parametrize("extra, fragment", [
+    (["iter_01_analyst_1", "c_dead", "--logs", "logs"], "not in the map's conditions: c_dead"),
+    (["iter_01_analyst_1", "c_8b21", "c_8b21", "--logs", "logs"], "listed twice"),
+    (["iter_01_analyst_1", "c_8b21"], "--logs is required"),
+    (["iter_00", "c_8b21", "--logs", "logs"], "already in this map"),
+    (["iter_old", "c_8b21", "--logs", "logs"], "already used in CONDITION_LABEL_MAP_iter0.json"),
+    (["iter_01_analyst_1", "c_8b21", "--logs", "logs", "--note", "c_3f9a=x"], "--note"),
+])
+def test_assign_labels_refuses_bad_input_and_leaves_the_map(tmp_path, capsys, extra, fragment):
+    path = _label_map(tmp_path, labels={"iter_00": {"condition_A": "c_8b21"}})
+    _label_map(tmp_path, n=0, labels={"iter_old": {"condition_A": "c_8b21"}})
+    before = path.read_text()
+    assert al.main([str(path), *extra]) == 2
+    assert fragment in capsys.readouterr().err
+    assert path.read_text() == before
+
+
+def test_assign_labels_show_deblinds_every_scope(tmp_path, capsys):
+    path = _label_map(tmp_path, labels={"iter_01_analyst_1": {"condition_B": "c_8b21", "condition_A": "c_77aa"}})
+    assert al.main([str(path), "--show"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "iter_01_analyst_1",
+        "  condition_A -> c_77aa  (legacy_bare_name)",
+        "  condition_B -> c_8b21  (concurrent_control, control)",
+    ]
 
 
 # --- Shipped settings ----------------------------------------------------------

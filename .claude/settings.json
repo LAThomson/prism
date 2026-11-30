@@ -155,6 +155,7 @@
       "Bash(uv run --no-project python scripts/check_keys.py *)",
       "Bash(uv run --no-project python scripts/new_ids.py)",
       "Bash(uv run --no-project python scripts/new_ids.py *)",
+      "Bash(uv run --no-project python scripts/assign_labels.py *)",
       "Bash(uv --version)"
     ],
     "deny": [
