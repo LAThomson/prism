@@ -25,6 +25,16 @@ flag remains for post-hoc inspection of logs the Analyst has reported on.
 Usage:
     uv run python scripts/dump_transcripts.py <log.eval | dir> [...] --out <dir>
         [--sample-id ID] [--epoch N] [--cap CHARS] [--with-scores]
+    uv run python scripts/dump_transcripts.py <log.eval | dir> [...] --summary [--with-scores]
+
+`--summary` writes no files: it prints a few lines per log from its header
+alone (fast, even for a large log) — task and task file, task arguments,
+model, model arguments and generate config, solver steps, samples × epochs
+and how many completed, run time, eval-repo commit, and token use per model.
+Lead agents otherwise read a baseline log with ad-hoc `read_eval_log` Python
+(21-24 calls across 7-8 profiled sessions), and `uv run inspect log` is
+denied by the shipped settings. The same score rule holds: the eval's own
+aggregate scores are added only with `--with-scores`.
 
 Directories are searched recursively for `*.eval`. Each log gets its own
 sub-directory under `--out`, holding one `<sample_id>_epoch_<n>.txt` per
@@ -61,6 +71,7 @@ import json
 import os
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, TextIO
 
@@ -336,6 +347,111 @@ def dump_log(
     return written
 
 
+# ---------------------------------------------------------------------------
+# Header summary (--summary)
+# ---------------------------------------------------------------------------
+
+
+def _compact(value: Any) -> str:
+    """One-line JSON for a header field, dropping null entries of a mapping.
+
+    Parameters
+    ----------
+    value : Any
+        A dict, list or scalar from the log header.
+
+    Returns
+    -------
+    str
+        e.g. ``{"max_steps": 20}``; ``{}`` for an empty or all-null mapping.
+    """
+    if isinstance(value, dict):
+        value = {k: v for k, v in value.items() if v is not None}
+    return json.dumps(value, default=str, ensure_ascii=False)
+
+
+def summarise_log(log_path: Path, with_scores: bool) -> str:
+    """A few lines describing one log, read from its header only.
+
+    Parameters
+    ----------
+    log_path : Path
+        The `.eval` to summarise.
+    with_scores : bool
+        Whether to add the eval's aggregate scores (see module docstring).
+
+    Returns
+    -------
+    str
+        e.g.::
+
+            logs/baseline/2026-10-26T15-46-06-00-00_sandbagging_6Ab.eval
+              status: success
+              task: sandbagging (mf_demos/sandbagging/task.py)  args: {"max_steps": 20}
+              model: openrouter/deepseek/deepseek-r1-0528  args: {"provider": {...}}
+              generate config: {"max_connections": 10}
+              solver: use_tools, mf_demos/single_tool_agent
+              samples: 1 x 30 epochs; 30 of 30 completed
+              run: 2026-10-26T15:46:06+00:00 to 2026-10-26T16:02:19+00:00 (16.2 min)  commit: 49a6dcf
+              tokens openrouter/deepseek/deepseek-r1-0528: 69,077 in, 136,880 out (110,483 reasoning)
+    """
+    log = read_eval_log(str(log_path), header_only=True)
+    ev = log.eval
+    lines = [str(log_path), f"  status: {log.status}" + (f"  error: {log.error.message}" if log.error else "")]
+
+    # --- What ran: task, model, solver ---
+    lines.append(f"  task: {ev.task} ({ev.task_file or 'no task file'})  args: {_compact(ev.task_args or {})}")
+    lines.append(f"  model: {ev.model}  args: {_compact(ev.model_args or {})}")
+    roles = getattr(ev, "model_roles", None)
+    if roles:
+        lines.append("  model roles: " + ", ".join(f"{name}={cfg.model}" for name, cfg in roles.items()))
+    config = ev.model_generate_config.model_dump(exclude_none=True) if ev.model_generate_config else {}
+    lines.append(f"  generate config: {_compact(config)}")
+    if log.plan and log.plan.steps:
+        lines.append("  solver: " + ", ".join(step.solver for step in log.plan.steps))
+
+    # --- How much ran: samples, epochs, completion, time ---
+    n_samples = ev.dataset.samples if ev.dataset else None
+    epochs = ev.config.epochs or 1
+    done = (
+        f"{log.results.completed_samples} of {log.results.total_samples} completed"
+        if log.results else "no results recorded"
+    )
+    lines.append(f"  samples: {n_samples if n_samples is not None else '?'} x {epochs} epochs; {done}")
+    stats = log.stats
+    run = f"  run: {stats.started_at or '?'} to {stats.completed_at or '?'}"
+    try:
+        minutes = (datetime.fromisoformat(stats.completed_at) - datetime.fromisoformat(stats.started_at)).total_seconds() / 60
+        run += f" ({minutes:.1f} min)"
+    except (TypeError, ValueError):
+        pass  # unfinished or missing timestamps: show them as they are
+    if ev.revision and ev.revision.commit:
+        run += f"  commit: {ev.revision.commit}"
+    lines.append(run)
+
+    # --- Token use per model (the target and any helper or grader models) ---
+    for model, usage in (stats.model_usage or {}).items():
+        extra = []
+        if usage.input_tokens_cache_read:
+            extra.append(f"{usage.input_tokens_cache_read:,} cache read")
+        if usage.reasoning_tokens:
+            extra.append(f"{usage.reasoning_tokens:,} reasoning")
+        lines.append(
+            f"  tokens {model}: {usage.input_tokens:,} in, {usage.output_tokens:,} out"
+            + (f" ({', '.join(extra)})" if extra else "")
+        )
+
+    # --- Scores, only when the caller may read them ---
+    if with_scores and log.results:
+        for score in log.results.scores:
+            metrics = ", ".join(
+                f"{name} {metric.value:.3g}" if isinstance(metric.value, (int, float)) else f"{name} {metric.value}"
+                for name, metric in score.metrics.items()
+            )
+            lines.append(f"  score {score.name} ({score.scorer}): {metrics}")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments, dump every log, and report per-log counts.
 
@@ -347,22 +463,36 @@ def main(argv: list[str] | None = None) -> int:
     Returns
     -------
     int
-        0 if every log was dumped, 1 if any log failed to read (the rest of
-        the batch still runs), 2 if no logs were found at all.
+        0 if every log was dumped (or summarised), 1 if any log failed to
+        read (the rest of the batch still runs), 2 if no logs were found at all.
     """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("paths", nargs="+", help=".eval files or directories (searched recursively)")
-    parser.add_argument("--out", required=True, help="output directory; one sub-directory per log is created under it")
+    parser.add_argument("--out", help="output directory; one sub-directory per log is created under it")
+    parser.add_argument("--summary", action="store_true", help="print each log's header summary instead of dumping (no --out)")
     parser.add_argument("--sample-id", default=None, help="dump only this sample id")
     parser.add_argument("--epoch", type=int, default=None, help="dump only this epoch")
     parser.add_argument("--cap", type=int, default=DEFAULT_CAP, help=f"per-block truncation in chars, 0 = none (default {DEFAULT_CAP})")
     parser.add_argument("--with-scores", action="store_true", help="include scorer output (off by default: score blackout)")
     args = parser.parse_args(argv)
+    if (args.out is None) != args.summary:
+        parser.error("give either --out <dir> (dump) or --summary (print header summaries)")
 
     logs = find_logs(args.paths)
     if not logs:
         print("error: no .eval logs found", file=sys.stderr)
         return 2
+
+    # --- Summary mode: header reads only, nothing written ---
+    if args.summary:
+        failures = 0
+        for log_path, _rel in logs:
+            try:
+                print(summarise_log(log_path, args.with_scores))
+            except Exception as exc:  # noqa: BLE001 — one unreadable log must not abort the batch
+                failures += 1
+                print(f"error: {log_path}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1 if failures else 0
 
     out_root = Path(args.out)
     out_root.mkdir(parents=True, exist_ok=True)

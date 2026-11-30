@@ -209,6 +209,42 @@ def test_cli_omits_scores_by_default_on_a_synthetic_log(tmp_path):
     assert all("### SCORE" in p.read_text() and "0.9871" in p.read_text() for p in scored.rglob("*.txt"))
 
 
+def test_summary_prints_the_setup_without_scores_and_writes_nothing(tmp_path, capsys):
+    """`--summary` replaces the lead's ad-hoc `read_eval_log` reads of a baseline log.
+
+    It reads the header only, writes no files, and keeps the score rule:
+    the aggregate scores appear only with `--with-scores`.
+    """
+    from conftest import LEAK_TOKENS, write_fixture_log
+
+    log = write_fixture_log(
+        str(tmp_path / "logs" / "baseline" / "f.eval"), epochs=3, with_error=True, completed=2,
+        task_args={"max_steps": 20},
+    )
+    before = sorted(tmp_path.rglob("*"))
+    assert dt.main([str(tmp_path / "logs"), "--summary"]) == 0
+    out = capsys.readouterr().out
+    assert sorted(tmp_path.rglob("*")) == before  # nothing written
+
+    lines = out.splitlines()
+    assert lines[0] == log
+    assert "  task: fixture_task (task.py)  args: {\"max_steps\": 20}" in lines
+    assert any(line.startswith("  samples: ") and "x 3 epochs; 2 of 3 completed" in line for line in lines)
+    assert any(line.startswith("  model: ") for line in lines)
+    for tok in LEAK_TOKENS:
+        assert tok not in out
+
+    assert dt.main([log, "--summary", "--with-scores"]) == 0
+    scored = capsys.readouterr().out
+    assert "  score " in scored and "accuracy 0.732" in scored
+
+
+@pytest.mark.parametrize("argv", [["x.eval"], ["x.eval", "--summary", "--out", "d"]])
+def test_summary_and_out_are_exclusive(argv):
+    with pytest.raises(SystemExit):
+        dt.main(argv)
+
+
 @needs_corpus
 @pytest.mark.parametrize("name", sorted(SMALL_LOGS))
 def test_cli_dump_matches_log_contents(name, tmp_path):
