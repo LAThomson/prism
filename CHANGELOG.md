@@ -43,6 +43,10 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 - When the eval repo's environment lacks the SDK a direct `anthropic/`, `openai/` or `google/` model needs, the runner adds it to that model's commands with `uv run --with`, at the version the repo's `uv.lock` names, and says so in the report's Additional Notes. The environment itself is never changed. An installed SDK is used as it is.
 - Automatic sizing's hard cap on samples in flight is raised from 40 to 80. On a 96-core server the cap was the only limit that bound (two per core allowed 192, memory over a thousand), and it guards against provider rate limits rather than the machine. Inspect retries rate-limited calls with backoff; if those retries slow runs down, the cap comes back down.
 
+### Lead agent
+
+- New `launch_subagent.py wait-any <investigation>`: one background wait over every open sub-agent, returning as soon as any of them ends with its status, the Summary section of its report, the investigation's spend so far and what is still running. Both lead agents now use it whenever two or more sub-agents are open, instead of one wait per receipt, and a launch receipt's `next` command names it when others are still running. A profile of eight past lead runs found 30 of 111 wake-ups only restarted a wait.
+
 ### Fixes
 
 - `launch_subagent.py list --unfinished` no longer offers to relaunch a failed report writer, reader or line editor on its own; it says to rerun `scripts/build_report.py`, which feeds each one the previous one's output. The Diagnostician's spare-time probe step now says to rebuild the page afterwards, since the page was built before the probe.

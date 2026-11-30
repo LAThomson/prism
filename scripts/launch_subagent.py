@@ -12,11 +12,23 @@ Usage
         --investigation investigations/<name> --tag <label> [--artefacts-dir <dir>] [--cwd <dir>]
     uv run python scripts/launch_subagent.py status <receipt.json>
     uv run python scripts/launch_subagent.py wait <receipt.json> [--timeout S]
+    uv run python scripts/launch_subagent.py wait-any <investigation-dir> [--timeout S]
     uv run python scripts/launch_subagent.py list <investigation-dir> [--unfinished]
 
 ``status`` and ``wait`` exit 0 when the receipt is terminal, 3 while the
 sub-agent runs, and 4 when its process died without recording an exit (also
-terminal: stop polling). Sub-agents run on the pinned
+terminal: stop polling).
+
+``wait-any`` watches every open sub-agent in the investigation at once and
+returns when the first one ends that the lead has not been shown yet (one
+that ended between two waits counts too), printing its status, the Summary
+section of its report, the investigation's spend so far and what is still
+running. It exits like ``wait`` for that invocation, 3 on timeout with
+sub-agents still running, and 5 when nothing is running and every end has
+been shown. ``status`` and ``wait`` mark the ends they show, so ``wait-any``
+never repeats them; the record is ``requests/reported_results.json``. The
+report sub-agents, which the page builder awaits itself, are never watched.
+Sub-agents run on the pinned
 ``CLAUDE_AGENT_SDK_REQUIREMENT``.
 
 Roles: ``explorer``, ``executor``, ``analyst``, ``mapper``, ``designer``,
@@ -370,6 +382,9 @@ def launch(
     role_dir = os.path.join(artefacts_dir, role)
     os.makedirs(requests_dir, exist_ok=True)
     os.makedirs(role_dir, exist_ok=True)
+    # Start `wait-any`'s record before this receipt exists, so that on first
+    # use only earlier ends count as already shown, never this invocation's
+    load_reported(investigation)
 
     n = reserve_index(role_dir, tag, role, requests_dir)
     stem = f"{tag}_{role}_{n}"
@@ -716,6 +731,268 @@ def exit_code_for(receipt: dict[str, Any]) -> int:
     return EXIT_RUNNING if _receipt_alive(receipt) else EXIT_DEAD
 
 
+# ---------------------------------------------------------------------------
+# wait-any: one background wait over every open sub-agent
+# ---------------------------------------------------------------------------
+
+# Extra `wait-any` exit code: nothing is running and every ended invocation has
+# already been reported, so there is nothing to wait for.
+EXIT_NOTHING_OPEN = 5
+
+# How much of a report's Summary section `wait-any` prints: enough to decide
+# the next step, short enough that the full report is still read in its place.
+SUMMARY_MAX_LINES = 20
+
+
+def reported_path(investigation: str) -> str:
+    """Where an investigation records which invocations' ends were already shown.
+
+    Parameters
+    ----------
+    investigation : str
+        The ``investigations/<name>`` directory.
+
+    Returns
+    -------
+    str
+        ``<investigation>/requests/reported_results.json``: a JSON list of
+        receipt paths.
+    """
+    return os.path.join(os.path.abspath(investigation), "requests", "reported_results.json")
+
+
+def _investigation_of(receipt: dict[str, Any]) -> str:
+    """The investigation directory a receipt belongs to (layout fixed by `launch`)."""
+    return os.path.dirname(os.path.dirname(receipt["request"]))
+
+
+def _counts_for_wait_any(receipt: dict[str, Any]) -> bool:
+    """Whether `wait-any` watches this invocation.
+
+    The report sub-agents are launched and awaited by the page builder itself,
+    so a lead waiting on its own sub-agents must not be woken by them.
+    """
+    return receipt.get("role") not in BUILDER_ROLES
+
+
+def load_reported(investigation: str) -> set[str]:
+    """Receipt paths whose end has already been shown to the lead.
+
+    On first use (no record yet) every invocation that has already ended is
+    counted as shown, so an investigation resumed from before this record
+    existed does not replay its whole history; `launch` calls this before
+    writing its own receipt, so in a new investigation the record starts empty.
+
+    Parameters
+    ----------
+    investigation : str
+        The ``investigations/<name>`` directory.
+
+    Returns
+    -------
+    set[str]
+        Receipt paths.
+    """
+    path = reported_path(investigation)
+    try:
+        with open(path) as f:
+            return set(json.load(f))
+    except FileNotFoundError:
+        pass
+    except (OSError, json.JSONDecodeError, TypeError):
+        # A damaged record: re-showing an old end is harmless, losing one is not
+        return set()
+    seeded = {
+        r["receipt"]
+        for r in list_receipts(investigation)
+        if _counts_for_wait_any(r) and r.get("receipt") and exit_code_for(r) != EXIT_RUNNING
+    }
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    _write_json_atomic(path, sorted(seeded))
+    return seeded
+
+
+def mark_reported(receipt_path: str, investigation: str) -> None:
+    """Record that an invocation's end has been shown, so `wait-any` skips it.
+
+    Called whenever `status`, `wait` or `wait-any` shows the lead a terminal
+    receipt. The read-modify-write is not locked: two simultaneous marks can
+    drop one, and the cost is that the dropped end is shown once more.
+
+    Parameters
+    ----------
+    receipt_path : str
+        The receipt's path.
+    investigation : str
+        The investigation it belongs to.
+    """
+    reported = load_reported(investigation)
+    if receipt_path in reported:
+        return
+    reported.add(receipt_path)
+    _write_json_atomic(reported_path(investigation), sorted(reported))
+
+
+def report_summary(report_path: str, max_lines: int = SUMMARY_MAX_LINES) -> str:
+    """The Summary section of a sub-agent's report, or its opening lines.
+
+    Every role's report contract opens with a ``### Summary`` section (the
+    heading level varies by role), so that is what is shown; a report without
+    one falls back to its first non-empty lines.
+
+    Parameters
+    ----------
+    report_path : str
+        The sub-agent's report (its stdout).
+    max_lines : int
+        Lines kept, after which ``…`` marks the cut.
+
+    Returns
+    -------
+    str
+        The excerpt, or a note that the report is missing or empty.
+
+    Examples
+    --------
+    A report starting ``### Summary`` / ``Rates rose in c_2.`` / ``### Files``
+    gives ``"Rates rose in c_2."``.
+    """
+    try:
+        with open(report_path, errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return "(no report written)"
+
+    # ---- the Summary section: up to the next heading at its level or above
+    start, level = None, 0
+    for i, line in enumerate(lines):
+        m = re.match(r"^(#{1,6})\s*Summary\b", line.strip(), re.IGNORECASE)
+        if m:
+            start, level = i + 1, len(m.group(1))
+            break
+    if start is not None:
+        body: list[str] = []
+        for line in lines[start:]:
+            h = re.match(r"^(#{1,6})\s", line)
+            if h and len(h.group(1)) <= level:
+                break
+            body.append(line)
+    else:
+        body = lines
+
+    # ---- trim blank edges and cap the length
+    kept = [ln for ln in body if ln.strip()] if start is None else body
+    while kept and not kept[0].strip():
+        kept.pop(0)
+    while kept and not kept[-1].strip():
+        kept.pop()
+    if not kept:
+        return "(report is empty)"
+    if len(kept) > max_lines:
+        kept = kept[:max_lines] + ["…"]
+    return "\n".join(kept)
+
+
+def wait_any(
+    investigation: str, timeout: float, interval: float = 15.0
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Wait until any watched invocation ends that has not been shown yet.
+
+    An invocation that ended before this call but was never shown counts too,
+    so a finish that lands between two waits is never missed.
+
+    Parameters
+    ----------
+    investigation : str
+        The ``investigations/<name>`` directory.
+    timeout : float
+        Seconds to wait before giving up.
+    interval : float
+        Seconds between checks.
+
+    Returns
+    -------
+    tuple[dict | None, list[dict]]
+        The ended receipt (the earliest to finish, now marked as shown), or
+        None on timeout or when nothing is open; and the receipts still
+        running.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        reported = load_reported(investigation)
+        watched = [r for r in list_receipts(investigation) if _counts_for_wait_any(r) and r.get("receipt")]
+        codes = {r["receipt"]: exit_code_for(r) for r in watched}
+        running = [r for r in watched if codes[r["receipt"]] == EXIT_RUNNING]
+        ended = [r for r in watched if codes[r["receipt"]] != EXIT_RUNNING and r["receipt"] not in reported]
+        if ended:
+            first = min(ended, key=lambda r: r.get("finished_at") or r.get("started_at") or "")
+            mark_reported(first["receipt"], investigation)
+            return first, running
+        if not running or time.monotonic() >= deadline:
+            return None, running
+        time.sleep(min(interval, max(0.0, deadline - time.monotonic())))
+
+
+def wait_any_command(investigation: str) -> str:
+    """The `wait-any` command line the lead runs next, in the background."""
+    return f"uv run python scripts/launch_subagent.py wait-any {os.path.abspath(investigation)} --timeout 3300"
+
+
+def _investigation_spend(investigation: str) -> str:
+    """The investigation's running spend total as one line, or why it is missing."""
+    try:
+        import spend  # sibling script; imported here so the launcher never depends on it
+
+        total = spend.collect(investigation)["total_cost_usd"]
+        return f"investigation spend so far: ${total:.2f} (scripts/spend.py for the breakdown)"
+    except Exception as e:  # noqa: BLE001 - a spend failure must not hide the result
+        return f"investigation spend: unavailable ({type(e).__name__}); run scripts/spend.py"
+
+
+def render_wait_any(
+    investigation: str, ended: dict[str, Any] | None, running: list[dict[str, Any]]
+) -> str:
+    """What `wait-any` prints: the ended invocation, then what is still open.
+
+    Parameters
+    ----------
+    investigation : str
+        The ``investigations/<name>`` directory.
+    ended : dict | None
+        The receipt `wait_any` returned.
+    running : list[dict]
+        The receipts still running.
+
+    Returns
+    -------
+    str
+        e.g.::
+
+            analyst iter_02 #1: finished exit=0
+              ... (the `status` lines)
+            summary:
+              Rates rose in c_2 ...
+            investigation spend so far: $41.20 (scripts/spend.py for the breakdown)
+            still running (1): executor iter_02 #2 (since 2026-11-30T19:02:11+00:00)
+            next (run in the background): uv run python scripts/launch_subagent.py wait-any ... --timeout 3300
+    """
+    lines: list[str] = []
+    if ended is not None:
+        lines.append(describe(ended))
+        lines.append("summary:")
+        lines += ["  " + ln for ln in report_summary(ended["report"]).splitlines()]
+        lines.append(_investigation_spend(investigation))
+    elif running:
+        lines.append("no invocation ended before the timeout")
+    else:
+        lines.append("nothing running, and every ended invocation has already been shown")
+    if running:
+        names = ", ".join(f"{r['role']} {r['tag']} #{r['n']} (since {r.get('started_at')})" for r in running)
+        lines.append(f"still running ({len(running)}): {names}")
+        lines.append(f"next (run in the background): {wait_any_command(investigation)}")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Launch Prism sub-agents detached.")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -734,6 +1011,12 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("wait")
     p.add_argument("receipt")
+    p.add_argument("--timeout", type=float, default=540.0)
+    p.add_argument("--interval", type=float, default=15.0)
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("wait-any", help="wait for the first open sub-agent to end; print its status, summary and spend")
+    p.add_argument("investigation")
     p.add_argument("--timeout", type=float, default=540.0)
     p.add_argument("--interval", type=float, default=15.0)
     p.add_argument("--json", action="store_true")
@@ -759,18 +1042,44 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         # The lead waits in the background (see subagent_invocation.md
         # §General Pattern), so the hint carries the long, cache-sparing
-        # timeout; `next` stays a plain command so it can be run as given
-        next_cmd = f"uv run python scripts/launch_subagent.py wait {receipt['receipt']} --timeout 3300"
+        # timeout; `next` stays a plain command so it can be run as given.
+        # With other sub-agents still open, one `wait-any` covers them all.
+        others_open = any(
+            _counts_for_wait_any(r) and r.get("receipt") != receipt["receipt"] and exit_code_for(r) == EXIT_RUNNING
+            for r in list_receipts(args.investigation)
+        )
+        if others_open:
+            next_cmd = wait_any_command(args.investigation)
+        else:
+            next_cmd = f"uv run python scripts/launch_subagent.py wait {receipt['receipt']} --timeout 3300"
         print(json.dumps({**receipt, "status": "launched", "next": next_cmd, "next_run_in_background": True}, indent=2))
         return 0
-    if args.cmd == "status":
-        r = load_receipt(args.receipt)
+    if args.cmd in ("status", "wait"):
+        if args.cmd == "status":
+            r = load_receipt(args.receipt)
+        else:
+            r = wait_for(args.receipt, args.timeout, args.interval)
+        code = exit_code_for(r)
+        # An end the lead has now seen must not wake a later `wait-any`
+        if code != EXIT_RUNNING and r.get("request"):
+            mark_reported(os.path.abspath(args.receipt), _investigation_of(r))
         print(json.dumps(r, indent=2) if args.json else describe(r))
-        return exit_code_for(r)
-    if args.cmd == "wait":
-        r = wait_for(args.receipt, args.timeout, args.interval)
-        print(json.dumps(r, indent=2) if args.json else describe(r))
-        return exit_code_for(r)
+        return code
+    if args.cmd == "wait-any":
+        if not os.path.isdir(args.investigation):
+            print(f"not a directory: {args.investigation}", file=sys.stderr)
+            return 1
+        ended, running = wait_any(args.investigation, args.timeout, args.interval)
+        if args.json:
+            out: dict[str, Any] = {"ended": ended, "running": running}
+            if ended is not None:
+                out["summary"] = report_summary(ended["report"])
+            print(json.dumps(out, indent=2))
+        else:
+            print(render_wait_any(args.investigation, ended, running))
+        if ended is not None:
+            return exit_code_for(ended)
+        return EXIT_RUNNING if running else EXIT_NOTHING_OPEN
     if args.cmd == "list" and args.unfinished:
         entries = unfinished(args.investigation)
         if not entries:

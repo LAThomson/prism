@@ -295,6 +295,175 @@ def test_unfinished_empty_prints_a_line(tmp_path, capsys):
 
 
 # ---------------------------------------------------------------------------
+# `wait-any`: one background wait over every open sub-agent
+# ---------------------------------------------------------------------------
+#
+# Mostly on hand-written receipts with liveness forced, so which invocation is
+# returned, and when, is exact; one end-to-end case runs real processes.
+
+
+def _finish(r: dict, *, exit_code: int = 0, finished: str, report: str = "### Summary\nok\n") -> dict:
+    """Rewrite a `_receipt` receipt as finished, with its report on disk."""
+    done = {**r, "state": "finished", "exit_code": exit_code, "finished_at": finished}
+    write_json(Path(r["receipt"]), done)
+    Path(r["report"]).write_text(report)
+    return done
+
+
+@pytest.fixture
+def alive_pids(monkeypatch):
+    """Force liveness: only pids in the returned set count as running."""
+    pids: set[int] = set()
+    monkeypatch.setattr(ls, "_pid_alive", lambda pid, *a, **k: pid in pids)
+    return pids
+
+
+def test_wait_any_returns_each_end_once_earliest_first(tmp_path, alive_pids):
+    """Ends are shown in finishing order, each once, then 'nothing open'.
+
+    Both end before the first wait: an end that lands between two waits must
+    still be shown by the next one, not skipped as already over.
+    """
+    inv = tmp_path / "inv"
+    a = _receipt(inv, "iter1", 1, request={"t": 1}, state="running", started="2026-10-01T10:00:00+00:00", pid=101)
+    b = _receipt(inv, "iter1", 2, request={"t": 2}, state="running", started="2026-10-01T10:01:00+00:00", pid=102)
+    alive_pids.update({101, 102})
+    assert ls.load_reported(str(inv)) == set()  # what `launch` seeds: nothing had ended
+
+    _finish(b, finished="2026-10-01T11:00:00+00:00")
+    _finish(a, finished="2026-10-01T11:05:00+00:00")
+    alive_pids.clear()
+
+    first, running = ls.wait_any(str(inv), timeout=0)
+    second, _ = ls.wait_any(str(inv), timeout=0)
+    third, running3 = ls.wait_any(str(inv), timeout=0)
+    assert (first["n"], second["n"], third, running, running3) == (2, 1, None, [], [])
+
+
+def test_wait_any_times_out_listing_what_is_still_running(tmp_path, alive_pids, capsys):
+    inv = tmp_path / "inv"
+    _receipt(inv, "iter1", 1, request={"t": 1}, state="running", started="2026-10-01T10:00:00+00:00", pid=101)
+    alive_pids.add(101)
+    ls.load_reported(str(inv))
+
+    assert ls.main(["wait-any", str(inv), "--timeout", "0.2", "--interval", "0.1"]) == ls.EXIT_RUNNING
+    out = capsys.readouterr().out
+    assert "no invocation ended before the timeout" in out
+    assert "still running (1): analyst iter1 #1" in out
+    assert "next (run in the background): uv run python scripts/launch_subagent.py wait-any" in out
+
+
+def test_wait_any_skips_ends_already_shown_by_wait_or_status(tmp_path, alive_pids, capsys):
+    inv = tmp_path / "inv"
+    a = _receipt(inv, "iter1", 1, request={"t": 1}, state="running", started="2026-10-01T10:00:00+00:00", pid=101)
+    ls.load_reported(str(inv))
+    _finish(a, finished="2026-10-01T11:00:00+00:00")
+
+    assert ls.main(["status", a["receipt"]]) == 0
+    capsys.readouterr()
+    assert ls.main(["wait-any", str(inv), "--timeout", "0"]) == ls.EXIT_NOTHING_OPEN
+    assert "nothing running" in capsys.readouterr().out
+
+
+def test_wait_any_does_not_replay_history_on_first_use(tmp_path, alive_pids):
+    """An investigation resumed from before the record existed starts with its old ends shown."""
+    inv = tmp_path / "inv"
+    old = _receipt(inv, "iter1", 1, request={"t": 1}, state="running", started="2026-10-01T10:00:00+00:00")
+    _finish(old, finished="2026-10-01T11:00:00+00:00")
+    assert not Path(ls.reported_path(str(inv))).exists()
+    assert ls.wait_any(str(inv), timeout=0) == (None, [])
+
+
+def test_wait_any_ignores_the_page_builders_sub_agents(tmp_path, alive_pids):
+    inv = tmp_path / "inv"
+    ls.load_reported(str(inv))
+    r = _receipt(inv, "report", 1, request={"page": "p"}, state="running", started="2026-10-01T10:00:00+00:00")
+    write_json(Path(r["receipt"]), {**_finish(r, finished="2026-10-01T11:00:00+00:00"), "role": "report_writer"})
+    assert ls.wait_any(str(inv), timeout=0) == (None, [])
+
+
+def test_wait_any_reports_a_dead_invocation_with_exit_4(tmp_path, alive_pids, capsys):
+    """A sub-agent that died without recording an exit is an end, shown once, exit 4."""
+    inv = tmp_path / "inv"
+    ls.load_reported(str(inv))
+    _receipt(inv, "iter1", 1, request={"t": 1}, state="running", started="2026-10-01T10:00:00+00:00", pid=101)
+    assert ls.main(["wait-any", str(inv), "--timeout", "0", "--json"]) == ls.EXIT_DEAD
+    assert json.loads(capsys.readouterr().out)["ended"]["n"] == 1
+    assert ls.main(["wait-any", str(inv), "--timeout", "0"]) == ls.EXIT_NOTHING_OPEN
+
+
+def test_wait_any_prints_status_summary_and_spend(tmp_path, alive_pids, monkeypatch):
+    inv = tmp_path / "inv"
+    ls.load_reported(str(inv))
+    a = _receipt(inv, "iter1", 1, request={"t": 1}, state="running", started="2026-10-01T10:00:00+00:00")
+    _receipt(inv, "iter1", 2, request={"t": 2}, state="running", started="2026-10-01T10:01:00+00:00", pid=102)
+    alive_pids.add(102)
+    _finish(a, finished="2026-10-01T11:00:00+00:00", report="# Report\n### Summary\n\nRates rose in c_2.\n\n### Files\nx\n")
+    monkeypatch.setattr(spend, "collect", lambda root, **k: {"total_cost_usd": 41.2})
+
+    ended, running = ls.wait_any(str(inv), timeout=0)
+    out = ls.render_wait_any(str(inv), ended, running)
+    assert out.startswith("analyst iter1 #1: finished exit=0")
+    assert "summary:\n  Rates rose in c_2.\ninvestigation spend so far: $41.20" in out
+    assert "### Files" not in out
+    assert "still running (1): analyst iter1 #2" in out
+
+
+@pytest.mark.parametrize(
+    "report, expected",
+    [
+        ("## Summary\nline one\nline two\n## Next\nno", "line one\nline two"),
+        # A deeper heading inside the summary belongs to it
+        ("### Summary\na\n#### Detail\nb\n### Files\nc", "a\n#### Detail\nb"),
+        # No Summary heading: the opening non-empty lines
+        ("first\n\nsecond\n", "first\nsecond"),
+        ("", "(report is empty)"),
+    ],
+)
+def test_report_summary_takes_the_summary_section(tmp_path, report, expected):
+    p = tmp_path / "report.md"
+    p.write_text(report)
+    assert ls.report_summary(str(p)) == expected
+
+
+def test_report_summary_caps_long_sections(tmp_path):
+    p = tmp_path / "report.md"
+    p.write_text("### Summary\n" + "\n".join(f"l{i}" for i in range(50)))
+    lines = ls.report_summary(str(p), max_lines=3).splitlines()
+    assert lines == ["l0", "l1", "l2", "…"]
+    assert ls.report_summary(str(tmp_path / "missing.md")) == "(no report written)"
+
+
+def test_wait_any_end_to_end_with_real_sub_agents(tmp_path, capsys, monkeypatch):
+    """Two real launches: the hint switches to wait-any, and each end is returned in turn."""
+    inv = tmp_path / "investigations" / "demo"
+    gate_a, gate_b = tmp_path / "gate_a", tmp_path / "gate_b"
+    req = launch_request(tmp_path)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+
+    # The first launch's hint waits on that one invocation alone
+    monkeypatch.setattr(ls, "build_command", lambda *a, **k: stub_entry(tmp_path / "a", gate=gate_a))
+    assert ls.main(["launch", "analyst", req, "--investigation", str(inv), "--tag", "iter1"]) == 0
+    a = json.loads(capsys.readouterr().out)
+    assert a["next"].startswith("uv run python scripts/launch_subagent.py wait ")
+
+    # The second launch's hint names wait-any, since the first is still open
+    monkeypatch.setattr(ls, "build_command", lambda *a, **k: stub_entry(tmp_path / "b", gate=gate_b))
+    assert ls.main(["launch", "mapper", req, "--investigation", str(inv), "--tag", "iter1"]) == 0
+    b = json.loads(capsys.readouterr().out)
+    assert b["next"] == ls.wait_any_command(str(inv))
+
+    gate_b.touch()
+    ended, running = ls.wait_any(str(inv), timeout=60, interval=0.2)
+    assert ended["receipt"] == b["receipt"] and [r["receipt"] for r in running] == [a["receipt"]]
+    gate_a.touch()
+    ended, running = ls.wait_any(str(inv), timeout=60, interval=0.2)
+    assert ended["receipt"] == a["receipt"] and running == []
+    assert ended["exit_code"] == 0
+
+
+# ---------------------------------------------------------------------------
 # D12 — cost sidecar from the SDK result; D14 — max_turns threading
 # ---------------------------------------------------------------------------
 
