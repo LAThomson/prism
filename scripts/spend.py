@@ -584,8 +584,24 @@ def _cost(prices: dict[str, float], tokens: dict[str, int]) -> float:
     return sum(tokens[k] * prices[k] for k in TOKEN_KINDS)
 
 
-def collect_model_calls(root: str, prices: PriceBook) -> dict[str, Any]:
-    """Price the Analyst's logged model calls under an investigation.
+def is_probe_call_log(filename: str) -> bool:
+    """Whether a ``model_calls_<stem>.jsonl`` is the Designer's belief probe, not the Analyst's scans.
+
+    Parameters
+    ----------
+    filename : str
+        The call log's name, e.g. ``model_calls_iter_01_designer_1.jsonl``.
+
+    Returns
+    -------
+    bool
+        True for a Designer invocation's log.
+    """
+    return "_designer_" in filename
+
+
+def collect_model_calls(root: str, prices: PriceBook, probe: bool = False) -> dict[str, Any]:
+    """Price the logged model calls of the Analyst's scans, or of the belief probe.
 
     Parameters
     ----------
@@ -593,6 +609,9 @@ def collect_model_calls(root: str, prices: PriceBook) -> dict[str, Any]:
         ``investigations/<name>``, walked for ``model_calls_*.jsonl``.
     prices : PriceBook
         Where per-token prices come from.
+    probe : bool
+        False for the Analyst's call logs, True for the Designer's belief
+        probe's (`is_probe_call_log`).
 
     Returns
     -------
@@ -611,6 +630,8 @@ def collect_model_calls(root: str, prices: PriceBook) -> dict[str, Any]:
     for dirpath, _dirs, names in os.walk(os.path.abspath(root)):
         for fn in names:
             if not (fn.startswith("model_calls_") and fn.endswith(".jsonl")):
+                continue
+            if is_probe_call_log(fn) != probe:
                 continue
             files += 1
             try:
@@ -992,8 +1013,11 @@ def collect(root: str, projects_dir: str | None = None, prices: PriceBook | None
     lead = collect_lead(root, projects_dir)
     calls = collect_model_calls(root, prices)
     calls["unlogged_invocations"] = unlogged_analyst_invocations(sidecars)
+    probe_calls = collect_model_calls(root, prices, probe=True)
     return {
-        "total_cost_usd": round(total + lead["total_cost_usd"] + eval_total + calls["total_cost_usd"], 4),
+        "total_cost_usd": round(
+            total + lead["total_cost_usd"] + eval_total + calls["total_cost_usd"] + probe_calls["total_cost_usd"], 4
+        ),
         "subagents": {
             "total_cost_usd": round(total, 4),
             "invocations": len(sidecars),
@@ -1011,17 +1035,23 @@ def collect(root: str, projects_dir: str | None = None, prices: PriceBook | None
             "run_summaries": run_summaries,
         },
         "analyst_calls": calls,
+        "probe_calls": probe_calls,
     }
 
 
 def render(summary: dict[str, Any]) -> str:
     """Human-readable rendering of `collect`'s output."""
     s, e, ld, ac = summary["subagents"], summary["evals"], summary["lead"], summary["analyst_calls"]
+    # The belief probe's part appears only when a Designer ran it (older summaries lack it)
+    pc = summary.get("probe_calls") or {"total_cost_usd": 0.0, "calls": 0, "unpriced_models": [], "by_model": {}}
+    probe_part = f" + belief probe ${pc['total_cost_usd']:.2f}" if pc["calls"] else ""
     lines = [
         f"total spend: ${summary['total_cost_usd']:.2f} (sub-agents ${s['total_cost_usd']:.2f} + lead ${ld['total_cost_usd']:.2f}"
-        f" + evals ${e['total_cost_usd']:.2f} + analyst scans ${ac['total_cost_usd']:.2f})"
+        f" + evals ${e['total_cost_usd']:.2f} + analyst scans ${ac['total_cost_usd']:.2f}{probe_part})"
     ]
-    unpriced = sorted(set(ld["unpriced_models"]) | set(e["unpriced_models"]) | set(ac["unpriced_models"]))
+    unpriced = sorted(
+        set(ld["unpriced_models"]) | set(e["unpriced_models"]) | set(ac["unpriced_models"]) | set(pc["unpriced_models"])
+    )
     if unpriced:
         lines.append(f"  under-counts: no price for {', '.join(unpriced)}; their usage is in tokens below")
     lines.append(f"sub-agent spend: ${s['total_cost_usd']:.2f} over {s['invocations']} invocation(s)")
@@ -1050,6 +1080,11 @@ def render(summary: dict[str, Any]) -> str:
             f"  may under-count: {len(unlogged)} Analyst invocation(s) logged no model calls "
             f"(e.g. {os.path.basename(unlogged[0])}); scans run with `python -I` go unrecorded"
         )
+    if pc["calls"]:
+        lines.append(f"belief probe spend: ${pc['total_cost_usd']:.2f} over {pc['calls']} model call(s)")
+        for model, m in pc["by_model"].items():
+            price = " unpriced" if model in pc["unpriced_models"] else f"${m['cost_usd']:>8.2f}"
+            lines.append(f"  {model:<40} {price}  {m['calls']} call(s), in={m['input']:>10,} out={m['output']:>9,}")
     return "\n".join(lines)
 
 

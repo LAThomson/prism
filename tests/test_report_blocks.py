@@ -3,6 +3,8 @@
 import json
 import re
 
+import pytest
+
 from _report_blocks import fill, parse_page_source
 from _report_data import Rate, load_run
 from _report_svg import dot_plot_svg, predict_svg
@@ -707,6 +709,16 @@ def test_run_facts_cost_breakdown_includes_analyst_scans(tmp_path):
     page = fill("<run-facts/>", run).html
     assert "Analyst scans: $0.25" in page and "<summary>$2.00</summary>" in page
     assert "Building this page" not in page  # no build spend recorded
+
+
+@pytest.mark.parametrize("calls, shown", [(12, True), (0, False)])
+def test_belief_probe_spend_has_its_own_line_when_the_probe_ran(tmp_path, calls, shown):
+    run = _run(tmp_path)
+    run.spend.update(total_cost_usd=2.0, analyst_calls={"total_cost_usd": 0.25}, probe_calls={"total_cost_usd": 0.5 if calls else 0.0, "calls": calls})
+    facts = fill("<run-facts/>", run).html
+    table = fill("<cost-table/>", run).html
+    assert ("Belief probe: $0.50" in facts) is shown
+    assert ("<td>Belief probe</td><td>$0.50</td>" in table) is shown
 
 
 def test_report_build_spend_is_set_aside_and_shown_beside_the_total(tmp_path):

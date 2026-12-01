@@ -58,6 +58,28 @@ def test_probe_turns_are_restricted():
     assert any("probe_turns_" in pattern for pattern in designer.RESTRICTED_FILES)
 
 
+def test_eval_logs_are_restricted():
+    # Review minor: the prompt names the pool log, and an .eval is a zip of every turn and score
+    from subagents.runner import _pattern_matches
+
+    assert any(_pattern_matches(p, PROBE["log"]) for p in designer.RESTRICTED_FILES)
+
+
+def test_the_session_caps_probes_across_variants_by_the_variant_budget(monkeypatch):
+    # Review minor: renaming a variant got round the four-probe cap; the invocation now has a total
+    got = _capture(monkeypatch)
+    made = {}
+
+    def fake_session(probe, max_probes=None):
+        made["max_probes"] = max_probes
+        return object()
+
+    monkeypatch.setattr(designer, "_probe_session", fake_session)
+    asyncio.run(designer.run_variant_designer(cwd=None, **BASE, probe=PROBE))
+    assert made["max_probes"] == 4 * (BASE["variant_budget"] + 1)
+    assert "probe" in got["mcp_servers"]
+
+
 @pytest.mark.parametrize(
     "bad",
     [

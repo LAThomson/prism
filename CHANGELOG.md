@@ -15,6 +15,7 @@ Each push to this repository is a release. Versions follow [semantic versioning]
   - A blind read flags anything that looks inserted, keeping only flags that quote the edited words, and turns treating the situation as a test are counted. When the unedited model already answers yes to the neutral question, the summary says the asked counts can't show the edit.
   - The Designer sees only those counts and flags, never the turns. It revises each edit up to three times, within a $5 budget per invocation that `spend.py` counts.
   - The pilot still decides every arm. `scripts/check_probe_text.py` confirms after the pilot that each probed strength's text is what the shipped diff produced.
+  - `spend.py` and the report show the probe's spend on its own line. The Designer can't open eval logs, and its probes are capped across all variants as well as per variant.
 
   In a forensics run on Gemini 3.1 Flash-Lite, two edits failed their pilots because the model's reading never moved, and were dropped rather than revised, since each pilot cost about 38 minutes and $31.
 - `launch_subagent.py` now refuses an Executor launch unless every edited arm has a passed pilot recorded in the label map (`scripts/check_pilots.py`), so the pilot can't be skipped to save money.

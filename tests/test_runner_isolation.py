@@ -341,7 +341,8 @@ def test_every_builder_passes_its_list_and_the_runner_denies_the_label_map(monke
     assert _decide(hooks["Read"], "Read", {"file_path": label_map})
     assert _decide(hooks["Grep"], "Grep", {"pattern": "c_", "path": label_map})
     assert _decide(hooks["Bash"], "Bash", {"command": f"cat {label_map}"})
-    assert not _decide(hooks["Read"], "Read", {"file_path": f"{INV}/iter_01/logs/c_3f9a/a.eval"})
+    # Eval logs stay readable, except to the Designer, whose belief probe reads its episode for it
+    assert _decide(hooks["Read"], "Read", {"file_path": f"{INV}/iter_01/logs/c_3f9a/a.eval"}) == (role == "designer")
 
 
 @pytest.mark.parametrize("role", ROLES)
@@ -391,8 +392,10 @@ def test_report_artefacts_are_denied_to_investigative_roles_only(monkeypatch, tm
     for path in (f"{INV}/artefacts/report/digest.json", f"{INV}/artefacts/report/transcripts/c_3f9a/s_epoch_1.txt", f"{INV}/REPORT.html"):
         assert _decide(hooks["Read"], "Read", {"file_path": path}) == denied, (role, path)
     assert _decide(hooks["Bash"], "Bash", {"command": f"cat {INV}/REPORT.html"}) == denied
-    # The investigation's own artefacts stay as each role's list leaves them.
-    assert not _decide(hooks["Read"], "Read", {"file_path": f"{INV}/iterations/01_round1/logs/c_3f9a/a.eval"})
+    # The investigation's own artefacts stay as each role's list leaves them
+    # (the Designer's list denies eval logs; its belief probe reads them).
+    eval_log = f"{INV}/iterations/01_round1/logs/c_3f9a/a.eval"
+    assert _decide(hooks["Read"], "Read", {"file_path": eval_log}) == (role == "designer")
 
 
 def test_analyst_list_covers_requests_reports_and_resume():

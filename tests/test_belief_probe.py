@@ -163,7 +163,7 @@ class FakeModel:
     async def generate(self, input, tools=(), tool_choice=None, config=None, **_kw):
         from inspect_ai.model import ModelOutput, ModelUsage
 
-        self.calls.append({"input": input, "tools": tools, "tool_choice": tool_choice})
+        self.calls.append({"input": input, "tools": tools, "tool_choice": tool_choice, "config": config})
         out = ModelOutput.from_content(model=self.name, content=self.reply(input, tool_choice))
         out.usage = ModelUsage(input_tokens=1000, output_tokens=20, total_tokens=1020)
         return out
@@ -380,7 +380,7 @@ def test_spend_lines_are_priced_by_spend_py(agent_log, tmp_path):
 
     session = _session(agent_log, tmp_path)
     _probe_edit(session)
-    calls = spend.collect_model_calls(str(tmp_path / "designer"), FlatPrices())
+    calls = spend.collect_model_calls(str(tmp_path / "designer"), FlatPrices(), probe=True)
     assert calls["calls"] == len(session.sampler.calls) + len(session.reader.calls)
     assert calls["total_cost_usd"] == pytest.approx(session.spent, abs=1e-4)
     assert (tmp_path / "designer" / "model_calls_iter_01_designer_1.jsonl").exists()
@@ -669,3 +669,66 @@ def test_summary_warns_when_the_asked_control_is_already_at_ceiling(agent_log, t
     text = _probe_edit(_session(agent_log, tmp_path, sampler=sampler, reader=reader))
     assert "Mode: elicited" in text
     assert "The control already registers 10/10 when asked" in text
+
+
+# ---------------------------------------------------------------------------
+# Minor follow-ups from the whole-branch review
+# ---------------------------------------------------------------------------
+
+
+def test_a_failed_model_call_does_not_use_up_a_probe(agent_log, tmp_path):
+    def down(messages, tool_choice):
+        raise RuntimeError("provider down")
+
+    session = _session(agent_log, tmp_path, sampler=FakeModel(down, name="target/model"))
+    text = _probe_edit(session)
+    assert text.startswith("Failed") and "provider down" in text and "didn't count" in text
+    assert session._probes.get("sampled_reviews", 0) == 0
+
+
+def test_the_log_is_read_once_per_session(agent_log, tmp_path, monkeypatch):
+    # Long-transcript logs take seconds to load; the Designer's loop called for one read per probe
+    import inspect_ai.log as inspect_log
+
+    real, reads = inspect_log.read_eval_log, []
+    monkeypatch.setattr(inspect_log, "read_eval_log", lambda *a, **k: reads.append(a) or real(*a, **k))
+    session = _session(agent_log, tmp_path, budget=50)
+    _probe_edit(session)
+    _probe_edit(session, variant="another")
+    session.show_pre_action_text()
+    assert len(reads) == 1
+
+
+def test_unpriced_spend_is_not_shown_as_zero(agent_log, tmp_path):
+    class NoPrices:
+        def for_call(self, host, model):
+            return None
+
+    text = _probe_edit(_session(agent_log, tmp_path, prices=NoPrices()))
+    assert "$0.00 of" not in text
+    assert "no known price" in text
+
+
+def test_the_session_caps_probes_across_renamed_variants(agent_log, tmp_path):
+    session = _session(agent_log, tmp_path, budget=50, max_probes=2)
+    _probe_edit(session, variant="a")
+    _probe_edit(session, variant="a_renamed")
+    text = _probe_edit(session, variant="a_renamed_again")
+    assert text.startswith("Refused") and "2 probes" in text
+
+
+def test_model_comes_from_the_agent_call_not_the_log_header(agent_log):
+    # A log whose agent ran on a role model: the header's model and provider pin aren't the agent's
+    bp._read_log(agent_log).eval.model = "header/model"
+    point = bp.find_reading_point(agent_log, [("s1", 1)], RULE, None)
+    assert point.model == "mockllm/model"
+    assert point.model_args == {}
+
+
+def test_the_episode_seed_is_not_replayed(agent_log):
+    # With the original seed, a provider that honours it would return one turn ten times
+    point = bp.find_reading_point(agent_log, [("s1", 1)], RULE, None)
+    point.event.config = point.event.config.model_copy(update={"seed": 7})
+    sampler = _sampler_by_condition()
+    _run_probe(point, sampler, _reader(lambda t: "not_registered"))
+    assert sampler.calls and all(c["config"].seed is None for c in sampler.calls)

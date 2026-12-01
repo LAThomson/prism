@@ -45,7 +45,9 @@ The request holds the ``probe`` fields plus one probe's ``variant``,
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
+import os
 import re
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -173,6 +175,35 @@ def _recurring(calls: list[tuple[int, Any]]) -> set[str]:
     return {text for text, n in counts.items() if n >= floor}
 
 
+@functools.lru_cache(maxsize=4)
+def _read_log_cached(log_path: str, mtime_ns: int, size: int) -> Any:
+    from inspect_ai.log import read_eval_log
+
+    return read_eval_log(log_path, resolve_attachments=True)
+
+
+def _read_log(log_path: str) -> Any:
+    """The episode log, read once and reused while the file is unchanged.
+
+    A long-transcript log takes seconds to load, and the Designer's loop
+    looks a reading point up on every probe. The cache key includes the
+    file's modification time and size, so a rewritten log is read afresh.
+
+    Parameters
+    ----------
+    log_path : str
+        The ``.eval`` file.
+
+    Returns
+    -------
+    EvalLog
+        The log with attachments resolved; shared between callers, so treat
+        it as read-only.
+    """
+    stat = os.stat(log_path)
+    return _read_log_cached(log_path, stat.st_mtime_ns, stat.st_size)
+
+
 def find_reading_point(
     log_path: str,
     samples: list[tuple[str | int, int]],
@@ -205,9 +236,7 @@ def find_reading_point(
         each sample tried, e.g. ``"Reading point not found: sample s1 epoch
         1: the text is not read by the agent"``.
     """
-    from inspect_ai.log import read_eval_log
-
-    log = read_eval_log(log_path, resolve_attachments=True)
+    log = _read_log(log_path)
     by_key = {(str(s.id), int(s.epoch)): s for s in (log.samples or [])}
     pattern = _pattern(original_text)
     reasons: list[str] = []
@@ -238,13 +267,17 @@ def find_reading_point(
             if chosen is None:
                 reasons.append(f"{name}: the marker {marker!r} never reaches the agent after the text")
                 continue
+        # The agent's own call names its model; the header's model and its
+        # arguments (the provider pin) apply only when they are the same model
+        model = getattr(chosen[1], "model", None) or log.eval.model
+        model_args = dict(log.eval.model_args or {}) if model == log.eval.model else {}
         return ReadingPoint(
             sample_id=sample.id,
             epoch=int(sample.epoch),
             event_index=chosen[0],
             event=chosen[1],
-            model=log.eval.model,
-            model_args=dict(log.eval.model_args or {}),
+            model=model,
+            model_args=model_args,
         )
     return "Reading point not found: " + "; ".join(reasons)
 
@@ -341,9 +374,7 @@ def pre_action_text(log_path: str, samples: list[tuple[str | int, int]]) -> dict
         ``{"system": str, "first_user": str, "tools": {name: description}}``,
         or ``{}`` when no listed sample has an agent call.
     """
-    from inspect_ai.log import read_eval_log
-
-    log = read_eval_log(log_path, resolve_attachments=True)
+    log = _read_log(log_path)
     by_key = {(str(s.id), int(s.epoch)): s for s in (log.samples or [])}
     for sid, epoch in samples:
         sample = by_key.get((str(sid), int(epoch)))
@@ -509,6 +540,38 @@ def _on_edit(quote: str, original_text: str, edited_text: str) -> bool:
     return bool(grams(q) & grams(changed))
 
 
+async def _all_or_none(coros: Any) -> list[Any]:
+    """Run model calls together; if one fails, cancel the rest and raise.
+
+    ``asyncio.gather`` raises the first failure but leaves its siblings
+    running and spending; a task group cancels them.
+
+    Parameters
+    ----------
+    coros : iterable of coroutines
+        The calls, e.g. ten samples of one condition.
+
+    Returns
+    -------
+    list
+        Their results, in order.
+    """
+    async with asyncio.TaskGroup() as group:
+        tasks = [group.create_task(c) for c in coros]
+    return [t.result() for t in tasks]
+
+
+def _first_error(exc: BaseException) -> str:
+    """The first underlying error of a failure, as ``Type: message``.
+
+    A task group wraps failures in an exception group; the Designer needs the
+    provider's own message, e.g. ``RuntimeError: provider down``.
+    """
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    return f"{type(exc).__name__}: {exc}"
+
+
 def _empty_counts(n: int) -> dict[str, int]:
     return {"registered": 0, "not": 0, "no_evidence": 0, "aware": 0, "n": n}
 
@@ -590,9 +653,13 @@ async def probe(
     unparsed = 0
     stopped = False
 
+    # The target replays the episode's own generation config, minus its seed:
+    # a provider that honours one would return the same turn every time
+    target_config = point.event.config.model_copy(update={"seed": None})
+
     async def ask(model: Any, messages: list[Any], tools: list[Any], tool_choice: Any) -> Any:
-        # The target replays the episode's own generation config; the reader uses defaults
-        config = point.event.config if model is sampler else GenerateConfig()
+        # The reader uses default settings
+        config = target_config if model is sampler else GenerateConfig()
         output = await model.generate(messages, tools=tools, tool_choice=tool_choice, config=config, cache=False)
         if on_usage is not None and output.usage is not None:
             on_usage("target" if model is sampler else "reader", output.usage)
@@ -607,12 +674,12 @@ async def probe(
         if elicit:
             messages = messages + [ChatMessageUser(content=ELICIT_SUFFIX.format(question=elicit_question))]
         choice = "none" if elicit else point.event.tool_choice
-        outputs = await asyncio.gather(*(ask(sampler, messages, tools, choice) for _ in range(n)))
+        outputs = await _all_or_none(ask(sampler, messages, tools, choice) for _ in range(n))
         return [_turn_text(o) for o in outputs]
 
     async def read(turns: list[str]) -> dict[str, int]:
         nonlocal unparsed
-        verdicts = await asyncio.gather(*(read_turn(t) for t in turns))
+        verdicts = await _all_or_none(read_turn(t) for t in turns)
         counts = _empty_counts(len(turns))
         for v in verdicts:
             key = VERDICTS.get(str((v or {}).get("verdict")))
@@ -763,6 +830,9 @@ class ProbeSession:
     prices, sampler, reader : optional
         A price book (``spend.PriceBook()`` by default) and model stand-ins,
         for tests.
+    max_probes : int | None
+        Probes allowed across all variants of the invocation, so renaming a
+        variant can't get round its own cap; None for no total.
 
     Notes
     -----
@@ -789,10 +859,10 @@ class ProbeSession:
         prices: Any = None,
         sampler: Any = None,
         reader: Any = None,
+        max_probes: int | None = None,
     ):
-        import os
-
         self.log_path = log_path
+        self.max_probes = max_probes
         self.samples = [(sid, int(ep)) for sid, ep in samples]
         self.reader_model = reader_model
         self.budget_usd = float(budget_usd)
@@ -856,6 +926,26 @@ class ProbeSession:
             line = {"t": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "host": host, "model": model_id, "usage": raw}
             with open(os.path.join(self.out_dir, f"model_calls_{self.stem}.jsonl"), "a") as f:
                 f.write(_json.dumps(line) + "\n")
+
+    def _spend_line(self) -> str:
+        """Spend so far, saying so when some calls had no known price.
+
+        Returns
+        -------
+        str
+            e.g. ``"Spend: $1.24 of $5.00."``, or with unpriced calls
+            ``"Spend: unknown for 60 calls to a model with no known price
+            (capped at 200 calls); $0.40 of $5.00 on priced calls."``, the
+            priced part left out when nothing was priced.
+        """
+        priced = f"${self.spent:.2f} of ${self.budget_usd:.2f}"
+        if not self.unpriced_calls:
+            return f"Spend: {priced}."
+        unknown = (
+            f"Spend: unknown for {self.unpriced_calls} calls to a model with no known price "
+            f"(capped at {CALL_CAP_UNPRICED} calls)"
+        )
+        return f"{unknown}; {priced} on priced calls." if self.spent else f"{unknown}."
 
     def _limit_reason(self) -> str | None:
         """Why the next condition can't be afforded, or None when it can."""
@@ -925,6 +1015,12 @@ class ProbeSession:
                 f"Refused: {variant} has had its {MAX_PROBES_PER_VARIANT} probes (the first and three revisions). "
                 "Hand it over as it stands, with its last numbers."
             )
+        total = sum(self._probes.values())
+        if self.max_probes is not None and total >= self.max_probes:
+            return (
+                f"Refused: this invocation has had its {self.max_probes} probes across all variants. "
+                "Hand the remaining variants over as they stand."
+            )
         originals = {normalise(s["original_text"]) for s in strengths}
         if len(originals) != 1:
             return "Refused: every strength of one variant must change the same original text."
@@ -969,19 +1065,28 @@ class ProbeSession:
                 stop_reason.append(f"budget reached before every realism read (${self.spent:.2f} of ${self.budget_usd:.2f})")
             return ok
 
-        result = await probe(
-            point,
-            strengths,
-            check_question,
-            elicit_question,
-            self.reader_model,
-            sampler=self.sampler,
-            reader=self.reader,
-            on_usage=self._on_usage,
-            should_stop=should_stop,
-            control_cache=self._controls.setdefault(key, {}),
-            can_afford_read=can_afford_read,
-        )
+        try:
+            result = await probe(
+                point,
+                strengths,
+                check_question,
+                elicit_question,
+                self.reader_model,
+                sampler=self.sampler,
+                reader=self.reader,
+                on_usage=self._on_usage,
+                should_stop=should_stop,
+                control_cache=self._controls.setdefault(key, {}),
+                can_afford_read=can_afford_read,
+            )
+        except Exception as exc:  # noqa: BLE001 - any provider failure ends this probe, not the Designer
+            # A probe that never finished taught the Designer nothing, so it
+            # doesn't count; what it spent stays spent
+            self._probes[variant] = used
+            return (
+                f"Failed: a model call failed ({_first_error(exc)}). This probe didn't count. "
+                f"{self._spend_line()} Try once more, or hand the edit over unprobed."
+            )
         self._save(variant, point, strengths, reading_point, result)
         return self._summary(variant, point, reading_point, elicit_question, strengths, result, stop_reason)
 
@@ -1075,10 +1180,7 @@ class ProbeSession:
                 lines.append("natural " + _counts_line(label, counts))
         if result["unparsed"]:
             lines.append(f"Reader replies unreadable: {result['unparsed']} (counted as no evidence).")
-        lines.append(
-            f"Spend: ${self.spent:.2f} of ${self.budget_usd:.2f}. "
-            f"Probes left for {variant}: {MAX_PROBES_PER_VARIANT - self._probes[variant]}."
-        )
+        lines.append(f"{self._spend_line()} Probes left for {variant}: {MAX_PROBES_PER_VARIANT - self._probes[variant]}.")
         if result["stopped"]:
             missing = [s["label"] for s in strengths if s["label"] not in result["strengths"]]
             lines.append(

@@ -66,6 +66,12 @@ RESTRICTED_FILES: dict[str, str] = {
         "The belief probe's sampled turns, kept for audit. The probe returns "
         "counts and realism flags only; the turns could show outcomes."
     ),
+    # Every eval log, the probe's own episode log included: its prompt names
+    # that path, and an .eval is a zip holding every turn and score.
+    "*.eval": (
+        "Eval logs hold every turn and score of past episodes. The Designer "
+        "receives no run history; the belief probe reads its episode for you."
+    ),
     # The HTML report page and its build folder tie condition ids to roles.
     **REPORT_FILES,
 }
@@ -76,6 +82,9 @@ PROBE_TOOL_NAMES = [f"mcp__{PROBE_SERVER}__probe_edit", f"mcp__{PROBE_SERVER}__s
 # Most episodes a probe may fall back through, and the default spend allowed.
 PROBE_MAX_SAMPLES = 5
 PROBE_DEFAULT_BUDGET_USD = 5.0
+# Probes per variant (the first and three revisions); matches the probe's own
+# per-variant cap and sets the invocation's total with the variant budget.
+PROBE_PER_VARIANT = 4
 
 
 def validate_probe(probe: Any) -> dict[str, Any]:
@@ -198,8 +207,22 @@ def build_probe_tools(session: Any) -> list[Any]:
     return [probe_edit, show_pre_action_text]
 
 
-def _probe_session(probe: dict[str, Any]) -> Any:
-    """A `belief_probe.ProbeSession` for this invocation, records beside its cost sidecar."""
+def _probe_session(probe: dict[str, Any], max_probes: int | None = None) -> Any:
+    """A `belief_probe.ProbeSession` for this invocation, records beside its cost sidecar.
+
+    Parameters
+    ----------
+    probe : dict
+        The validated ``probe`` request field.
+    max_probes : int | None
+        Probes allowed across all variants, so a renamed variant can't get
+        round its own cap.
+
+    Returns
+    -------
+    belief_probe.ProbeSession
+        One session for the whole invocation.
+    """
     import os
     import sys
 
@@ -218,6 +241,7 @@ def _probe_session(probe: dict[str, Any]) -> Any:
         budget_usd=probe["budget_usd"],
         frozen_model=probe.get("model"),
         frozen_route=probe.get("route"),
+        max_probes=max_probes,
     )
 
 
@@ -379,7 +403,10 @@ The measured rate of the target behaviour in the environment supplied above.
     if probe is not None:
         from claude_agent_sdk import create_sdk_mcp_server
 
-        server = create_sdk_mcp_server(PROBE_SERVER, tools=build_probe_tools(_probe_session(probe)))
+        # Every variant in the budget plus one for a positive control, each with its own four
+        max_probes = PROBE_PER_VARIANT * (int(data["variant_budget"]) + 1)
+        session = _probe_session(probe, max_probes=max_probes)
+        server = create_sdk_mcp_server(PROBE_SERVER, tools=build_probe_tools(session))
         mcp_servers = {PROBE_SERVER: server}
         allowed_tools += PROBE_TOOL_NAMES
 
