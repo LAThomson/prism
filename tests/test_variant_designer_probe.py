@@ -115,3 +115,37 @@ def test_a_tool_error_comes_back_as_text_not_a_crash():
     tools = {t.name: t for t in designer.build_probe_tools(BrokenSession())}
     out = asyncio.run(tools["probe_edit"].handler({"variant": "v", "check_question": "q", "elicit_question": "e", "strengths": []}))
     assert "log unreadable" in out["content"][0]["text"] and out.get("is_error")
+
+
+# --- The rules the Designer is given ---------------------------------------------
+
+from conftest import REPO_ROOT  # noqa: E402
+
+CONTRACT = (REPO_ROOT / ".claude" / "docs" / "contracts" / "designer_interface_contract.md").read_text()
+
+
+def test_contract_documents_the_probe_request():
+    section = CONTRACT.split("### Belief probe (optional)", 1)[1].split("\n### ", 1)[0]
+    for key in ("log", "samples", "reader_model", "budget_usd", "model", "route"):
+        assert f"`{key}`" in section, f"the probe section does not name `{key}`"
+
+
+def test_contract_asks_each_variant_for_its_probe_results():
+    variants = CONTRACT.split("\n### Proposed Variants\n", 1)[1].split("\n### ", 1)[0]
+    probe_field = variants.split("- **Probe**", 1)[1].split("\n- **", 1)[0]
+    for item in ("revision", "strength", "realism"):
+        assert item in probe_field
+    assert "Critic" in probe_field  # the realism flags travel to the diff review
+
+
+def test_system_prompt_sets_the_probe_loop():
+    from subagents.variant_designer.system_prompt import SYSTEM_PROMPT
+
+    loop = SYSTEM_PROMPT.split("**Step 7b: Probe and revise each new edit.**", 1)[1].split("\n**Step", 1)[0]
+    assert "every strength" in loop
+    assert "three revisions" in loop
+    assert "3 of 10" in loop and "realism flag" in loop
+    assert "fixed" in loop  # the target and the check stay fixed across revisions
+    assert "never registered" in loop
+    assert "not evidence" in loop
+    assert "show_pre_action_text" in loop
