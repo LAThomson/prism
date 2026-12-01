@@ -213,6 +213,24 @@ def test_report_page_links_back_to_the_hub_only_when_the_hub_serves_it():
         html = f.read()
     assert '<nav class="hub-back" hidden><a href="../">' in html
     assert 's.log_prefix !== undefined' in html and 'removeAttribute("hidden")' in html
+    # The hub's markers match the shell, so the hub can serve the link already shown
+    assert serve_report.HIDDEN_BACK_LINK.decode() in html
+
+
+def test_hub_serves_the_page_with_its_back_link_already_shown(tmp_path):
+    """No wait for the page's script: the link arrives visible, with everything else."""
+    inv = _inv(tmp_path, name="run_a")
+    page = (inv / "REPORT.html").read_text()
+    (inv / "REPORT.html").write_text(page.replace("<body>", '<body><nav class="hub-back" hidden><a href="../">&larr; All reports</a></nav>'))
+    serve_report.register(inv.resolve())
+    server = serve_report.make_hub_server(0, 4321)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        body = _get(server.server_address[1], "/demos-run_a/")[2].decode()
+        assert '<nav class="hub-back"><a href="../">' in body and "hub-back\" hidden" not in body
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_hub_command_line_starts_the_allow_list_server(tmp_path):

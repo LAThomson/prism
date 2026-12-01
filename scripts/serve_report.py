@@ -65,6 +65,11 @@ DEFAULT_PORT = 8765
 RECORD_PATH = "artefacts/report/servers.json"
 PAGE_FILES = ("FINDINGS-REPORT.md",)
 
+# The report page's back link to the hub's list, as the page shell writes it
+# (hidden) and as the hub serves it (shown)
+HIDDEN_BACK_LINK = b'<nav class="hub-back" hidden>'
+SHOWN_BACK_LINK = b'<nav class="hub-back">'
+
 
 def hub_dir() -> Path:
     """The hub's folder: ``$PRISM_REPORT_HUB``, else ``~/.prism/report-hub``.
@@ -332,7 +337,12 @@ class _HubHandler(BaseHTTPRequestHandler):
         if not path[1:].count("/"):
             return 301, b"", "text/plain; charset=utf-8", {"Location": f"/{urllib.parse.quote(slug)}/"}
         if rest == "" and (inv_path / "REPORT.html").is_file():
-            return 200, (inv_path / "REPORT.html").read_bytes(), "text/html; charset=utf-8", {}
+            # The back link starts hidden (opened as a file, "../" leads
+            # nowhere) and the page's script reveals it once the hub's record
+            # arrives, a second after the rest. Served here, it is shown from
+            # the start instead.
+            page = (inv_path / "REPORT.html").read_bytes().replace(HIDDEN_BACK_LINK, SHOWN_BACK_LINK, 1)
+            return 200, page, "text/html; charset=utf-8", {}
         if rest == RECORD_PATH:
             # Where this run's logs sit in the shared viewer's folder.
             rec = {"inspect_port": type(self).inspect_port, "log_prefix": f"{slug}/"}
