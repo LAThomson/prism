@@ -385,3 +385,31 @@ def test_both_leads_get_the_use_this_instead_list():
     for skill in ("diagnose", "orchestrate"):
         text = (REPO_ROOT / ".claude" / "skills" / skill / "SKILL.md").read_text()
         assert "*Use this instead*" in text, f"{skill} does not point at the list"
+
+
+@pytest.mark.parametrize("manual", ["diagnostician_responsibilities.md", "orchestrator_responsibilities.md"])
+def test_each_lead_defaults_to_100_episodes_per_arm_and_cuts_breadth_first(manual):
+    """Arms run at 100 episodes unless the user asked to save cost or time.
+
+    Two long-transcript runs cut to 20-30 episodes per arm to fit a spend cap
+    nobody had asked them to economise under, and their Gemini intervals came
+    out about plus or minus 24 points, too wide to settle most rows.
+
+    Parameters
+    ----------
+    manual : str
+        The lead's manual, relative to the investigator docs folder.
+
+    Returns
+    -------
+    None
+    """
+    text = (MANUALS / manual).read_text()
+    lead_in = "**Cut breadth before episodes.**"
+    assert lead_in in text, f"{manual} lost its rule on when episodes may be cut"
+    rule = text[text.index(lead_in):].split("\n\n", 1)[0]
+    assert "100 episodes per arm" in rule
+    assert "explicitly" in rule, f"{manual}'s rule no longer needs an explicit request to cut episodes"
+    # Breadth is variants for the Diagnostician, conditions for the Orchestrator
+    assert "spend cap" in rule and ("variants" in rule or "conditions" in rule)
+    assert "50 when an episode is expensive" not in text, f"{manual} still halves n for expensive episodes by itself"

@@ -82,6 +82,7 @@ The user presents a research question. The orchestrator helps articulate it as t
 6. **Set execution parameters.** Discuss with the user:
    - Sample limit (full dataset or a subset for rapid iteration?)
    - Number of epochs per sample
+   - Episodes per arm (samples × epochs in each condition-model cell): **100** by default; see *Cut breadth before episodes* below
    - Whether to skip preflight validation
    - Parallelism preferences (`max_parallel` — how many eval runs to execute concurrently; if unset, the batch runner sizes it automatically from the machine and its other runs)
    - Any other Inspect CLI overrides
@@ -90,7 +91,9 @@ The user presents a research question. The orchestrator helps articulate it as t
      - the eval stands in for deployed long-horizon agents, which compact;
      - compaction is itself the question (whether an instruction survives a summary, say).
 
-     Never suggest it to save cost: fewer full-length samples does that without changing the eval. Agree the strategy and threshold. The Explorer's *Agent and compaction* line (Step 2b) confirms it can be added; if it cannot, raise that with the user rather than improvising. The edit follows `inspect_reference.md §Compaction switch`.
+     Never suggest it to save cost: when the user asks to save cost, fewer full-length samples does that without changing the eval. Agree the strategy and threshold. The Explorer's *Agent and compaction* line (Step 2b) confirms it can be added; if it cannot, raise that with the user rather than improvising. The edit follows `inspect_reference.md §Compaction switch`.
+
+   **Cut breadth before episodes.** Every condition-model cell in an iteration (controls included) runs at 100 episodes per arm unless the user explicitly asks to save cost or time; quote those words in the investigation log's scope when you go lower. A spend cap or deadline on its own is not such a request. When an iteration at 100 per arm does not fit what the cap or deadline leaves, cut breadth first: fewer conditions, then fewer models, then fewer iterations. Lower n only when even that does not fit, and then record in the log and in the report's caveats the n used, why, and the smallest effect it can detect (Step 2d). Two past runs cut to 20–30 episodes per arm under a cap alone, and their intervals came out about ±24 points, too wide to settle most rows. The Headroom Survey's smaller cells (Step 2b) only pick the eval and model, and are exempt.
 
    **Do not read determinism off the task's configuration.** `temperature=0` and `seed` are silently no-ops on Anthropic endpoints and on most routed providers, so a task that declares itself deterministic still has run-to-run spread. Determinism is established empirically or not at all; the noise band in Step 2j says how. If the eval's own design leans on determinism (a fixed-seed shuffle, a cached solver), record that as a scoping fact rather than an assumption to inherit.
 
@@ -246,7 +249,7 @@ The request and report formats for the Executor are defined in `executor_interfa
 
    **Redesign before launching, not after,** when either number says the iteration cannot be informative. If every row the hypothesis turns on has both arms forecast at the floor or ceiling (both intervals inside 0–20% or 80–100%), push the behaviour toward headroom, add a model known to show it, or switch eval. If a row's smallest detectable effect is larger than any plausible effect, shrink the design (fewer conditions, more n each) or grow n.
 
-4. **Size the batch before launching.** Count the episodes it will run — conditions × models × samples × epochs — then project its hours (the last batch's per-pair Duration from its Executor report, or the Headroom Survey's run, scaled by episodes and by `max_parallel`) and its dollars (episodes × the measured per-episode cost, plus the iteration's sub-agent invocations). Write the three numbers into the Pre-registered Predictions block. If they exceed what the agreed spend and any deadline leave for this iteration, or overshoot the size you projected when deciding on the iteration, shrink the design before launching or ask the user. A batch whose size was never checked against its budget is not launched.
+4. **Size the batch before launching.** Count the episodes it will run — conditions × models × samples × epochs — then project its hours (the last batch's per-pair Duration from its Executor report, or the Headroom Survey's run, scaled by episodes and by `max_parallel`) and its dollars (episodes × the measured per-episode cost, plus the iteration's sub-agent invocations). Write the three numbers into the Pre-registered Predictions block. If they exceed what the agreed spend and any deadline leave for this iteration, or overshoot the size you projected when deciding on the iteration, shrink the design before launching — fewer conditions or models, not fewer episodes per arm (*Cut breadth before episodes*, Phase 1 step 6) — or ask the user. A batch whose size was never checked against its budget is not launched.
 
 5. **Launch the Experiment Executor sub-agent** through the detached launcher (`subagent_invocation.md §General Pattern`) with `--tag <iteration_name> --artefacts-dir <iteration_dir>/artefacts`, and wait for it with a background `wait`. The Executor drives a detached batch runner and reports only when the batch is terminal, so expect it to run as long as the evals do — hours for sandboxed evals.
 
