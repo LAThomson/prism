@@ -218,8 +218,9 @@ def figure_check(page: Path, out_dir: Path) -> dict:
 # How to turn the figure check on: a browser is optional, and the page builds
 # without one (the check only warns and pictures figures for the cold reader).
 BROWSER_HINT = (
-    f"to turn them on, run `uv run --with {PLAYWRIGHT_PIN} playwright install chromium` "
-    "(add --with-deps on a fresh Linux machine to fetch its system libraries)"
+    f"to turn them on, run `uv run --with {PLAYWRIGHT_PIN} playwright install chromium`; "
+    "if the browser then can't start for missing system libraries, the README's "
+    "'Report figure checks' note lists them"
 )
 # A build checks figures twice (draft and final page); say why they were skipped once.
 _FIGURE_SKIP_SAID = False
