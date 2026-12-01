@@ -115,6 +115,12 @@ def test_run_facts_from_logs_and_spend(tmp_path):
     assert "mockllm/model" in page and "<b>Route</b> mockllm" in page and "<b>Eval</b>" in page and "<b>Dates</b>" in page
     assert "<summary>$1.50</summary>" in page and "Lead: $0.25" in page and "API rates" in page
     assert "Conditions" not in page and "Noise" not in page
+    # The Dates item records the run's exact start, which the report hub reads to order its index.
+    from serve_report import page_facts, run_started
+
+    (tmp_path / "REPORT.html").write_text(page)
+    assert run_started(page_facts(tmp_path / "REPORT.html")) is not None
+    assert page_facts(tmp_path / "REPORT.html")["start"]
     run.spend.clear()
     assert "Cost" not in fill("<run-facts/>", run).html
 

@@ -8,6 +8,7 @@ import os
 import socket
 import subprocess
 import threading
+from datetime import datetime
 
 import pytest
 
@@ -52,8 +53,12 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _inv(tmp_path, target="demos", name="run_a", title="Run A"):
-    """An investigation folder with a built page and one log, as a run leaves it."""
+def _inv(tmp_path, target="demos", name="run_a", title="Run A", dates="27–28 Oct 2026", start=None):
+    """An investigation folder with a built page and one log, as a run leaves it.
+
+    ``start`` is the exact run start a newer page records on its Dates item.
+    """
+    start_attr = f' data-start="{start}"' if start else ""
     inv = tmp_path / target / "investigations" / name
     (inv / "iterations" / "01_round1" / "logs" / "c_bbbb").mkdir(parents=True, exist_ok=True)
     (inv / "iterations" / "01_round1" / "logs" / "c_bbbb" / "x.eval").write_bytes(b"log")
@@ -61,7 +66,7 @@ def _inv(tmp_path, target="demos", name="run_a", title="Run A"):
     (inv / "artefacts" / "report" / "scratch.eval").write_bytes(b"not a run log")
     (inv / "REPORT.html").write_text(
         f"<html><head><title>{title}</title></head><body><div class=\"run-facts\"><span><b>Model</b> m/x</span>"
-        '<span><b>Dates</b> 27–28 Oct 2026</span><span><b>Cost</b> <details class="cost-breakdown">'
+        f'<span{start_attr}><b>Dates</b> {dates}</span><span><b>Cost</b> <details class="cost-breakdown">'
         "<summary>$9.50</summary></details></span></div></body></html>"
     )
     (inv / "FINDINGS-REPORT.md").write_text("# Findings")
@@ -200,6 +205,29 @@ def test_index_marks_each_run_as_science_of_evals_or_model_forensics(tmp_path):
     assert '<li class="mf" title="Model forensics"><a href="/mf_run/">MF run</a>' in index
     assert '<li class="soe" title="Science of evals"><a href="/soe_run/">SoE run</a>' in index
     assert '<li><a href="/odd_run/">Odd run</a>' in index
+
+
+def test_index_orders_runs_by_when_they_started_not_when_their_page_was_built(tmp_path):
+    """Exact starts where the page records them, the Dates text's first day otherwise, build time last."""
+    # Built most recently, but the oldest run: a backfilled page must not jump to the top.
+    backfill = _inv(tmp_path, name="backfill", title="Backfilled", dates="2 Sep 2026", start="2026-09-02T09:00:00+00:00")
+    # Two runs on one day, told apart by their exact start.
+    morning = _inv(tmp_path, name="morning", title="Morning", dates="10 Nov 2026", start="2026-11-10T08:00:00+00:00")
+    evening = _inv(tmp_path, name="evening", title="Evening", dates="10 Nov 2026", start="2026-11-10T19:30:00+00:00")
+    # An older page with only the Dates text, spanning months: ordered by its first day.
+    span = _inv(tmp_path, name="span", title="Spanning", dates="28 Oct 2026 – 2 Nov 2026")
+    for i, inv in enumerate((morning, evening, span)):
+        os.utime(inv / "REPORT.html", (1_000_000_000 + i, 1_000_000_000 + i))
+
+    assert serve_report.run_started(serve_report.page_facts(span / "REPORT.html")) == pytest.approx(
+        datetime(2026, 10, 28).timestamp()
+    )
+    assert serve_report.run_started({"dates": "8–9 Nov 2026"}) == datetime(2026, 11, 8).timestamp()
+    assert serve_report.run_started({"dates": "", "start": ""}) is None
+    index = serve_report._index_html({p.name: str(p) for p in (backfill, morning, evening, span)})
+    order = [index.index(f">{t}</a>") for t in ("Evening", "Morning", "Spanning", "Backfilled")]
+    assert order == sorted(order)
+    assert "most recent run first" in index
 
 
 def test_report_page_links_back_to_the_hub_only_when_the_hub_serves_it():

@@ -462,7 +462,13 @@ def render_run_facts(block: Block, run: RunData) -> str:
         facts.append(("Eval", headers[0].eval.task))
         if dates := _date_range([h.eval.created for h in headers]):
             facts.append(("Dates", dates))
-    items = "".join(f"<span><b>{html.escape(k)}</b> {html.escape(v)}</span>" for k, v in facts)
+    # The Dates item carries the run's exact start, so the report hub can list
+    # runs in the order they happened (its text gives only the day).
+    stamps = sorted(h.eval.created for h in headers if h.eval.created)
+    start = f' data-start="{html.escape(stamps[0])}"' if stamps else ""
+    items = "".join(
+        f"<span{start if k == 'Dates' else ''}><b>{html.escape(k)}</b> {html.escape(v)}</span>" for k, v in facts
+    )
 
     spend = run.spend
     if "total_cost_usd" in spend:

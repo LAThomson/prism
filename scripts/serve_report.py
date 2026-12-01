@@ -1,8 +1,8 @@
 """Serve every finished run's report page from one hub, with one Inspect viewer.
 
 One hub per machine: a page server on port 8765 (or the first free port above
-it) whose root is an index of every run that has served its page, newest
-first, with each report at ``/<run>/``; and one ``inspect view`` server next
+it) whose root is an index of every run that has served its page, most
+recent run first, with each report at ``/<run>/``; and one ``inspect view`` server next
 to it for the "Open in Inspect" buttons on every page. Both are detached and
 bound to loopback (like ``launch_subagent.py`` detaches its supervisor); a
 user on a remote machine reaches them through port forwarding.
@@ -201,7 +201,9 @@ def page_facts(page: Path) -> dict[str, str]:
     Returns
     -------
     dict[str, str]
-        ``title``, ``model``, ``dates``, ``cost`` (each ``""`` when absent).
+        ``title``, ``model``, ``dates``, ``cost`` and ``start`` (the run's
+        first log's ISO timestamp, written by pages built since it was added)
+        (each ``""`` when absent).
     """
     text = page.read_text(encoding="utf-8", errors="replace")
 
@@ -214,7 +216,40 @@ def page_facts(page: Path) -> dict[str, str]:
         "model": first(r"<b>Model</b>\s*(.*?)</span>"),
         "dates": first(r"<b>Dates</b>\s*(.*?)</span>"),
         "cost": first(r'class="cost-breakdown"><summary>(.*?)</summary>'),
+        "start": first(r'<span data-start="([^"]*)"><b>Dates</b>'),
     }
+
+
+def run_started(facts: dict[str, str]) -> float | None:
+    """When a run started, as a POSIX timestamp, for ordering the index.
+
+    Uses the page's exact start when it has one; an older page gives only the
+    day, read from the start of its Dates text ("27–28 Oct 2026" -> 27 Oct).
+
+    Parameters
+    ----------
+    facts : dict[str, str]
+        `page_facts` of the run's page.
+
+    Returns
+    -------
+    float | None
+        Seconds since the epoch; None when the page has no dates.
+    """
+    if facts.get("start"):
+        try:
+            return datetime.fromisoformat(facts["start"]).timestamp()
+        except ValueError:
+            pass
+    # "27 Oct 2026", "27–28 Oct 2026" or "27 Oct 2026 – 2 Nov 2026": the first
+    # day number, with the first month and year after it.
+    m = re.match(r"(\d{1,2})[^A-Za-z]*?([A-Z][a-z]{2}) (\d{4})", facts.get("dates", ""))
+    if not m:
+        return None
+    try:
+        return datetime.strptime(" ".join(m.groups()), "%d %b %Y").timestamp()
+    except ValueError:
+        return None
 
 
 def run_kind(inv: Path) -> str | None:
@@ -247,7 +282,12 @@ RUN_KINDS = {"soe": "Science of evals", "mf": "Model forensics"}
 
 
 def _index_html(reg: dict[str, str]) -> str:
-    """The hub's front page: every listed run with a page, newest first.
+    """The hub's front page: every listed run with a page, most recent run first.
+
+    Runs are ordered by when they started (from their logs, as the page
+    records it), not when their page was built, so rebuilding an old run's
+    page doesn't lift it to the top. A page with no dates falls back to
+    its build time.
 
     Parameters
     ----------
@@ -264,10 +304,13 @@ def _index_html(reg: dict[str, str]) -> str:
     for slug, inv in reg.items():
         page = Path(inv) / "REPORT.html"
         if page.is_file():
-            rows.append((page.stat().st_mtime, slug, Path(inv), page_facts(page)))
-    rows.sort(reverse=True)
+            facts = page_facts(page)
+            mtime = page.stat().st_mtime
+            started = run_started(facts)
+            rows.append((mtime if started is None else started, mtime, slug, Path(inv), facts))
+    rows.sort(key=lambda r: r[:3], reverse=True)
     items = []
-    for mtime, slug, inv, f in rows:
+    for _, mtime, slug, inv, f in rows:
         built = datetime.fromtimestamp(mtime).strftime("%-d %b %Y")
         meta = " · ".join(x for x in (f["model"], f["dates"] and f"run {f['dates']}", f["cost"]) if x)
         kind = run_kind(inv)
@@ -305,7 +348,7 @@ h1 {{ font-size: 1.5rem; margin: 0 0 4px; }}
 .meta {{ font-size: 0.88rem; }}
 .where, .empty {{ font-size: 0.8rem; color: var(--ink-3); overflow-wrap: anywhere; }}
 </style></head>
-<body><main><h1>Prism reports</h1><p class="sub">Every run that has served its report page on this machine, newest first.<span class="legend"><span class="soe">Science of evals</span><span class="mf">Model forensics</span></span></p>{body}</main></body></html>
+<body><main><h1>Prism reports</h1><p class="sub">Every run that has served its report page on this machine, most recent run first.<span class="legend"><span class="soe">Science of evals</span><span class="mf">Model forensics</span></span></p>{body}</main></body></html>
 """
 
 
