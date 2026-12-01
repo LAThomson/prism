@@ -11,7 +11,7 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 - The Variant Designer now has an **uptake check** (`scripts/uptake_check.py`) for testing and revising each edit before its pilot:
   - It replays an unmodified episode to where the model reads the edit's original text, or to a later point the Designer marks.
   - It swaps each strength's wording in everywhere the original appears, and samples the model's next turn about ten times per strength and ten times unedited.
-  - A reader of a different model family judges each turn on the Designer's question. If most turns say nothing either way, every condition is asked one neutral question instead, labelled elicited.
+  - A reader of a different model family judges each turn on the Designer's question. If most turns say nothing either way, with and without the edit, every condition is asked one neutral question instead, labelled elicited; a removal that silences turns which stated the reading stays on natural counts.
   - A blind read flags anything that looks inserted, keeping only flags that quote the edited words, and turns treating the situation as a test are counted. When the unedited model already answers yes to the neutral question, the summary says the asked counts can't show the edit.
   - The Designer sees only those counts and flags, never the turns. It revises each edit up to three times, within a $5 budget per invocation that `spend.py` counts.
   - The pilot still decides every arm. `scripts/check_uptake_text.py` confirms after the pilot that each checked strength's text is what the shipped diff produced.

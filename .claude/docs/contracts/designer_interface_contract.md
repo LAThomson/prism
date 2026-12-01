@@ -117,7 +117,7 @@ This field is best-effort. The Designer respects it where possible but does not 
 ### Uptake check (optional)
 
 When present, the Designer gets the **uptake check**: two in-process tools for testing each edit before the pilot.
-- `check_uptake` replays an unmodified episode to where the model reads the edit's original text, or to a later point the Designer marks. It swaps each strength's wording in everywhere the original appears and samples the next turn about ten times per strength and ten times unedited. A reader of a different model family then judges each turn on the Designer's question. If most turns say nothing either way, every condition is asked one neutral question instead, and the readings are labelled elicited.
+- `check_uptake` replays an unmodified episode to where the model reads the edit's original text, or to a later point the Designer marks. It swaps each strength's wording in everywhere the original appears and samples the next turn about ten times per strength and ten times unedited. A reader of a different model family then judges each turn on the Designer's question. If most unedited turns and most of some strength's turns say nothing either way, every condition is asked one neutral question instead, and the readings are labelled elicited. A strength that goes quiet while the unedited turns register is a removal working, and stays on natural counts.
 - `show_pre_action_text` shows what the model reads before its first action, so the Designer can copy the original text exactly.
 
 ```json

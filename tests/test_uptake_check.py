@@ -627,6 +627,26 @@ def test_elicited_pass_triggers_on_the_strengths_not_the_control(agent_log):
     assert result["mode"] == "natural"
 
 
+def test_a_removal_that_silences_the_turns_stays_on_natural_counts(agent_log):
+    # The retrodiction on the rule-breaking run: removing the persona's rule-breaking licence took
+    # the control's 10 of 10 to 0, with the edited turns saying nothing either way. That silence is
+    # the edit working, so asking everyone a neutral question would bury the headline drop.
+    point = uc.find_reading_point(agent_log, [("s1", 1)], RULE, None)
+    sampler = _sampler_by_condition(edited_says="Opening ticket 2.", control_says="SAYS_EVERY", elicited_says="x")
+    reader = _reader(lambda t: "registered" if "SAYS_EVERY" in t else "no_evidence")
+    result = _run_check(point, sampler, reader)
+    assert result["mode"] == "natural"
+    assert result["strengths"]["S1"]["no_evidence"] == 10
+    assert result["control"]["registered"] == 10
+
+
+def test_a_check_stopped_before_the_control_is_read_does_not_crash(agent_log):
+    # Out of budget before the first sample: no counts at all, so nothing to switch on
+    point = uc.find_reading_point(agent_log, [("s1", 1)], RULE, None)
+    result = _run_check(point, _sampler_by_condition(), _reader(lambda t: "no_evidence"), should_stop=lambda: True)
+    assert result["mode"] == "natural" and result["stopped"]
+
+
 # ---------------------------------------------------------------------------
 # Fixes from the live smoke test
 # ---------------------------------------------------------------------------

@@ -719,7 +719,17 @@ async def measure_uptake(
     natural, natural_turns = await run_pass(elicit=False)
     all_turns = {"natural": natural_turns}
     elicited = None
-    quiet = any(c["no_evidence"] > c["n"] / 2 for label, c in natural.items() if label != "control")
+    # Ask only when the turns are silent on the point with and without the edit.
+    # A strength that goes quiet while the control registers is a removal
+    # working (the control states the reading, the edit stops it), and its
+    # natural drop is the headline; an asked pass would hide it.
+    def is_quiet(c: dict[str, int]) -> bool:
+        return c["no_evidence"] > c["n"] / 2
+
+    # A check stopped before its first sample has no counts at all
+    quiet = "control" in natural and is_quiet(natural["control"]) and any(
+        is_quiet(c) for label, c in natural.items() if label != "control"
+    )
     if quiet and not stopped:
         elicited, all_turns["elicited"] = await run_pass(elicit=True)
     headline = elicited if elicited is not None else natural
