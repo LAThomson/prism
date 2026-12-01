@@ -12,6 +12,7 @@ import asyncio
 
 import pytest
 
+from subagents import uptake_tools
 from subagents.variant_designer import agent as designer
 
 BASE = {
@@ -74,7 +75,7 @@ def test_the_session_caps_checks_across_variants_by_the_variant_budget(monkeypat
         made["max_checks"] = max_checks
         return object()
 
-    monkeypatch.setattr(designer, "_uptake_session", fake_session)
+    monkeypatch.setattr(uptake_tools, "uptake_session", fake_session)
     asyncio.run(designer.run_variant_designer(cwd=None, **BASE, uptake_check=UPTAKE))
     assert made["max_checks"] == 4 * (BASE["variant_budget"] + 1)
     assert "uptake" in got["mcp_servers"]
