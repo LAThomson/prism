@@ -210,6 +210,21 @@ def test_uptake_check_calls_are_counted_apart_from_analyst_scans(tmp_path):
     assert "uptake check spend: $0.10 over 1 model call(s)" in text
 
 
+def test_explorer_uptake_calls_are_counted_apart_from_analyst_scans(tmp_path):
+    # The Explorer's uptake check logs its calls beside its own cost sidecar, as the Designer's does
+    inv = tmp_path / "inv"
+    line = {"host": "api.anthropic.com", "model": "claude-haiku-5-5", "usage": {"input_tokens": 1_000_000, "output_tokens": 0}}
+    for role in ("analyst", "explorer"):
+        folder = inv / "iterations" / "01" / "artefacts" / role
+        folder.mkdir(parents=True)
+        (folder / f"model_calls_iter_01_{role}_1.jsonl").write_text(json.dumps(line) + "\n")
+
+    s = spend.collect(str(inv), projects_dir=str(tmp_path / "none"), prices=spend.PriceBook(fetch=stub_fetch))
+    assert s["analyst_calls"]["calls"] == 1 and s["uptake_calls"]["calls"] == 1
+    assert "+ analyst scans $0.10 + uptake check $0.10)" in spend.render(s)
+    assert not spend.is_uptake_call_log("model_calls_iter_01_analyst_1.jsonl")
+
+
 def test_an_analyst_invocation_with_no_call_log_is_flagged(tmp_path):
     analyst = tmp_path / "inv" / "iterations" / "01" / "artefacts" / "analyst"
     sidecar = {"prism_cost": 1, "agent": "Transcript analyst", "total_cost_usd": 3.0, "num_turns": 40}

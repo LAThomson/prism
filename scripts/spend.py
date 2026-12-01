@@ -677,7 +677,7 @@ def append_model_call(path: str, host: str, model: str, usage: dict[str, Any]) -
 
 
 def is_uptake_call_log(filename: str) -> bool:
-    """Whether a ``model_calls_<stem>.jsonl`` is the Designer's uptake check, not the Analyst's scans.
+    """Whether a ``model_calls_<stem>.jsonl`` is an uptake check's (the Designer's or the Explorer's), not the Analyst's scans.
 
     Parameters
     ----------
@@ -687,9 +687,9 @@ def is_uptake_call_log(filename: str) -> bool:
     Returns
     -------
     bool
-        True for a Designer invocation's log.
+        True for a Designer or Explorer invocation's log.
     """
-    return "_designer_" in filename
+    return "_designer_" in filename or "_explorer_" in filename
 
 
 def collect_model_calls(root: str, prices: PriceBook, uptake: bool = False) -> dict[str, Any]:
@@ -702,8 +702,8 @@ def collect_model_calls(root: str, prices: PriceBook, uptake: bool = False) -> d
     prices : PriceBook
         Where per-token prices come from.
     uptake : bool
-        False for the Analyst's call logs, True for the Designer's uptake
-        check's (`is_uptake_call_log`).
+        False for the Analyst's call logs, True for the Designer's and the Explorer's uptake
+        checks (`is_uptake_call_log`).
 
     Returns
     -------
@@ -1134,7 +1134,7 @@ def collect(root: str, projects_dir: str | None = None, prices: PriceBook | None
 def render(summary: dict[str, Any]) -> str:
     """Human-readable rendering of `collect`'s output."""
     s, e, ld, ac = summary["subagents"], summary["evals"], summary["lead"], summary["analyst_calls"]
-    # The uptake check's part appears only when a Designer ran it (older summaries lack it)
+    # The uptake check's part appears only when a Designer or an Explorer ran it (older summaries lack it)
     pc = summary.get("uptake_calls") or {"total_cost_usd": 0.0, "calls": 0, "unpriced_models": [], "by_model": {}}
     uptake_part = f" + uptake check ${pc['total_cost_usd']:.2f}" if pc["calls"] else ""
     lines = [

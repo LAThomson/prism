@@ -480,7 +480,7 @@ def render_run_facts(block: Block, run: RunData) -> str:
             ("Evals", (spend.get("evals") or {}).get("total_cost_usd")),
             ("Analyst scans", (spend.get("analyst_calls") or {}).get("total_cost_usd")),
         ]
-        # The Designer's uptake check, only when it ran
+        # The uptake check (the Designer's or the Explorer's), only when it ran
         uptake = spend.get("uptake_calls") or {}
         if uptake.get("calls"):
             parts.append(("Uptake check", uptake.get("total_cost_usd")))
