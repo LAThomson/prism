@@ -15,15 +15,20 @@ and signing off the report.
 Usage
 -----
     uv run python scripts/execute_evals.py run <request.json> [options]
-    uv run python scripts/execute_evals.py status <run_dir> [--json]
-    uv run python scripts/execute_evals.py wait <run_dir> [--timeout S]
+    uv run python scripts/execute_evals.py status <run_dir or folder> [--json]
+    uv run python scripts/execute_evals.py wait <run_dir> [--timeout S] [--interval S] [--json]
     uv run python scripts/execute_evals.py report <run_dir>
+    uv run python scripts/execute_evals.py stop <run_dir> [--timeout S]
 
 ``run`` validates the request, builds the commands, launches the batch
 detached and prints a receipt (run directory, pid, status path). ``status``
-and ``wait`` read the status file; ``wait`` blocks until the run reaches a
-terminal state or the timeout passes (exit 0 terminal, 3 still running).
-``report`` renders the draft report from the status file.
+and ``wait`` read the status file; ``status`` also takes a folder above runs
+(an investigation or iteration) and prints every run under it. ``wait``
+blocks until the run reaches a terminal state or the timeout passes. Both
+exit 0 when terminal (for ``status``, every run), 3 while still running.
+``report`` renders the draft report from the status file. ``stop`` stops a
+run cleanly and removes the sandbox containers its evals leave behind (exit
+0 once stopped, 3 if it is still running after ``--timeout``).
 
 Options for ``run``: ``--foreground`` (run the batch inline — tests and quick
 evals), ``--max-parallel N`` / ``--max-connections N`` (raise or lower the
@@ -778,34 +783,20 @@ def sample_shape(log_path: str) -> dict[str, Any]:
     }
 
 
-def served_models(log_path: str) -> list[str]:
-    """The model names the provider's replies reported, across a log's samples.
-
-    A request names a model such as ``openai/gpt-5`` or an OpenRouter model at
-    one provider, but what answers can be a dated version of it, or a
-    different build once a provider swaps it. Inspect keeps the name each
-    reply reported as the sample output's ``model``; only that field is read.
-
-    Parameters
-    ----------
-    log_path : str
-        Path to a ``.eval`` file.
-
-    Returns
-    -------
-    list[str]
-        Distinct names, sorted, e.g. ``["gpt-5-2025-08-07"]``; empty when no
-        sample recorded one.
-    """
-    return sample_details(log_path)["served_models"]
-
-
 def sample_details(log_path: str) -> dict[str, Any]:
-    """What only the full samples hold: served model names and context shape.
+    """What only the full samples hold: served model names, context shape and re-runs.
 
-    One pass over the log's samples, so a big log is read once for all three
-    (sample summaries carry none of them). The context counts are transcript
-    shape, not quality:
+    One pass over the log's samples, so a big log is read once for every
+    field below (sample summaries carry none of them).
+
+    - *served_models*: the model names the provider's replies reported. A
+      request names a model such as ``openai/gpt-5`` or an OpenRouter model
+      at one provider, but what answers can be a dated version of it, or a
+      different build once a provider swaps it. Inspect keeps the name each
+      reply reported as the sample output's ``model``; only that field is
+      read. Distinct and sorted; empty when no sample recorded one.
+
+    The context counts are transcript shape, not quality:
 
     - *compactions*: compaction events over the completed episodes (samples
       without an error), i.e. times the agent's history was summarised,
@@ -834,8 +825,8 @@ def sample_details(log_path: str) -> dict[str, Any]:
     Returns
     -------
     dict
-        ``served_models`` (as :func:`served_models`), the compaction fields
-        above, ``context_overflow`` and the re-run fields. Example:
+        Eight fields: ``served_models``, the four compaction fields,
+        ``context_overflow`` and the two re-run fields above. Example:
         ``{"served_models": ["gpt-5-2025-08-07"], "compactions": 18,
         "compacted_episodes": 18, "completed_episodes": 20,
         "compactions_median": 1, "context_overflow": 1, "episodes_rerun": 15,

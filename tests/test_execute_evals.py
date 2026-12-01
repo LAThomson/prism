@@ -86,8 +86,8 @@ def test_verify_eval_log_has_no_metrics(fixture_log):
 
 def test_served_models_lists_the_names_replies_reported(tmp_path):
     named = write_fixture_log(str(tmp_path / "a.eval"), epochs=3, served_model="gpt-5-2025-08-07")
-    assert ee.served_models(named) == ["gpt-5-2025-08-07"]
-    assert ee.served_models(write_fixture_log(str(tmp_path / "b.eval"))) == []
+    assert ee.sample_details(named)["served_models"] == ["gpt-5-2025-08-07"]
+    assert ee.sample_details(write_fixture_log(str(tmp_path / "b.eval")))["served_models"] == []
 
 
 def test_sample_details_counts_compactions_and_overflows(tmp_path):
