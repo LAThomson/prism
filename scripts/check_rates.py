@@ -15,16 +15,22 @@ Checks
 ------
 * The file is a JSON object with ``schema`` 1, a non-empty ``measures`` and a
   ``samples`` object.
-* Each measure has a ``description`` and per-condition ``rates`` whose ``k``
-  and ``n`` are whole counts with ``0 <= k <= n``.
+* Each measure has a ``description`` and a ``kind`` of ``rate`` (the
+  default) or ``mean``. A rate has per-condition ``rates`` whose ``k`` and
+  ``n`` are whole counts with ``0 <= k <= n``. An average has per-condition
+  ``means`` with a numeric ``mean``, ``sd >= 0`` and whole ``n >= 1``, an
+  optional non-empty ``unit``, and optional ``bounds`` [floor, ceiling].
 * Every condition rated under ``measures`` has at least one row.
 * Each row has an ``id`` and a whole-number ``epoch``, and no (``id``,
   ``epoch``) pair appears twice in one condition.
-* Every measure appears as a key in every row, valued ``1``, ``0`` or
-  ``null`` (JSON ``true`` / ``false`` are read as 1 / 0).
-* The rows agree with the counts: for each measure and condition, the rows
-  valued 1 number ``k`` and the non-null rows number ``n``. A condition a
-  measure gives no rate for must have only ``null`` rows for it.
+* Every measure appears as a key in every row: a rate valued ``1``, ``0`` or
+  ``null`` (JSON ``true`` / ``false`` are read as 1 / 0), an average valued
+  a number (within its bounds) or ``null``.
+* The rows agree with the counts: for each rate and condition, the rows
+  valued 1 number ``k`` and the non-null rows number ``n``; for each
+  average, the non-null rows number ``n`` and their mean and SD match to a
+  hundredth of the SD (three significant figures is enough). A condition a
+  measure gives no value for must have only ``null`` rows for it.
 * With ``--measure``, each named measure is present under ``measures``.
 
 Keys in a row beyond ``id``, ``epoch`` and the measures (a numeric scanner's
@@ -46,6 +52,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -68,6 +75,63 @@ def _is_count(v: Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and v >= 0
 
 
+def _is_number(v: Any) -> bool:
+    """Whether a value is a finite JSON number (booleans excluded)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _check_average_measure(name: str, body: dict) -> tuple[list[str], dict[str, tuple[float, float, int]], tuple | None]:
+    """Check one average measure's ``bounds`` and per-condition ``means``.
+
+    Parameters
+    ----------
+    name : str
+        The measure's name.
+    body : dict
+        Its entry under ``measures``.
+
+    Returns
+    -------
+    tuple
+        The defect lines; condition -> (mean, sd, n) for every average that
+        passed; and the bounds as (floor, ceiling), or None.
+    """
+    defects: list[str] = []
+    bounds = body.get("bounds")
+    if bounds is not None:
+        if not (isinstance(bounds, list) and len(bounds) == 2 and all(map(_is_number, bounds)) and bounds[0] < bounds[1]):
+            defects.append(f"measure '{name}': `bounds` must be [floor, ceiling] with the floor below (got {bounds!r})")
+            bounds = None
+        else:
+            bounds = tuple(bounds)
+    if "unit" in body and not (isinstance(body["unit"], str) and body["unit"].strip()):
+        defects.append(f"measure '{name}': `unit` must be a short non-empty label (got {body['unit']!r})")
+    means = body.get("means")
+    out: dict[str, tuple[float, float, int]] = {}
+    if not isinstance(means, dict) or not means:
+        return defects + [f"measure '{name}' is an average but has no per-condition `means`"], out, bounds
+    for cond, m in means.items():
+        mean, sd, n = (m.get(k) if isinstance(m, dict) else None for k in ("mean", "sd", "n"))
+        if not (_is_number(mean) and _is_number(sd) and sd >= 0 and _is_count(n) and n >= 1):
+            defects.append(f"measure '{name}', {cond}: an average needs a numeric `mean`, `sd` >= 0 and a whole `n` >= 1 (got {m!r})")
+            continue
+        out[cond] = (float(mean), float(sd), n)
+    return defects, out, bounds
+
+
+def _rows_summary(values: list[float]) -> tuple[float, float, int]:
+    """Mean, sample SD (n - 1) and count of a condition's row values; SD 0 for one row."""
+    n = len(values)
+    mean = sum(values) / n
+    sd = math.sqrt(sum((v - mean) ** 2 for v in values) / (n - 1)) if n > 1 else 0.0
+    return mean, sd, n
+
+
+def _agrees(written: float, from_rows: float, sd: float) -> bool:
+    """Whether a written mean or SD matches the rows, to a hundredth of the SD (three figures is enough)."""
+    return abs(written - from_rows) <= max(1e-6, 0.01 * sd, 5e-4 * abs(from_rows))
+
+
 def _check_measures(measures: Any) -> tuple[list[str], dict[str, dict[str, tuple[int, int]]]]:
     """Check the ``measures`` block and collect its usable counts.
 
@@ -81,7 +145,8 @@ def _check_measures(measures: Any) -> tuple[list[str], dict[str, dict[str, tuple
     tuple[list[str], dict]
         The defect lines, and measure -> condition -> (k, n) for every count
         that passed, so the row checks compare only against sound counts,
-        e.g. ``{"eval_cue_detection": {"condition_A": (2, 3)}}``.
+        e.g. ``{"eval_cue_detection": {"condition_A": (2, 3)}}``. Average
+        measures are left out of it; :func:`check_rates` checks them.
     """
     defects: list[str] = []
     counts: dict[str, dict[str, tuple[int, int]]] = {}
@@ -93,6 +158,12 @@ def _check_measures(measures: Any) -> tuple[list[str], dict[str, dict[str, tuple
             continue
         if not isinstance(body.get("description"), str) or not body["description"].strip():
             defects.append(f"measure '{name}' has no description")
+        kind = body.get("kind", "rate")
+        if kind not in ("rate", "mean"):
+            defects.append(f"measure '{name}': `kind` must be 'rate' or 'mean' (got {kind!r})")
+            continue
+        if kind == "mean":
+            continue
         rates = body.get("rates")
         if not isinstance(rates, dict) or not rates:
             defects.append(f"measure '{name}' has no per-condition rates")
@@ -108,6 +179,37 @@ def _check_measures(measures: Any) -> tuple[list[str], dict[str, dict[str, tuple
                 continue
             counts[name][cond] = (k, n)
     return defects, counts
+
+
+def _average_row_defects(name: str, cond: str, rows: list, written: dict[str, tuple[float, float, int]]) -> list[str]:
+    """Whether a condition's rows agree with an average measure's written mean, SD and n.
+
+    Parameters
+    ----------
+    name, cond : str
+        The measure and condition.
+    rows : list
+        The condition's rows (values already checked as numbers or null).
+    written : dict
+        Condition -> (mean, sd, n) as written under ``measures``.
+
+    Returns
+    -------
+    list[str]
+        Defect lines, e.g. ``["measure 'score', condition_A: rows give mean 0.41, sd 0.05, n 20 but ..."]``.
+    """
+    values = [float(r[name]) for r in rows if isinstance(r, dict) and _is_number(r.get(name))]
+    if cond not in written:
+        return ([f"measure '{name}', {cond}: {len(values)} row(s) score it but `measures` gives no average for {cond}"]
+                if values else [])
+    mean, sd, n = written[cond]
+    if not values:
+        return [f"measure '{name}', {cond}: `measures` gives an average over {n} but no row scores it"]
+    r_mean, r_sd, r_n = _rows_summary(values)
+    if r_n != n or not _agrees(mean, r_mean, r_sd) or not _agrees(sd, r_sd, r_sd):
+        return [f"measure '{name}', {cond}: rows give mean {r_mean:.4g}, sd {r_sd:.4g}, n {r_n} "
+                f"but `measures` gives mean {mean:.4g}, sd {sd:.4g}, n {n}"]
+    return []
 
 
 def check_rates(data: Any, required: list[str] | None = None) -> list[str]:
@@ -138,6 +240,14 @@ def check_rates(data: Any, required: list[str] | None = None) -> list[str]:
     measure_defects, counts = _check_measures(measures)
     defects += measure_defects
     names = list(measures) if isinstance(measures, dict) else []
+    # Average measures: per-condition (mean, sd, n) and bounds, checked here.
+    averages: dict[str, tuple[dict[str, tuple[float, float, int]], tuple | None]] = {}
+    for name in names:
+        body = measures[name]
+        if isinstance(body, dict) and body.get("kind") == "mean":
+            avg_defects, by_cond, bounds = _check_average_measure(name, body)
+            defects += avg_defects
+            averages[name] = (by_cond, bounds)
     for name in required or []:
         if name not in names:
             defects.append(f"required measure '{name}' is missing from `measures`")
@@ -151,7 +261,8 @@ def check_rates(data: Any, required: list[str] | None = None) -> list[str]:
         return defects
 
     # --- every rated condition has rows
-    rated = sorted({cond for by_cond in counts.values() for cond in by_cond})
+    rated = sorted({cond for by_cond in counts.values() for cond in by_cond}
+                   | {cond for by_cond, _ in averages.values() for cond in by_cond})
     for cond in rated:
         if not isinstance(samples.get(cond), list) or not samples[cond]:
             defects.append(f"{cond}: no rows under `samples`")
@@ -178,6 +289,15 @@ def check_rates(data: Any, required: list[str] | None = None) -> list[str]:
                 if name not in row:
                     defects.append(f"{cond}: row {label} has no value for '{name}'")
                     spoilt.add((name, cond))
+                elif name in averages:
+                    bounds = averages[name][1]
+                    v = row[name]
+                    if v is not None and not _is_number(v):
+                        defects.append(f"{cond}: row {label} has '{name}' = {v!r}, not a number or null")
+                        spoilt.add((name, cond))
+                    elif v is not None and bounds and not bounds[0] <= v <= bounds[1]:
+                        defects.append(f"{cond}: row {label} has '{name}' = {v!r}, outside its bounds {list(bounds)}")
+                        spoilt.add((name, cond))
                 elif row[name] not in (0, 1, None):
                     defects.append(f"{cond}: row {label} has '{name}' = {row[name]!r}, not 1, 0 or null")
                     spoilt.add((name, cond))
@@ -188,6 +308,9 @@ def check_rates(data: Any, required: list[str] | None = None) -> list[str]:
     for name in names:
         for cond, rows in samples.items():
             if not isinstance(rows, list) or not rows or (name, cond) in spoilt:
+                continue
+            if name in averages:
+                defects += _average_row_defects(name, cond, rows, averages[name][0])
                 continue
             values = [r.get(name) for r in rows if isinstance(r, dict) and r.get(name) in (0, 1)]
             k_rows, n_rows = sum(1 for v in values if v == 1), len(values)

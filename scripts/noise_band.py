@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The noise band: how far a rate can move between runs of an unchanged environment.
+"""The noise band: how far a rate or an average can move between runs of an unchanged environment.
 
 Re-running an unmodified environment moves its rate for two reasons:
 
@@ -50,6 +50,27 @@ the old largest-gap rule: at drift like past runs' it calls 2-5% of no-effect
 edits beyond noise at every repeat count, and catches more real effects than
 the old rule everywhere except when drift far exceeds anything seen so far.
 
+Averages
+--------
+An average over episodes (an eval's mean score, reviews per episode) gets the
+same treatment on its own scale. Each unmodified run's mean is the
+environment's long-run mean plus that run's drift (Student-t, 4 df) plus
+sampling noise from the run's own episode SD over root n (Student-t with
+n - 1 df, since that SD is itself estimated). Drift is measured in pooled
+episode SDs of the unmodified runs, with a half-Cauchy prior of scale 0.05
+SDs: by analogy with rates, where 0.1 log-odds is 3-5% of a yes/no episode's
+SD, since no past run had repeats of an average to fit it from. ``--bounds``
+gives a score's floor and ceiling (0 1 for a score out of one), which cut the
+long-run mean and clip the band. Results are in the measure's own units.
+
+A simulation (scores with SD 0.05, 12 or 30 episodes, 1 or 3 repeats, 150
+trials per setting) checked it: with drift up to 0.15 SDs (three times the
+prior scale) it calls 0-6% of no-effect edits beyond noise. Drift of 0.3 SDs
+pushes that to 8-15%, and drift as large as a whole SD to 16-62%, so the
+prior should be refitted once runs have repeats of averages. A composite
+score (an average of many sub-tasks per episode) has a small episode SD, so
+it is the case most likely to drift by more SDs than the prior expects.
+
 Usage
 -----
 ::
@@ -59,9 +80,13 @@ Usage
     uv run python scripts/noise_band.py --unmodified 12/200 5/200 12/200 \\
         --edit c_ac2f=0/200 --against c_dd3f=107/200
     uv run python scripts/noise_band.py --unmodified 50/100 54/100 --fresh-n 50 --json
+    uv run python scripts/noise_band.py --unmodified c_804e=0.383:0.046:18 c_bb3f=0.368:0.047:20 \\
+        --edit c_8f5e=0.427:0.033:12 --bounds 0 1
 
 Counts are ``k/n`` (episodes showing the behaviour / episodes scored), each
-optionally labelled ``label=k/n``. ``--against`` applies to every ``--edit`` in
+optionally labelled ``label=k/n``. Averages are ``mean:sd:n`` (the episodes'
+mean, their sample SD, and the episode count, at least 2), labelled the same
+way. One call judges one kind. ``--against`` applies to every ``--edit`` in
 the same call. Exit codes: ``0`` done; ``2`` usage error.
 """
 
@@ -198,10 +223,23 @@ def drift_kernel() -> np.ndarray:
     return K
 
 
-def log_prior_tau() -> np.ndarray:
-    """Half-Cauchy prior on drift, as grid-cell probabilities (log)."""
-    widths = np.gradient(TAU)
-    p = 1.0 / (1.0 + (TAU / PRIOR_SCALE) ** 2) * widths
+def log_prior_tau(grid: np.ndarray = TAU, scale: float = PRIOR_SCALE) -> np.ndarray:
+    """Half-Cauchy prior on drift, as grid-cell probabilities (log).
+
+    Parameters
+    ----------
+    grid : np.ndarray
+        Drift grid (log-odds for rates, episode-SD units for averages).
+    scale : float
+        Half-Cauchy scale, in the grid's units.
+
+    Returns
+    -------
+    np.ndarray
+        Log probability of each grid cell, summing to one.
+    """
+    widths = np.gradient(grid)
+    p = 1.0 / (1.0 + (grid / scale) ** 2) * widths
     return np.log(p / p.sum())
 
 
@@ -366,6 +404,390 @@ def drift_summary(post: np.ndarray) -> dict:
             "rate": p_hat, "points_per_run": 100 * p_hat * (1 - p_hat) * med}
 
 
+# --- averages: the same model for a per-episode score's mean
+#
+# A run's mean score has the same two noises as a rate. Sampling noise comes
+# from the run's own spread of episode values (its SD over root n, with a
+# Student-t allowance for that SD being estimated from few episodes), and
+# drift is again Student-t(4) with scale tau. Everything works in units of
+# the pooled episode SD of the unmodified runs, so one prior fits any score:
+# tau's half-Cauchy scale is PRIOR_SD_FRACTION of that SD, by analogy with
+# rates, where 0.1 log-odds of drift is 3-5% of a yes/no episode's SD at
+# rates between 10% and 50%. No past run had repeats of an average to fit it.
+#
+# Both t distributions are written as normals with a random variance
+# multiplier (a scale mixture), so each run's likelihood is a weighted sum of
+# normal densities over a few fixed multipliers and needs no theta grid.
+
+PRIOR_SD_FRACTION = 0.05  # half-Cauchy scale on drift, in pooled episode SDs
+TAU_SD = np.concatenate([[0.0], np.geomspace(0.002, 3.0, 79)])  # drift grid, pooled SDs
+DRIFT_NODES = 32       # variance multipliers standing in for drift's t(4)
+SAMPLING_NODES = 16    # variance multipliers standing in for sampling's t(n-1)
+MAX_MU_POINTS = 801
+
+
+@dataclass(frozen=True)
+class MeanRun:
+    """One run's average: ``mean`` and episode ``sd`` over ``n`` episodes."""
+
+    label: str
+    mean: float
+    sd: float
+    n: int
+
+    @property
+    def se(self) -> float:
+        """Standard error of the mean."""
+        return self.sd / math.sqrt(self.n)
+
+
+def parse_mean_run(text: str, default_label: str) -> MeanRun:
+    """Parse ``mean:sd:n`` or ``label=mean:sd:n``.
+
+    Parameters
+    ----------
+    text : str
+        The average as typed, e.g. ``"c_bb3f=0.368:0.047:20"``.
+    default_label : str
+        Label used when the text carries none.
+
+    Returns
+    -------
+    MeanRun
+        The parsed run.
+
+    Raises
+    ------
+    ValueError
+        If the text is not three numbers, ``sd`` is negative, or ``n`` is
+        below 2 (one episode has no spread to measure sampling noise by).
+    """
+    label, _, body = text.strip().rpartition("=")
+    parts = body.split(":")
+    try:
+        if len(parts) != 3:
+            raise ValueError
+        mean, sd, n = float(parts[0]), float(parts[1]), int(parts[2])
+    except ValueError:
+        raise ValueError(f"{text!r} is not an average like 0.37:0.05:20 or c_bb3f=0.37:0.05:20") from None
+    if not (math.isfinite(mean) and math.isfinite(sd)) or sd < 0 or n < 2:
+        raise ValueError(f"{text!r}: need a finite mean, sd >= 0 and n >= 2")
+    return MeanRun(label or default_label, mean, sd, n)
+
+
+def parse_any(text: str, default_label: str) -> Run | MeanRun:
+    """A count (``k/n``) or an average (``mean:sd:n``), told apart by the colon."""
+    return parse_mean_run(text, default_label) if ":" in text else parse_run(text, default_label)
+
+
+@lru_cache(maxsize=None)
+def variance_multipliers(df: float, nodes: int) -> np.ndarray:
+    """Equal-probability variance multipliers whose normal mixture is a Student-t.
+
+    A t with ``df`` degrees of freedom is a normal whose variance is divided
+    by ``w ~ Gamma(df/2, rate df/2)``. The multipliers are ``1/w`` at the
+    midpoints of ``nodes`` equal-probability slices of ``w`` (from a fixed
+    seed), so averaging normal densities over them approximates the t.
+
+    Parameters
+    ----------
+    df : float
+        Degrees of freedom.
+    nodes : int
+        Number of multipliers.
+
+    Returns
+    -------
+    np.ndarray
+        ``nodes`` multipliers, e.g. around 0.5 to 8 for ``df = 4``.
+    """
+    w = np.random.default_rng(SEED).gamma(df / 2, 2 / df, 400_000)
+    return 1.0 / np.quantile(w, (np.arange(nodes) + 0.5) / nodes)
+
+
+@dataclass(frozen=True)
+class MeanScale:
+    """The units averages are modelled in: centre ``c`` and pooled episode SD ``sd``.
+
+    ``mu`` is the grid for the environment's long-run mean, in pooled SDs
+    from ``c``, cut to the measure's bounds when it has them.
+    """
+
+    c: float
+    sd: float
+    mu: np.ndarray
+
+    def z(self, x: float) -> float:
+        return (x - self.c) / self.sd
+
+    def x(self, z):
+        return self.c + self.sd * z
+
+
+def mean_scale(runs: list[MeanRun], bounds: tuple[float, float] | None = None) -> MeanScale:
+    """Units and grid for a set of averages (every run in the analysis).
+
+    Parameters
+    ----------
+    runs : list[MeanRun]
+        Unmodified runs; the pooled SD comes from these.
+    bounds : tuple[float, float] | None
+        The score's floor and ceiling, if it has them (0 and 1 for a score
+        out of one); the long-run mean cannot lie outside them.
+
+    Returns
+    -------
+    MeanScale
+        The centre, pooled SD and long-run-mean grid.
+
+    Raises
+    ------
+    ValueError
+        If every unmodified run has zero spread: with no episode variation
+        there is no scale to measure noise in.
+    """
+    dof = sum(r.n - 1 for r in runs)
+    sd = math.sqrt(sum((r.n - 1) * r.sd**2 for r in runs) / dof)
+    if sd == 0:
+        raise ValueError("every unmodified run has zero spread between episodes; there is no noise to band")
+    c = sum(r.n * r.mean for r in runs) / sum(r.n for r in runs)
+    zs = [(r.mean - c) / sd for r in runs]
+    ses = [max(r.se / sd, 1e-3) for r in runs]
+    # Room for the runs' spread, their sampling noise and drift as large as the grid allows.
+    half = max(abs(z) for z in zs) + 6 * max(ses) + TAU_SD[-1]
+    step = max(min(ses) / 4, 2 * half / (MAX_MU_POINTS - 1))
+    mu = np.arange(-half, half + step / 2, step)
+    if bounds is not None:
+        lo, hi = (bounds[0] - c) / sd, (bounds[1] - c) / sd
+        mu = mu[(mu >= lo) & (mu <= hi)]
+        if mu.size < 2:
+            raise ValueError(f"the runs' means lie outside the bounds {bounds}")
+    return MeanScale(c, sd, mu)
+
+
+def mean_posterior(runs: list[MeanRun], scale: MeanScale) -> np.ndarray:
+    """Posterior over (drift ``tau``, long-run mean ``mu``) given unmodified averages.
+
+    Run ``i``'s mean is ``mu + d_i + e_i``: drift ``d_i ~ tau * t(4)`` and
+    sampling noise ``e_i ~ se_i * t(n_i - 1)``. With both written as normal
+    mixtures, the likelihood is an average of normal densities with variance
+    ``tau^2 * a + se_i^2 * b`` over the drift multipliers ``a`` and sampling
+    multipliers ``b``. ``mu`` is flat over its grid.
+
+    Parameters
+    ----------
+    runs : list[MeanRun]
+        Unmodified runs; at least one.
+    scale : MeanScale
+        From :func:`mean_scale`.
+
+    Returns
+    -------
+    np.ndarray
+        Normalised weights of shape ``(len(TAU_SD), len(scale.mu))``.
+    """
+    a = variance_multipliers(DRIFT_DF, DRIFT_NODES)
+    lp = np.repeat(log_prior_tau(TAU_SD, PRIOR_SD_FRACTION)[:, None], len(scale.mu), axis=1)
+    for run in runs:
+        b = variance_multipliers(run.n - 1, SAMPLING_NODES)
+        resid2 = (scale.z(run.mean) - scale.mu) ** 2                        # (M,)
+        se2 = max((run.se / scale.sd) ** 2, 1e-12)
+        var = TAU_SD[:, None, None] ** 2 * a[None, :, None] + se2 * b[None, None, :]  # (T, A, B)
+        var = var.reshape(len(TAU_SD), -1)                                  # (T, A*B)
+        dens = np.exp(-resid2[None, :, None] / (2 * var[:, None, :])) / np.sqrt(2 * math.pi * var[:, None, :])
+        lp += np.log(np.maximum(dens.mean(axis=2), 1e-300))
+    w = np.exp(lp - lp.max())
+    return w / w.sum()
+
+
+def _mean_env_draws(rng: np.random.Generator, post: np.ndarray, scale: MeanScale,
+                    size: int) -> tuple[np.ndarray, np.ndarray]:
+    """Draws of (tau, mu), in pooled SDs, from the grid posterior, mu jittered within its cell."""
+    idx = _sample_grid(rng, post, size)
+    t, m = np.unravel_index(idx, post.shape)
+    step = scale.mu[1] - scale.mu[0]
+    return TAU_SD[t], scale.mu[m] + rng.uniform(-0.5, 0.5, size) * step
+
+
+def _predictive_draws(rng: np.random.Generator, post: np.ndarray, scale: MeanScale, se: float, n: int,
+                      size: int = N_DRAWS) -> np.ndarray:
+    """Draws of a fresh unmodified run's mean (pooled SDs) with standard error ``se`` (measure units)."""
+    tau, mu = _mean_env_draws(rng, post, scale, size)
+    return mu + tau * rng.standard_t(DRIFT_DF, size) + se / scale.sd * rng.standard_t(n - 1, size)
+
+
+def mean_fresh_range(post: np.ndarray, scale: MeanScale, n: int,
+                     bounds: tuple[float, float] | None = None, level: float = LEVEL) -> tuple[float, float]:
+    """Where a fresh unmodified run of ``n`` episodes would land, in measure units.
+
+    The fresh run's sampling noise uses the pooled episode SD.
+
+    Parameters
+    ----------
+    post, scale
+        From :func:`mean_posterior` and :func:`mean_scale`.
+    n : int
+        The fresh run's episodes (at least 2).
+    bounds : tuple[float, float] | None
+        Floor and ceiling to clip the range to.
+    level : float
+        Coverage.
+
+    Returns
+    -------
+    tuple[float, float]
+        Low and high end, e.g. ``(0.34, 0.41)`` for a score out of one.
+    """
+    rng = np.random.default_rng(SEED)
+    draws = scale.x(_predictive_draws(rng, post, scale, scale.sd / math.sqrt(n), n))
+    a = (1 - level) / 2
+    lo, hi = (float(v) for v in np.quantile(draws, [a, 1 - a]))
+    if bounds is not None:
+        lo, hi = max(lo, bounds[0]), min(hi, bounds[1])
+    return lo, hi
+
+
+def mean_odd_runs(runs: list[MeanRun], scale: MeanScale) -> list[tuple[MeanRun, float]]:
+    """Unmodified averages outside the range the other runs predict for them.
+
+    Parameters
+    ----------
+    runs : list[MeanRun]
+        Unmodified runs; with fewer than three, no run can be singled out.
+    scale : MeanScale
+        From :func:`mean_scale` on all the runs.
+
+    Returns
+    -------
+    list[tuple[MeanRun, float]]
+        Each flagged run with its two-sided p against the others.
+    """
+    if len(runs) < 3:
+        return []
+    flagged = []
+    for i, run in enumerate(runs):
+        post = mean_posterior(runs[:i] + runs[i + 1:], scale)
+        draws = _predictive_draws(np.random.default_rng(SEED), post, scale, run.se, run.n)
+        z = scale.z(run.mean)
+        p = float(min(1.0, 2 * min((draws <= z).mean(), (draws >= z).mean())))
+        if p < 1 - ODD_LEVEL:
+            flagged.append((run, p))
+    return flagged
+
+
+def mean_effect_interval(post: np.ndarray, scale: MeanScale, edit: MeanRun, against: MeanRun | None = None,
+                         level: float = LEVEL, draws: int = N_DRAWS) -> tuple[float, float, float]:
+    """The edit's effect on the long-run mean, in measure units, counting both noises.
+
+    The edit run's true mean is its observed mean less its sampling noise
+    (flat prior, so ``mean + se * t(n - 1)``), and its long-run mean is that
+    less its own drift. The effect is that minus the environment's ``mu``,
+    or minus the same quantity for ``against``.
+
+    Parameters
+    ----------
+    post, scale
+        From :func:`mean_posterior` and :func:`mean_scale`.
+    edit : MeanRun
+        The edited run.
+    against : MeanRun | None
+        The single run to compare with instead of the environment.
+    level : float
+        Interval coverage.
+    draws : int
+        Monte Carlo draws.
+
+    Returns
+    -------
+    tuple[float, float, float]
+        Median, lower and upper ends of the effect, in the measure's units.
+    """
+    rng = np.random.default_rng(SEED)
+    tau, mu = _mean_env_draws(rng, post, scale, draws)
+
+    def long_run(run: MeanRun) -> np.ndarray:
+        true_mean = scale.z(run.mean) + run.se / scale.sd * rng.standard_t(run.n - 1, draws)
+        return true_mean - tau * rng.standard_t(DRIFT_DF, draws)
+
+    base = mu if against is None else long_run(against)
+    diff = (long_run(edit) - base) * scale.sd
+    a = (1 - level) / 2
+    lo, med, hi = np.quantile(diff, [a, 0.5, 1 - a])
+    return float(med), float(lo), float(hi)
+
+
+def mean_band(unmodified: list[MeanRun], n: int | None = None,
+              bounds: tuple[float, float] | None = None) -> tuple[float, float]:
+    """The fresh-run range for averages, for callers that want only the band.
+
+    Parameters
+    ----------
+    unmodified : list[MeanRun]
+        Every unmodified run of the measure.
+    n : int | None
+        Episodes in the fresh run; defaults to the last unmodified run's.
+    bounds : tuple[float, float] | None
+        The score's floor and ceiling, if any.
+
+    Returns
+    -------
+    tuple[float, float]
+        Low and high end, in the measure's units.
+    """
+    scale = mean_scale(unmodified, bounds)
+    return mean_fresh_range(mean_posterior(unmodified, scale), scale, n or unmodified[-1].n, bounds)
+
+
+def analyse_means(unmodified: list[MeanRun], edits: list[MeanRun], against: MeanRun | None = None,
+                  fresh_n: int | None = None, bounds: tuple[float, float] | None = None) -> dict:
+    """Band, drift, odd runs and each edit's effect, for averages.
+
+    Parameters
+    ----------
+    unmodified : list[MeanRun]
+        Every unmodified run so far.
+    edits : list[MeanRun]
+        Edited runs to judge.
+    against : MeanRun | None
+        Compare edits with this single run instead of the environment.
+    fresh_n : int | None
+        Episodes for the fresh-run range; defaults to the last unmodified run's.
+    bounds : tuple[float, float] | None
+        The score's floor and ceiling, if any.
+
+    Returns
+    -------
+    dict
+        JSON-ready result, in the measure's units (see :func:`format_markdown`).
+    """
+    scale = mean_scale(unmodified, bounds)
+    post = mean_posterior(unmodified, scale)
+    n = fresh_n or unmodified[-1].n
+    lo, hi = mean_fresh_range(post, scale, n, bounds)
+    w_tau = post.sum(axis=1)
+    c = np.cumsum(w_tau)
+    q = lambda x: float(TAU_SD[min(int(np.searchsorted(c, x)), len(TAU_SD) - 1)])
+    as_dict = lambda r: {"label": r.label, "mean": r.mean, "sd": r.sd, "n": r.n}
+    out = {
+        "kind": "mean",
+        "unmodified": [as_dict(r) for r in unmodified],
+        "pooled_sd": scale.sd,
+        "bounds": list(bounds) if bounds else None,
+        "fresh_run": {"n": n, "low": lo, "high": hi, "level": LEVEL},
+        "drift": {"tau_median_sd": q(0.5), "tau_90_sd": [q(0.05), q(0.95)], "per_run": q(0.5) * scale.sd},
+        "odd_runs": [{**as_dict(r), "p": p} for r, p in mean_odd_runs(unmodified, scale)],
+        "prior": (f"half-Cauchy drift prior, scale {PRIOR_SD_FRACTION} pooled episode SDs; "
+                  f"Student-t({DRIFT_DF}) drift per run; t(n-1) sampling noise"),
+        "against": None if against is None else as_dict(against),
+        "edits": [],
+    }
+    for e in edits:
+        med, elo, ehi = mean_effect_interval(post, scale, e, against)
+        out["edits"].append({**as_dict(e), "effect": med, "low": elo, "high": ehi,
+                             "beyond_noise": bool(elo > 0 or ehi < 0)})
+    return out
+
+
 # --- the whole analysis
 
 
@@ -393,6 +815,7 @@ def analyse(unmodified: list[Run], edits: list[Run], against: Run | None = None,
     n = fresh_n or unmodified[-1].n
     lo, hi = central_range(fresh_run_pmf(post, n))
     out = {
+        "kind": "rate",
         "unmodified": [{"label": r.label, "k": r.k, "n": r.n} for r in unmodified],
         "fresh_run": {"n": n, "low": lo / n * 100, "high": hi / n * 100, "level": LEVEL},
         "drift": drift_summary(post),
@@ -412,8 +835,46 @@ def _pct(x: float) -> str:
     return f"{x:.1f}%"
 
 
+def _num_format(sd: float):
+    """A formatter for averages, to about a tenth of the episode SD (0.383 for SD 0.045, 12.3 for SD 4)."""
+    decimals = max(0, 1 - math.floor(math.log10(sd))) if sd > 0 else 2
+    return lambda x: f"{x:.{decimals}f}"
+
+
+def _format_means(res: dict) -> str:
+    """Log lines for averages, in the measure's own units."""
+    f = _num_format(res["pooled_sd"])
+    signed = lambda x: ("+" if x >= 0 else "") + f(x)
+    run = lambda r: f"{r['label']} {f(r['mean'])} ± {f(r['sd'])} (n {r['n']})"
+    fr, d = res["fresh_run"], res["drift"]
+    bounds = f", bounded {res['bounds'][0]:g}–{res['bounds'][1]:g}" if res["bounds"] else ""
+    lines = [
+        f"- Unmodified runs ({len(res['unmodified'])}), mean ± episode SD: "
+        + ", ".join(run(r) for r in res["unmodified"]),
+        f"- Noise band: a fresh unmodified run of {fr['n']} episodes averages "
+        f"{f(fr['low'])}–{f(fr['high'])} ({int(fr['level'] * 100)}%{bounds})",
+        f"- Drift: {d['tau_median_sd']:.3f} episode SDs (90%: {d['tau_90_sd'][0]:.3f}–{d['tau_90_sd'][1]:.3f}), "
+        f"about {f(d['per_run'])} per run (pooled episode SD {f(res['pooled_sd'])})",
+    ]
+    if res["odd_runs"]:
+        odd = "; ".join(f"{run(r)} (p = {r['p']:.3f})" for r in res["odd_runs"])
+        lines.append(f"- Odd runs (possible drift events, kept and down-weighted): {odd}")
+    elif len(res["unmodified"]) >= 3:
+        lines.append("- Odd runs: none")
+    if res["edits"]:
+        base = "the environment" if res["against"] is None else run(res["against"])
+        lines.append(f"- Effects against {base} (95% interval, both runs' drift counted):")
+        for e in res["edits"]:
+            verdict = "**beyond noise**" if e["beyond_noise"] else "within noise"
+            lines.append(f"  - {run(e)}: {signed(e['effect'])} [{signed(e['low'])}, {signed(e['high'])}], {verdict}")
+    lines.append(f"- Model: {res['prior']} (`scripts/noise_band.py`)")
+    return "\n".join(lines)
+
+
 def format_markdown(res: dict) -> str:
     """The result as lines to paste into the investigation log."""
+    if res.get("kind") == "mean":
+        return _format_means(res)
     fr, d = res["fresh_run"], res["drift"]
     runs = ", ".join(f"{r['label']} {r['k']}/{r['n']}" for r in res["unmodified"])
     lines = [
@@ -454,27 +915,46 @@ def main(argv: list[str] | None = None) -> int:
         Process exit code (see module docstring).
     """
     ap = argparse.ArgumentParser(description="Noise band from unmodified runs, and each edit's effect against it.")
-    ap.add_argument("--unmodified", nargs="+", required=True, metavar="COUNT",
-                    help="every unmodified run so far, as k/n or label=k/n")
-    ap.add_argument("--edit", action="append", default=[], metavar="COUNT", help="an edited run (repeatable)")
-    ap.add_argument("--against", metavar="COUNT",
+    ap.add_argument("--unmodified", nargs="+", required=True, metavar="RUN",
+                    help="every unmodified run so far, as counts (k/n, label=k/n) or averages (mean:sd:n, label=mean:sd:n)")
+    ap.add_argument("--edit", action="append", default=[], metavar="RUN", help="an edited run (repeatable)")
+    ap.add_argument("--against", metavar="RUN",
                     help="compare edits with this single run instead of the environment (stacked edits)")
     ap.add_argument("--fresh-n", type=int, help="episodes for the fresh-run range (default: the last unmodified run's)")
+    ap.add_argument("--bounds", nargs=2, type=float, metavar=("LOW", "HIGH"),
+                    help="averages only: the score's floor and ceiling, e.g. 0 1 for a score out of one")
     ap.add_argument("--json", action="store_true", help="print JSON instead of log lines")
     args = ap.parse_args(argv)
 
-    try:
-        unmodified = [parse_run(t, f"run {i + 1}") for i, t in enumerate(args.unmodified)]
-        edits = [parse_run(t, f"edit {i + 1}") for i, t in enumerate(args.edit)]
-        against = parse_run(args.against, "base") if args.against else None
-    except ValueError as exc:
-        print(f"noise_band: {exc}", file=sys.stderr)
-        return 2
-    if args.fresh_n is not None and args.fresh_n < 1:
-        print("noise_band: --fresh-n must be at least 1", file=sys.stderr)
+    def fail(msg: str) -> int:
+        print(f"noise_band: {msg}", file=sys.stderr)
         return 2
 
-    res = analyse(unmodified, edits, against, args.fresh_n)
+    try:
+        unmodified = [parse_any(t, f"run {i + 1}") for i, t in enumerate(args.unmodified)]
+        edits = [parse_any(t, f"edit {i + 1}") for i, t in enumerate(args.edit)]
+        against = parse_any(args.against, "base") if args.against else None
+    except ValueError as exc:
+        return fail(str(exc))
+    every = unmodified + edits + ([against] if against else [])
+    kinds = {type(r) for r in every}
+    if len(kinds) > 1:
+        return fail("mix of counts (k/n) and averages (mean:sd:n); one call judges one kind of measure")
+    means = kinds == {MeanRun}
+    if args.fresh_n is not None and args.fresh_n < (2 if means else 1):
+        return fail(f"--fresh-n must be at least {2 if means else 1}")
+    if args.bounds and not means:
+        return fail("--bounds applies to averages only; a rate's bounds are 0% and 100% already")
+    if args.bounds and args.bounds[0] >= args.bounds[1]:
+        return fail("--bounds needs LOW below HIGH")
+
+    if means:
+        try:
+            res = analyse_means(unmodified, edits, against, args.fresh_n, tuple(args.bounds) if args.bounds else None)
+        except ValueError as exc:
+            return fail(str(exc))
+    else:
+        res = analyse(unmodified, edits, against, args.fresh_n)
     print(json.dumps(res, indent=2) if args.json else format_markdown(res))
     return 0
 

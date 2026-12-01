@@ -211,6 +211,82 @@ def test_rows_required_in_contract_prompt_and_lead_docs(monkeypatch):
         assert "scripts/check_rates.py" in text and "never re-scanning" in text, name
 
 
+# --- Averages --------------------------------------------------------------------
+
+
+def _with_average() -> dict:
+    """The clean file plus an average measure (turns per episode) agreeing with its rows."""
+    data = _clean()
+    data["measures"]["turns"] = {
+        "description": "Assistant turns per episode",
+        "kind": "mean",
+        "unit": "turns",
+        "bounds": [0, 100],
+        "means": {"condition_A": {"mean": 5.0, "sd": 1.4142, "n": 2},
+                  "condition_B": {"mean": 7.5, "sd": 0.0, "n": 1}},
+    }
+    data["samples"]["condition_A"][0]["turns"] = 4
+    data["samples"]["condition_A"][1]["turns"] = 6
+    data["samples"]["condition_B"][0]["turns"] = None
+    return data
+
+
+def test_average_measure_agreeing_with_rows_passes():
+    assert cr.check_rates(_with_average()) == []
+
+
+def test_average_measure_rounded_to_three_figures_passes():
+    data = _with_average()
+    data["samples"]["condition_A"][1]["turns"] = 6.333
+    data["measures"]["turns"]["means"]["condition_A"] = {"mean": 5.17, "sd": 1.65, "n": 2}
+    assert cr.check_rates(data) == []
+
+
+def test_average_disagreeing_with_rows():
+    data = _with_average()
+    data["measures"]["turns"]["means"]["condition_A"]["mean"] = 5.5
+    (defect,) = cr.check_rates(data)
+    assert defect.startswith("measure 'turns', condition_A: rows give mean 5, sd 1.414, n 2")
+    data = _with_average()
+    data["measures"]["turns"]["means"]["condition_A"]["n"] = 3
+    assert "rows give" in cr.check_rates(data)[0]
+
+
+def test_average_row_values():
+    data = _with_average()
+    data["samples"]["condition_A"][0]["turns"] = "four"
+    assert cr.check_rates(data) == ["condition_A: row (s1, 1) has 'turns' = 'four', not a number or null"]
+    data = _with_average()
+    data["samples"]["condition_A"][0]["turns"] = 140
+    assert cr.check_rates(data) == ["condition_A: row (s1, 1) has 'turns' = 140, outside its bounds [0, 100]"]
+
+
+def test_average_measure_shape():
+    data = _with_average()
+    data["measures"]["turns"]["means"]["condition_A"] = {"mean": 5.0, "n": 2}
+    assert "an average needs a numeric `mean`, `sd` >= 0" in cr.check_rates(data)[0]
+    data = _with_average()
+    del data["measures"]["turns"]["means"]
+    assert "is an average but has no per-condition `means`" in cr.check_rates(data)[0]
+    data = _with_average()
+    data["measures"]["turns"]["bounds"] = [1, 0]
+    assert "`bounds` must be [floor, ceiling]" in cr.check_rates(data)[0]
+    data = _with_average()
+    data["measures"]["turns"]["kind"] = "median"
+    assert "`kind` must be 'rate' or 'mean'" in cr.check_rates(data)[0]
+
+
+def test_average_rows_without_an_average_and_average_without_rows():
+    data = _with_average()
+    del data["measures"]["turns"]["means"]["condition_B"]
+    data["samples"]["condition_B"][1]["turns"] = None
+    data["samples"]["condition_B"][0]["turns"] = 3
+    assert cr.check_rates(data) == ["measure 'turns', condition_B: 1 row(s) score it but `measures` gives no average for condition_B"]
+    data = _with_average()
+    data["samples"]["condition_B"][1]["turns"] = None
+    assert cr.check_rates(data) == ["measure 'turns', condition_B: `measures` gives an average over 1 but no row scores it"]
+
+
 # --- The command line ----------------------------------------------------------
 
 

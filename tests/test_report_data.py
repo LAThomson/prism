@@ -4,8 +4,16 @@ import json
 import shutil
 
 import pytest
-
-from _report_data import Rate, ReportDataError, load_run, noise_half_width
+from _report_data import (
+    Mean,
+    MeasureInfo,
+    Rate,
+    ReportDataError,
+    load_run,
+    mean_noise_half_width,
+    noise_half_width,
+    t975,
+)
 from report_fixture import make_investigation
 
 
@@ -243,3 +251,119 @@ def test_noise_band_is_kept_per_measure(tmp_path):
     }
     assert run.noise_by_measure["opened_note"] > 30
     assert run.noise == 26.2  # the primary measure's band
+
+
+# --- averages: rates files' mean measures and the lead's scores files ---------------
+
+
+def _add_average(inv, name="turns", bounds=None):
+    """Give both rounds' rates files an average measure over their conditions."""
+    values = {"00_round0": {"condition_A": (6.0, 2.0, 40)},
+              "01_round1": {"condition_X": (6.5, 2.0, 40), "condition_Y": (9.0, 2.5, 38)}}
+    for rnd, by_label in values.items():
+        path = next((inv / "iterations" / rnd / "artefacts" / "analyst").glob("rates_*.json"))
+        doc = json.loads(path.read_text())
+        body = {"description": "Assistant turns per episode", "kind": "mean", "unit": "turns",
+                "means": {lab: {"mean": m, "sd": s, "n": n} for lab, (m, s, n) in by_label.items()}}
+        if bounds:
+            body["bounds"] = bounds
+        doc["measures"][name] = body
+        path.write_text(json.dumps(doc))
+
+
+def test_average_measure_loads_as_mean_with_its_units(tmp_path):
+    inv = make_investigation(tmp_path)
+    _add_average(inv, bounds=[0, 50])
+    run = load_run(inv)
+    assert run.rates["turns"]["c_cccc"] == Mean(9.0, 2.5, 38)
+    assert run.info("turns") == MeasureInfo("mean", "turns", (0.0, 50.0))
+    assert run.info("conceal_among_readers") == MeasureInfo()  # a rate unless told otherwise
+    # The band is the lead agents' averages band over the two unmodified runs, in turns.
+    assert run.noise_by_measure["turns"] == pytest.approx(
+        mean_noise_half_width([Mean(6.0, 2.0, 40), Mean(6.5, 2.0, 40)], (0.0, 50.0)))
+    assert 0.5 < run.noise_by_measure["turns"] < 3
+
+
+def test_mean_value_and_interval():
+    m = Mean(0.38, 0.05, 20)
+    assert m.value == 0.38
+    lo, hi = m.ci95
+    assert hi - 0.38 == pytest.approx(2.093 * 0.05 / 20**0.5, rel=1e-3)
+    assert lo == pytest.approx(0.38 - (hi - 0.38))
+    assert Mean(0.4, 0.0, 1).ci95 == (0.4, 0.4)
+    assert Rate(2, 38).value == Rate(2, 38).pct and Rate(2, 38).ci95 == Rate(2, 38).wilson95
+
+
+@pytest.mark.parametrize("df,expected", [(1, 12.706), (2, 4.303), (3, 3.182), (5, 2.571), (11, 2.201), (30, 2.042)])
+def test_t975(df, expected):
+    assert t975(df) == pytest.approx(expected, abs=0.005)
+
+
+def test_measure_rate_in_one_file_and_average_in_another_is_error(tmp_path):
+    inv = make_investigation(tmp_path)
+    _add_average(inv)
+    path = next((inv / "iterations" / "00_round0" / "artefacts" / "analyst").glob("rates_*.json"))
+    doc = json.loads(path.read_text())
+    doc["measures"]["turns"] = {"description": "Turns", "rates": {"condition_A": {"k": 3, "n": 40}}}
+    path.write_text(json.dumps(doc))
+    with pytest.raises(ReportDataError, match="'turns' is given as"):
+        load_run(inv)
+
+
+def test_average_missing_key_names_file_and_key(tmp_path):
+    inv = make_investigation(tmp_path)
+    _add_average(inv)
+    path = next((inv / "iterations" / "01_round1" / "artefacts" / "analyst").glob("rates_*.json"))
+    doc = json.loads(path.read_text())
+    del doc["measures"]["turns"]["means"]["condition_Y"]["sd"]
+    path.write_text(json.dumps(doc))
+    with pytest.raises(ReportDataError, match=r"rates_iter_01_analyst\.json.*average.*condition_Y.*'sd'"):
+        load_run(inv)
+
+
+def _scores(inv, values, name="score", round_=1):
+    """Write a lead's scores file keyed by real condition id."""
+    _write_json(inv / f"SCORES_iter{round_}.json", {
+        "schema": 1, "source": "test",
+        "measures": {name: {"description": "The eval's own score", "kind": "mean", "bounds": [0, 1],
+                            "means": {cid: {"mean": m, "sd": s, "n": n} for cid, (m, s, n) in values.items()}}},
+        "samples": {cid: [{"id": "s1", "epoch": 1, name: m}] for cid, (m, _, _) in values.items()},
+    })
+
+
+def test_scores_file_adds_the_evals_own_score(tmp_path):
+    inv = make_investigation(tmp_path)
+    _scores(inv, {"c_aaaa": (0.38, 0.05, 40), "c_bbbb": (0.37, 0.05, 40), "c_cccc": (0.45, 0.06, 38)})
+    run = load_run(inv)
+    assert run.rates["score"]["c_cccc"] == Mean(0.45, 0.06, 38)
+    assert run.info("score").bounds == (0.0, 1.0)
+    assert "score" in run.noise_by_measure
+    # Its rows join the analyst's per episode.
+    row = next(r for r in run.samples["c_cccc"] if str(r["id"]) == "s1" and (r.get("epoch") or 1) == 1)
+    assert row["score"] == 0.45
+
+
+def test_scores_file_naming_an_unknown_condition_is_error(tmp_path):
+    inv = make_investigation(tmp_path)
+    _scores(inv, {"c_zzzz": (0.4, 0.05, 40)})
+    with pytest.raises(ReportDataError, match=r"SCORES_iter1\.json.*c_zzzz"):
+        load_run(inv)
+
+
+def test_scores_file_clashing_with_a_rates_file_is_error(tmp_path):
+    inv = make_investigation(tmp_path)
+    _add_average(inv, name="score", bounds=[0, 1])
+    _scores(inv, {"c_cccc": (0.45, 0.06, 38)})
+    with pytest.raises(ReportDataError, match=r"'score' is given as mean \(unit None"):
+        load_run(inv)  # the analyst's has a unit, the scores file none
+    doc = json.loads((inv / "SCORES_iter1.json").read_text())
+    doc["measures"]["score"]["unit"] = "turns"
+    (inv / "SCORES_iter1.json").write_text(json.dumps(doc))
+    with pytest.raises(ReportDataError, match="c_cccc is rated twice on 'score' with different values"):
+        load_run(inv)
+
+
+def test_average_with_no_spread_gets_no_band(tmp_path):
+    inv = make_investigation(tmp_path)
+    _scores(inv, {"c_aaaa": (1.0, 0.0, 40), "c_bbbb": (1.0, 0.0, 40), "c_cccc": (0.9, 0.1, 38)})
+    assert "score" not in load_run(inv).noise_by_measure

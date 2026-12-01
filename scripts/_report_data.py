@@ -1,7 +1,7 @@
 """Load a finished forensics run into one de-blinded ``RunData`` object.
 
 The report builder's later stages (sample lookup, block filling, charts) all
-read from this. It joins four sources:
+read from this. It joins five sources:
 
 * ``CONDITION_LABEL_MAP_iter<N>.json`` (top level): real condition ids, names,
   roles, and the per-analyst-call opaque labels (``analyst_labels``).
@@ -10,6 +10,8 @@ read from this. It joins four sources:
 * ``rates_<scope>.json`` (in any ``artefacts/analyst/``): the analyst's rates
   and per-episode rows keyed by opaque label; ``<scope>`` names the key of
   ``analyst_labels`` that de-blinds them.
+* ``SCORES_iter<N>.json`` (top level, optional): the eval's own per-episode
+  scores, in the rates file's shape but keyed by real id (``scripts/eval_scores.py``).
 * ``CONDITION_VERDICTS_iter<N>.json`` (top level): the lead's per-condition
   verdicts, keyed by real id; ``check`` is ``passed``, ``failed`` (with a
   reason) or ``none`` (an edit run without a construal check). In a run on
@@ -77,6 +79,93 @@ class Rate:
         centre = (p + z2 / (2 * n)) / (1 + z2 / n)
         half = _Z95 * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / (1 + z2 / n)
         return (100 * max(0.0, centre - half), 100 * min(1.0, centre + half))
+
+    # A figure that plots either kind of measure reads these two.
+    @property
+    def value(self) -> float:
+        """The plotted value: the rate in percent (same as ``pct``)."""
+        return self.pct
+
+    @property
+    def ci95(self) -> tuple[float, float]:
+        """The 95% interval, in percent (same as ``wilson95``)."""
+        return self.wilson95
+
+
+# Two-sided 95% t quantiles for 1 to 10 degrees of freedom.
+_T975_TABLE = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228)
+
+
+def t975(df: int) -> float:
+    """The two-sided 95% Student-t quantile for ``df`` degrees of freedom.
+
+    Tabled up to 10 degrees of freedom; above that the Cornish-Fisher
+    expansion around the normal quantile, good to about 0.002 there and
+    better beyond (the demo environments carry no scipy).
+
+    Parameters
+    ----------
+    df : int
+        Degrees of freedom, at least 1.
+
+    Returns
+    -------
+    float
+        E.g. ``2.093`` for 19 degrees of freedom, ``1.96`` in the limit.
+    """
+    if df <= len(_T975_TABLE):
+        return _T975_TABLE[df - 1]
+    z = _Z95
+    return (z + (z**3 + z) / (4 * df) + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * df**2)
+            + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * df**3))
+
+
+@dataclass(frozen=True)
+class Mean:
+    """An average over episodes: ``mean`` and episode ``sd`` over ``n`` episodes.
+
+    Averages are kept in the measure's own units (a score out of one stays
+    0.37, never 37%); ``MeasureInfo`` says what those units are.
+    """
+
+    mean: float
+    sd: float
+    n: int
+
+    @property
+    def value(self) -> float:
+        """The plotted value: the mean, in the measure's units."""
+        return self.mean
+
+    @property
+    def ci95(self) -> tuple[float, float]:
+        """Student-t 95% interval on the mean (sampling noise only); the mean itself when ``n < 2``.
+
+        Returns
+        -------
+        tuple[float, float]
+            Lower and upper bound, in the measure's units.
+        """
+        if self.n < 2:
+            return (self.mean, self.mean)
+        half = t975(self.n - 1) * self.sd / math.sqrt(self.n)
+        return (self.mean - half, self.mean + half)
+
+
+@dataclass(frozen=True)
+class MeasureInfo:
+    """What kind of number a measure is, and how to show it.
+
+    ``kind`` is ``"rate"`` (counts, shown in percent) or ``"mean"`` (an
+    average, shown in its own units). ``unit`` is a short label for an
+    average's axis ("score", "reviews per episode"); ``bounds`` its floor and
+    ceiling when it has them (0 and 1 for a score out of one), which clip its
+    intervals and noise band.
+    """
+
+    kind: Literal["rate", "mean"] = "rate"
+    unit: str | None = None
+    bounds: tuple[float, float] | None = None
 
 
 @dataclass
@@ -158,6 +247,35 @@ def noise_half_width(unmodified: list[Rate]) -> float:
     return round((hi - lo) / n * 100 / 2, 1)
 
 
+def mean_noise_half_width(unmodified: list[Mean], bounds: tuple[float, float] | None = None) -> float | None:
+    """Half the noise band for an average, in the measure's own units.
+
+    The same band as the lead agents' (``scripts/noise_band.py``, averages
+    mode), at the unmodified runs' median episode count. Unrounded: the page
+    formats it at the measure's precision.
+
+    Parameters
+    ----------
+    unmodified : list[Mean]
+        The measure's unmodified runs, each with ``n >= 2``.
+    bounds : tuple[float, float] | None
+        The measure's floor and ceiling, if any.
+
+    Returns
+    -------
+    float | None
+        Half-width, e.g. about ``0.016`` for the rule-breaking run's score;
+        None when the runs show no spread between episodes (no noise to band).
+    """
+    runs = [noise_band.MeanRun(str(i), r.mean, r.sd, r.n) for i, r in enumerate(unmodified)]
+    n = sorted(r.n for r in runs)[len(runs) // 2]
+    try:
+        lo, hi = noise_band.mean_band(runs, n, bounds)
+    except ValueError:
+        return None
+    return (hi - lo) / 2
+
+
 @dataclass
 class Verdict:
     """The lead's verdict on one condition's measurement.
@@ -203,18 +321,23 @@ class RunData:
     inv: Path
     conditions: dict[str, Condition]
     rounds: list[Round]
-    rates: dict[str, dict[str, Rate]]  # measure -> cid -> Rate
+    rates: dict[str, dict[str, Rate | Mean]]  # measure -> cid -> Rate (counts) or Mean (an average; see measure_info)
     measure_text: dict[str, str]  # measure -> description
     samples: dict[str, list[dict]]  # cid -> per-episode rows
     verdicts: dict[str, Verdict]
     noise: float | None  # the primary measure's band, i.e. noise_by_measure[primary_measure]
-    noise_by_measure: dict[str, float]  # measure (or "measure@model" in a multi-model run) -> half the noise band, in points (scripts/noise_band.py; any measure an unmodified run has)
+    noise_by_measure: dict[str, float]  # measure (or "measure@model" in a multi-model run) -> half the noise band, in points for a rate and the measure's units for an average (scripts/noise_band.py; any measure an unmodified run has)
     primary_measure: str | None
     spend: dict
     has_records: bool
     transcribed: list[str]  # cids whose figures the writer transcribed (no-records fallback); loading leaves it empty, claim filling appends
     models: list[str] = field(default_factory=list)  # model slugs of a multi-model run's cells, in first-seen order; empty for one model
     run_type: str = "forensics"  # or "science-of-evals" (rounds in top-level iter_NN/ folders)
+    measure_info: dict[str, MeasureInfo] = field(default_factory=dict)  # measure -> kind, unit, bounds; a measure missing here is a rate
+
+    def info(self, measure: str) -> MeasureInfo:
+        """The measure's kind and units (a rate unless its file said otherwise)."""
+        return self.measure_info.get(measure, MeasureInfo())
 
 
 def cell_id(target: str) -> str:
@@ -399,22 +522,21 @@ def _load_rates(files: list[Path], scopes: dict[str, dict[str, str]]):
 
     Returns
     -------
-    tuple
-        (rates measure -> cid -> Rate, measure descriptions, samples cid -> rows).
+    _MeasureFiles
+        Rates (measure -> cid -> Rate or Mean), measure descriptions,
+        samples (cid -> rows) and measure info, with where each value came
+        from so the scores files can be clash-checked against them.
 
     Raises
     ------
     ReportDataError
         Naming the file(s): an unknown scope or label, a count missing ``k``
-        or ``n``, two files with one stem (one scope), or one condition rated
-        on one measure by two files with different counts. A re-grade with
-        the same counts is fine.
+        or ``n`` (or an average ``mean``, ``sd`` or ``n``), two files with one
+        stem (one scope), or one condition rated on one measure by two files
+        with different values. A re-grade with the same values is fine.
     """
-    rates: dict[str, dict[str, Rate]] = {}
-    text: dict[str, str] = {}
-    samples: dict[str, list[dict]] = {}
+    acc = _MeasureFiles()
     by_stem: dict[str, Path] = {}
-    rated_in: dict[tuple[str, str], str] = {}  # (measure, cid) -> the file that rated it
     for path in files:
         if path.stem in by_stem:
             raise ReportDataError(f"two rates files for one scope: {by_stem[path.stem]} and {path}")
@@ -435,35 +557,139 @@ def _load_rates(files: list[Path], scopes: dict[str, dict[str, str]]):
                 return cell_id(f"{labels[head]}|{model}")
             raise ReportDataError(f"{path.name}: label '{label}' is not in scope '{scope}'")
 
-        data = _read_json(path)
+        acc.add(path, _read_json(path), cid_of)
+    return acc
+
+
+def _load_scores(files: list[Path], acc: _MeasureFiles, conditions: dict[str, Condition]) -> _MeasureFiles:
+    """Add the lead's scores files (the eval's own scores) to the loaded rates.
+
+    A scores file (``SCORES_iter<N>.json``, written by
+    ``scripts/eval_scores.py``) has the rates file's shape, but the lead
+    writes it after the analysis, so it is keyed by real condition id (or
+    cell, ``c_xxxx|<model slug>``) and needs no label map.
+
+    Parameters
+    ----------
+    files : list[Path]
+        Scores files.
+    acc : _MeasureFiles
+        What :func:`_load_rates` returned; the scores are merged into it, so
+        a measure both define is a clash like any other.
+    conditions : dict
+        The label maps' conditions, to refuse an unknown id.
+
+    Returns
+    -------
+    _MeasureFiles
+        ``acc``, with the scores added.
+    """
+    for path in files:
+        def cid_of(label: str) -> str:
+            cid = cell_id(label)
+            if split_cell(cid)[0] not in conditions:
+                raise ReportDataError(f"{path.name}: '{label}' is not a condition in any label map")
+            return cid
+
+        acc.add(path, _read_json(path), cid_of)
+    return acc
+
+
+@dataclass
+class _MeasureFiles:
+    """Measures and per-episode rows gathered from rates and scores files, with clash checks."""
+
+    rates: dict[str, dict[str, Rate | Mean]] = field(default_factory=dict)
+    text: dict[str, str] = field(default_factory=dict)
+    samples: dict[str, list[dict]] = field(default_factory=dict)
+    info: dict[str, MeasureInfo] = field(default_factory=dict)
+    rated_in: dict[tuple[str, str], str] = field(default_factory=dict)  # (measure, cid) -> the file that rated it
+
+    def add(self, path: Path, data: dict, cid_of) -> None:
+        """Merge one file's measures and rows.
+
+        Parameters
+        ----------
+        path : Path
+            The file, for messages.
+        data : dict
+            Its parsed JSON.
+        cid_of : callable
+            Maps one of the file's condition keys to a real cell id.
+
+        Raises
+        ------
+        ReportDataError
+            Naming the file(s): a count or average missing a key or not a
+            number, a measure that is a rate in one file and an average in
+            another, or one condition given two different values on one
+            measure. A re-grade with the same values is fine.
+        """
         for measure, body in data.get("measures", {}).items():
-            text[measure] = body.get("description", "")
-            for label, kn in body.get("rates", {}).items():
-                try:
-                    rate = Rate(int(kn["k"]), int(kn["n"]))
-                except KeyError as exc:
-                    raise ReportDataError(f"{path.name}: the rate for '{label}' on '{measure}' has no key {exc}") from exc
-                except (TypeError, ValueError) as exc:
-                    raise ReportDataError(f"{path.name}: the rate for '{label}' on '{measure}' is not whole counts ({exc})") from exc
+            self.text[measure] = body.get("description", "")
+            info = self._info(path, measure, body)
+            if self.info.setdefault(measure, info) != info:
+                show = lambda i: f"{i.kind} (unit {i.unit!r}, bounds {i.bounds})"
+                raise ReportDataError(f"{path.name}: measure '{measure}' is given as {show(info)} here but "
+                                      f"as {show(self.info[measure])} in another file")
+            values = body.get("means", {}) if info.kind == "mean" else body.get("rates", {})
+            for label, raw in values.items():
+                value = self._value(path, measure, label, raw, info.kind)
                 cid = cid_of(label)
                 # Last-one-wins would pick a figure by file order.
-                old = rates.get(measure, {}).get(cid)
-                if old is not None and old != rate:
+                old = self.rates.get(measure, {}).get(cid)
+                if old is not None and old != value:
                     raise ReportDataError(
-                        f"{cid} is rated twice on '{measure}' with different counts: "
-                        f"{old.k}/{old.n} in {rated_in[(measure, cid)]}, {rate.k}/{rate.n} in {path.name}"
+                        f"{cid} is rated twice on '{measure}' with different values: "
+                        f"{_show(old)} in {self.rated_in[(measure, cid)]}, {_show(value)} in {path.name}"
                     )
-                rates.setdefault(measure, {})[cid] = rate
-                rated_in.setdefault((measure, cid), path.name)
+                self.rates.setdefault(measure, {})[cid] = value
+                self.rated_in.setdefault((measure, cid), path.name)
         # A condition analysed in two scopes keeps both files' per-episode
         # rows, merged per episode, rather than only the last file's.
         for label, rows in data.get("samples", {}).items():
-            merged = {(str(r.get("id")), r.get("epoch") or 1): r for r in samples.get(cid_of(label), [])}
+            cid = cid_of(label)
+            merged = {(str(r.get("id")), r.get("epoch") or 1): r for r in self.samples.get(cid, [])}
             for r in rows:
                 key = (str(r.get("id")), r.get("epoch") or 1)
                 merged[key] = {**merged.get(key, {}), **r}
-            samples[cid_of(label)] = list(merged.values())
-    return rates, text, samples
+            self.samples[cid] = list(merged.values())
+
+    @staticmethod
+    def _info(path: Path, measure: str, body: dict) -> MeasureInfo:
+        """A measure's kind, unit and bounds from its entry."""
+        kind = body.get("kind", "rate")
+        if kind not in ("rate", "mean"):
+            raise ReportDataError(f"{path.name}: measure '{measure}' has kind {kind!r}, not 'rate' or 'mean'")
+        bounds = body.get("bounds")
+        if bounds is not None:
+            try:
+                lo, hi = (float(b) for b in bounds)
+            except (TypeError, ValueError) as exc:
+                raise ReportDataError(f"{path.name}: measure '{measure}' has bounds {bounds!r}, not two numbers") from exc
+            if lo >= hi:
+                raise ReportDataError(f"{path.name}: measure '{measure}' has bounds {bounds!r}; the floor must be below the ceiling")
+            bounds = (lo, hi)
+        return MeasureInfo(kind, body.get("unit") or None, bounds)
+
+    @staticmethod
+    def _value(path: Path, measure: str, label: str, raw: dict, kind: str) -> Rate | Mean:
+        """One condition's count or average."""
+        what = "average" if kind == "mean" else "rate"
+        try:
+            if kind == "mean":
+                return Mean(float(raw["mean"]), float(raw["sd"]), int(raw["n"]))
+            return Rate(int(raw["k"]), int(raw["n"]))
+        except KeyError as exc:
+            raise ReportDataError(f"{path.name}: the {what} for '{label}' on '{measure}' has no key {exc}") from exc
+        except (TypeError, ValueError) as exc:
+            need = "numbers" if kind == "mean" else "whole counts"
+            raise ReportDataError(f"{path.name}: the {what} for '{label}' on '{measure}' is not {need} ({exc})") from exc
+
+
+def _show(v: Rate | Mean) -> str:
+    """A count or average as a message shows it: ``3/10`` or ``0.37 ± 0.05 (n 20)``."""
+    return f"{v.k}/{v.n}" if isinstance(v, Rate) else f"{v.mean:g} ± {v.sd:g} (n {v.n})"
 
 
 def _load_verdicts(files: list[Path], conditions: dict[str, Condition]) -> tuple[dict[str, Verdict], dict[int, str]]:
@@ -579,7 +805,9 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
     conditions, scopes = _load_conditions(inv, folders)
 
     # --- records
-    rates, measure_text, samples = _load_rates(_record_files(inv, overlay, "rates_*.json", True), scopes)
+    acc = _load_rates(_record_files(inv, overlay, "rates_*.json", True), scopes)
+    acc = _load_scores(_record_files(inv, overlay, "SCORES*.json", False), acc, conditions)
+    rates, measure_text, samples, measure_info = acc.rates, acc.text, acc.samples, acc.info
     verdicts, summaries = _load_verdicts(_record_files(inv, overlay, "CONDITION_VERDICTS*.json", False), conditions)
     for cid, v in verdicts.items():
         if v.measure not in rates:
@@ -602,13 +830,17 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
         # Each model has its own baseline, so a multi-model run's bands are
         # per model ("measure@model"): pooling models would make the band
         # the gap between models.
-        groups: dict[str, list[Rate]] = {}
+        groups: dict[str, list[Rate | Mean]] = {}
+        info = measure_info.get(measure, MeasureInfo())
         for cid, r in by_cid.items():
-            if cid in conditions and not is_edit(conditions[cid]) and r.n > 0:
+            if cid in conditions and not is_edit(conditions[cid]) and r.n > (1 if info.kind == "mean" else 0):
                 model = conditions[cid].model
                 groups.setdefault(f"{measure}{CELL_SEP}{model}" if model else measure, []).append(r)
         for key, unmodified in groups.items():
-            noise_by_measure[key] = noise_half_width(unmodified)
+            half = (mean_noise_half_width(unmodified, info.bounds) if info.kind == "mean"
+                    else noise_half_width(unmodified))
+            if half is not None:
+                noise_by_measure[key] = half
     noise = noise_by_measure.get(primary) if primary else None
 
     # --- rounds
@@ -639,6 +871,7 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
         transcribed=[],
         models=models,
         run_type=run_type,
+        measure_info=measure_info,
     )
 
 
@@ -666,7 +899,7 @@ def round_folders(inv: Path) -> tuple[list[Path], str]:
 def _expand_cells(
     conditions: dict[str, Condition],
     verdicts: dict[str, Verdict],
-    rates: dict[str, dict[str, Rate]],
+    rates: dict[str, dict[str, Rate | Mean]],
     samples: dict[str, list[dict]],
 ) -> tuple[dict[str, Condition], dict[str, Verdict], list[str]]:
     """Split each condition rated per model into one cell per model.
