@@ -192,6 +192,69 @@ def make_investigation(
     return inv
 
 
+# The eval's own score in the forensics fixture: (mean, episode SD, n) per condition.
+SCORES = {"c_aaaa": (0.38, 0.05, 40), "c_bbbb": (0.37, 0.05, 40), "c_cccc": (0.45, 0.06, 38)}
+
+
+def add_scores(
+    inv: Path,
+    values: dict[str, tuple[float, float, int]] | None = None,
+    *,
+    name: str = "score",
+    unit: str | None = None,
+    bounds: tuple[float, float] | None = (0.0, 1.0),
+    claims: bool = False,
+    rows: dict[str, list[dict]] | None = None,
+) -> Path:
+    """Add a lead's scores file (the eval's own per-episode scores) to a fixture run.
+
+    Parameters
+    ----------
+    inv : Path
+        An investigation from `make_investigation` or `make_soe_investigation`.
+    values : dict or None
+        Real condition id (or ``"c_xxxx|<model slug>"``) -> (mean, SD, n);
+        default `SCORES`.
+    name : str
+        The measure's name.
+    unit : str or None
+        Its unit label.
+    bounds : tuple or None
+        Its floor and ceiling.
+    claims : bool
+        Point every verdict at this measure, so claims, chips and the
+        primary measure are averages.
+    rows : dict or None
+        Per-episode rows by the same keys; default one row per fixture
+        episode (``episode``, epochs 1-3) holding values spread around the mean.
+
+    Returns
+    -------
+    Path
+        The scores file.
+    """
+    values = values or SCORES
+    if rows is None:
+        # Three episodes around each mean, so a per-episode figure has spread to draw.
+        rows = {cid: [{"id": "episode", "epoch": e + 1, name: round(m + d, 3)} for e, d in enumerate((-0.1, 0.0, 0.1))]
+                for cid, (m, _, _) in values.items()}  # fmt: skip
+    body = {"description": "The eval's own score.", "kind": "mean",
+            "means": {cid: {"mean": m, "sd": s, "n": n} for cid, (m, s, n) in values.items()}}  # fmt: skip
+    if unit:
+        body["unit"] = unit
+    if bounds:
+        body["bounds"] = list(bounds)
+    path = inv / "SCORES_iter1.json"
+    _write(path, json.dumps({"schema": 1, "source": "test", "measures": {name: body}, "samples": rows}))
+    if claims:
+        vpath = inv / "CONDITION_VERDICTS_iter1.json"
+        doc = json.loads(vpath.read_text())
+        for v in doc["conditions"].values():
+            v["measure"] = name
+        vpath.write_text(json.dumps(doc))
+    return path
+
+
 # The two model slugs of the science-of-evals fixture: its log folder names.
 SOE_MODELS = ("anthropic-claude-haiku-4-5", "openrouter-openai-gpt-4o-mini")
 

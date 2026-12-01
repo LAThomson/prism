@@ -37,12 +37,13 @@ def render(block, run) -> str:
     """
     from _report_blocks import (
         _list, _need, chart_conds, chart_measure, cond_about, figure_html, measure_desc,
-        measure_label, noise_for, role_of, shown_names,
+        measure_label, noise_for, rates_only, role_of, shown_names,
     )  # fmt: skip
 
     title, alt = _need(block, "title", "alt")
     cids = chart_conds(block, run, 2, MAX_ROWS)
-    measures = [chart_measure(run, m) for m in _list(block, "measures")]
+    # Its panels share one 0-100% scale and one axis title, so averages are refused.
+    measures = [rates_only(run, chart_measure(run, m), "profile") for m in _list(block, "measures")]
     if not measures:
         raise ReportDataError('missing attribute measures (a profile shows 2 to 5; for one measure use kind="bars")')
     # A condition with none of the chosen measures has nothing to draw.

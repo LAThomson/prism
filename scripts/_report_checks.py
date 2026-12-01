@@ -16,7 +16,8 @@ import itertools
 import re
 
 from _report_blocks import FillResult, _answer_label, _comparator_for
-from _report_data import RunData, is_edit
+from _report_data import CELL_SEP, Mean, RunData, is_edit
+from _report_figkit import measure_fmt
 from _report_logs import get_sample
 
 # Bare figures that must be value blocks: a percentage, "points" or "pp",
@@ -95,21 +96,36 @@ def _known_figures(run: RunData) -> list[float]:
     -------
     list[float]
         Counts, rates (to the point and rounded), differences between rates,
-        the noise band, kappas, spend figures and the number of rounds and
-        conditions.
+        averages with their SDs, n and interval ends (raw and as the page
+        writes them), differences between averages, the noise bands, kappas,
+        spend figures and the number of rounds and conditions. Prose numbers
+        carry no sign, so each is also known by its size.
     """
     known: list[float] = [float(len(run.rounds)), float(len(run.conditions))]
-    for per_cond in run.rates.values():
-        pcts = []
-        for rate in per_cond.values():
-            known += [float(rate.k), float(rate.n), rate.pct]
-            pcts.append(rate.pct)
-            lo, hi = rate.wilson95
+    for measure, per_cond in run.rates.items():
+        fmt = measure_fmt(run, measure)
+        values = []
+        for value in per_cond.values():
+            if isinstance(value, Mean):
+                lo, hi = (fmt.clip(v) for v in value.ci95)
+                raw = [value.mean, value.sd, lo, hi]
+                # As the page writes them (0.383), and their size for a negative average.
+                shown = [float(fmt.num(x).replace("−", "-")) for x in raw]
+                known += [float(value.n)] + [abs(x) for x in raw + shown]
+                values.append(value.mean)
+                continue
+            known += [float(value.k), float(value.n), value.pct]
+            values.append(value.pct)
+            lo, hi = value.wilson95
             known += [lo, hi]
-        # A writer's "fell by 40" is a difference of two rates.
-        known += [abs(a - b) for a, b in itertools.combinations(pcts, 2)]
-    # Every measure's noise band, since a claim may quote its own measure's.
-    known += list(run.noise_by_measure.values())
+        # A writer's "fell by 40" is a difference of two rates (or averages).
+        diffs = [abs(a - b) for a, b in itertools.combinations(values, 2)]
+        known += diffs if fmt.is_rate else diffs + [float(fmt.num(d)) for d in diffs]
+    # Every measure's noise band, since a claim may quote its own measure's
+    # (an average's as the page writes it, too).
+    for key, band in run.noise_by_measure.items():
+        fmt = measure_fmt(run, key.partition(CELL_SEP)[0])
+        known += [band] if fmt.is_rate else [band, float(fmt.num(band))]
     if run.noise is not None:
         known.append(run.noise)
     known += [v.kappa for v in run.verdicts.values() if v.kappa is not None]

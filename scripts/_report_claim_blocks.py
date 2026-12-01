@@ -37,10 +37,51 @@ from _report_block_kit import (
     round_label,
 )
 from _report_text_blocks import _before_dir, _short_change, _tree_files
-from _report_data import CHECKS, Condition, Rate, ReportDataError, RunData, is_edit
+from _report_data import CHECKS, Condition, Mean, Rate, ReportDataError, RunData, is_edit
+from _report_figkit import MeasureFmt, measure_fmt
 from _report_svg import bar_chart_svg, dot_plot_svg, predict_svg, round_chart_svg
 
 # --- claims, plots and tables -----------------------------------------------
+
+
+def _change_text(fmt: MeasureFmt, control: Rate | Mean, edited: Rate | Mean) -> str:
+    """A control-to-edited change as a round's chip writes it.
+
+    Parameters
+    ----------
+    fmt : MeasureFmt
+        The measure's format.
+    control, edited : Rate or Mean
+        The two values.
+
+    Returns
+    -------
+    str
+        ``60.5→51.8% (−8.7)`` for a rate, ``0.383→0.427 (+0.044)`` for an average.
+    """
+    if fmt.is_rate:
+        return f"{control.pct:.1f}→{edited.pct:.1f}% ({_signed(edited.pct - control.pct)})"
+    return f"{fmt.num(control.mean)}→{fmt.num(edited.mean)} ({fmt.diff(edited.mean - control.mean)})"
+
+
+def _arrow_text(fmt: MeasureFmt, control: Rate | Mean, edited: Rate | Mean) -> str:
+    """A control-to-edited pair as the edits table writes it: ``60.5% → 51.8%``, ``0.383 → 0.427``.
+
+    Parameters
+    ----------
+    fmt : MeasureFmt
+        The measure's format.
+    control, edited : Rate or Mean
+        The two values.
+
+    Returns
+    -------
+    str
+        The pair, each in the measure's units.
+    """
+    if fmt.is_rate:
+        return f"{control.pct:.1f}% → {edited.pct:.1f}%"
+    return f"{fmt.num(control.mean)} → {fmt.num(edited.mean)}"
 
 def _record_figures(run: RunData, cid: str) -> _Figures | None:
     """Figures from the run's records: verdict file plus rates file.
@@ -386,9 +427,13 @@ def render_claim(block: Block, run: RunData) -> str:
     mixed = len({f.check for _, f, _ in per_model}) > 1
     failed = not mixed and fig.check == "failed"
     # The band is the claim's own measure's spread (none if no
-    # unmodified run has that measure).
+    # unmodified run has that measure). An average's models share one axis.
+    fmt = measure_fmt(run, fig.measure)
+    domain = _shared_domain(run, fmt, per_model)
+
     def full(name: str | None, f: _Figures, c: str) -> str:
-        svg = dot_plot_svg(f.control, f.edited, noise_for(run, f.measure, c), hollow=f.check == "failed")
+        svg = dot_plot_svg(f.control, f.edited, noise_for(run, f.measure, c), hollow=f.check == "failed",
+                           fmt=fmt, domain=domain)  # fmt: skip
         return f'<div class="mplot"><span class="mname">{html.escape(name)}</span>{svg}</div>' if name else svg
 
     plot = (
@@ -408,7 +453,8 @@ def render_claim(block: Block, run: RunData) -> str:
     # The row's small plot: one per model, stacked, each titled by its model.
     # When the models' checks differ, each plot carries its own tag beside it.
     def small_one(n: str | None, f: _Figures, c: str) -> str:
-        svg = dot_plot_svg(f.control, f.edited, noise_for(run, f.measure, c), small=True, hollow=f.check == "failed")
+        svg = dot_plot_svg(f.control, f.edited, noise_for(run, f.measure, c), small=True, hollow=f.check == "failed",
+                           fmt=fmt, domain=domain)  # fmt: skip
         name = f'<span class="mname">{html.escape(n)}</span>' if n else ""
         return name + (f'<span class="mrow">{svg}{_check_tag(f)}</span>' if mixed else svg)
 
@@ -422,6 +468,36 @@ def render_claim(block: Block, run: RunData) -> str:
         f"{'' if mixed else _check_tag(fig)}</button>"
         f'<div class="claim-body">{body}</div></li>'
     )
+
+
+def _shared_domain(run: RunData, fmt: MeasureFmt, per_model: list) -> tuple[float, float] | None:
+    """One axis range for an average's dot plots drawn together (a claim's models).
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    fmt : MeasureFmt
+        The claim's measure's format.
+    per_model : list
+        ``(model name, figures, cell id)`` per plot.
+
+    Returns
+    -------
+    tuple[float, float] or None
+        ``(low, high)`` covering every plot's values and bands; None for a
+        rate or a single plot, which set their own axis.
+    """
+    if fmt.is_rate or len(per_model) < 2:
+        return None
+    seen = []
+    for _, f, c in per_model:
+        band = noise_for(run, f.measure, c)
+        seen += [f.control.value, f.edited.value]
+        if band is not None:
+            seen += [f.control.value - band, f.control.value + band]
+    lo, hi, _ = fmt.axis(seen, target=2)
+    return lo, hi
 
 
 def _check_tag(fig: _Figures) -> str:
@@ -466,7 +542,8 @@ def render_rate_plot(block: Block, run: RunData) -> str:
     if fig is None:
         raise ReportDataError(f"no rates for {cid} and its control")
     band = noise_for(run, fig.measure, cid)
-    return f'<div class="plot">{dot_plot_svg(fig.control, fig.edited, band, hollow=fig.check == "failed")}</div>'
+    svg = dot_plot_svg(fig.control, fig.edited, band, hollow=fig.check == "failed", fmt=measure_fmt(run, fig.measure))
+    return f'<div class="plot">{svg}</div>'
 
 
 def render_predict_plot(block: Block, run: RunData) -> str:
@@ -512,7 +589,8 @@ def render_predict_plot(block: Block, run: RunData) -> str:
     for label, direction, _ in predictions:
         if not label or not direction:
             raise ReportDataError("each prediction needs a label and a direction")
-    return f'<div class="plot">{predict_svg(rate, noise_for(run, measure, ctl.cid), predictions)}</div>'
+    svg = predict_svg(rate, noise_for(run, measure, ctl.cid), predictions, fmt=measure_fmt(run, measure))
+    return f'<div class="plot">{svg}</div>'
 
 
 def render_rate_grid(block: Block, run: RunData) -> str:
@@ -530,7 +608,8 @@ def render_rate_grid(block: Block, run: RunData) -> str:
     -------
     str
         A table with a row per condition and a column per measure (default:
-        every measure the run has), each cell ``k/n · pct% [lo–hi]``.
+        every measure the run has), each cell ``k/n · pct% [lo–hi]`` for a
+        rate and ``mean ± sd (n N) [lo–hi]`` for an average, in its units.
     """
     (conds,) = _need(block, "conds")
     cids = [c.strip() for c in conds.split(",") if c.strip()]
@@ -540,14 +619,26 @@ def render_rate_grid(block: Block, run: RunData) -> str:
     for m in measures:
         if m not in run.rates:
             raise ReportDataError(f"unknown measure '{m}'")
-    head = "".join(f"<th>{html.escape(measure_label(m))}</th>" for m in measures)
+    fmts = {m: measure_fmt(run, m) for m in measures}
+    # An average's column says its unit, since its cells carry no "%".
+    head = "".join(
+        f"<th>{html.escape(measure_label(m) + (f' ({fmts[m].unit})' if not fmts[m].is_rate and fmts[m].unit else ''))}</th>"
+        for m in measures
+    )
     rows = []
     for cid in cids:
         cells = []
         for m in measures:
             r = run.rates[m].get(cid)
-            lo, hi = r.wilson95 if r else (0, 0)
-            cells.append(f"<td>{r.k}/{r.n} · {r.pct:.1f}% [{lo:.1f}–{hi:.1f}]</td>" if r else "<td>–</td>")
+            if r is None:
+                cells.append("<td>–</td>")
+            elif isinstance(r, Mean):
+                f = fmts[m]
+                lo, hi = (f.clip(v) for v in r.ci95)
+                cells.append(f"<td>{f.num(r.mean)} ± {f.num(r.sd)} (n {r.n}) [{f.num(lo)}–{f.num(hi)}]</td>")
+            else:
+                lo, hi = r.wilson95
+                cells.append(f"<td>{r.k}/{r.n} · {r.pct:.1f}% [{lo:.1f}–{hi:.1f}]</td>")
         # A cell's row names its model: the same condition appears once per model.
         name = cond_label(run, cid) + (f" · {model_label(run.conditions[cid].model)}" if run.conditions[cid].model else "")
         rows.append(f"<tr><th scope=\"row\">{html.escape(name)}</th>{''.join(cells)}</tr>")
@@ -637,7 +728,7 @@ def render_rounds(block: Block, run: RunData) -> str:
                 unmarked.add("no check" if fig.check == "none" else "no record")
             cls = {"passed": "chip pass", "failed": "chip fail", "none": "chip none"}.get(fig.check or "", "chip")
             mark = {"passed": "✓ ", "failed": "✗ "}.get(fig.check or "", "")
-            change = f"{fig.control.pct:.1f}→{fig.edited.pct:.1f}% ({_signed(fig.edited.pct - fig.control.pct)})"
+            change = _change_text(measure_fmt(run, fig.measure), fig.control, fig.edited)
             # A multi-model run lists each edit once per model, and each model
             # can have its own check, so the chip says which model it is.
             model = run.conditions[cid].model
@@ -720,10 +811,13 @@ def render_edits_table(block: Block, run: RunData) -> str:
     Parameters
     ----------
     block : Block
-        ``<edits-table>`` with optional ``<show cond="c_x" find="phrase"/>``
-        entries, each naming the change a row shows by a phrase from it
-        (otherwise a row shows the edit's largest change), and optional writer
-        html (e.g. a "not tested" list), which follows the table.
+        ``<edits-table [measure="m"]>`` with optional ``<show cond="c_x"
+        find="phrase"/>`` entries, each naming the change a row shows by a
+        phrase from it (otherwise a row shows the edit's largest change), and
+        optional writer html (e.g. a "not tested" list), which follows the
+        table. ``measure`` shows every edit's change on that measure (an
+        eval's own score, say) instead of the measure its verdict names; an
+        edit not measured on it shows "–".
     run : RunData
         The run.
 
@@ -747,6 +841,28 @@ def render_edits_table(block: Block, run: RunData) -> str:
             raise ReportDataError(f"<show cond=\"{attrs['cond']}\"> names a condition that is not an edit")
         picks[attrs["cond"]] = attrs["find"]
 
+    # --- the value column: each edit's own measure, or the one the writer names
+    measure = block.attrs.get("measure")
+    if measure:
+        chart_measure(run, measure)
+    kinds: set[str] = set()  # "rate" / "mean": what the column shows, for its heading
+
+    def values(cid: str) -> str | None:
+        """An edit's control-to-edited change on the column's measure, or None when it has none."""
+        if measure:
+            ctl = _comparator_for(run, run.conditions[cid])
+            on = run.rates[measure]
+            if ctl is None or cid not in on or ctl.cid not in on:
+                return None
+            fmt, pair = measure_fmt(run, measure), (on[ctl.cid], on[cid])
+        else:
+            f = _figures(run, cid)
+            if f is None:
+                return None
+            fmt, pair = measure_fmt(run, f.measure), (f.control, f.edited)
+        kinds.add(fmt.kind)
+        return _arrow_text(fmt, *pair)
+
     rows = []
     seen: set[str] = set()
     for cond in run.conditions.values():
@@ -761,12 +877,10 @@ def render_edits_table(block: Block, run: RunData) -> str:
         was, now = _wording(run, cond, picks.get(key) or picks.get(cond.cid))
         fig = _figures(run, cond.cid)
         if cond.base:
-            per = [(run.conditions[c].model, _figures(run, c)) for c in cells_of(run, cond.base)]
-            rate = "<br>".join(
-                f"{html.escape(model_label(m))}: {f.control.pct:.1f}% → {f.edited.pct:.1f}%" for m, f in per if f
-            ) or "–"
+            per = [(run.conditions[c].model, values(c)) for c in cells_of(run, cond.base)]
+            rate = "<br>".join(f"{html.escape(model_label(m))}: {t}" for m, t in per if t) or "–"
         else:
-            rate = f"{fig.control.pct:.1f}% → {fig.edited.pct:.1f}%" if fig else "–"
+            rate = values(cond.cid) or "–"
         if fig and fig.check:
             # The lead's one-line note says what the check found; a failed
             # check without one falls back to its reason in plain words.
@@ -783,9 +897,16 @@ def render_edits_table(block: Block, run: RunData) -> str:
         rows.append(f"<tr{cls}><td>{on}{html.escape(was)}</td><td>{html.escape(now)}</td><td>{rate}</td><td>{check}</td></tr>")
     if not rows:
         raise ReportDataError("the run has no edited conditions")
+    # The column is "Rate" while every value is one; a named measure heads it
+    # by name (with an average's unit), and averages from verdicts as "Result".
+    if measure:
+        fmt = measure_fmt(run, measure)
+        col = measure_label(measure) + (f" ({fmt.unit})" if not fmt.is_rate and fmt.unit else "")
+    else:
+        col = "Rate" if kinds <= {"rate"} else "Result"
     table = (
         '<div class="tablewrap"><table class="edits"><thead><tr><th>Original wording</th><th>Edited wording</th>'
-        f'<th>Rate</th><th>Check</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+        f'<th>{html.escape(col)}</th><th>Check</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
     )
     return table + _fill_nested(_SHOW_RE.sub("", block.inner), run, block.line)
 
@@ -959,6 +1080,34 @@ def chart_measure(run: RunData, m: str) -> str:
     return m
 
 
+def rates_only(run: RunData, m: str, figure: str) -> str:
+    """Refuse an average on a figure that draws only rates.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    m : str
+        A measure named by the block.
+    figure : str
+        The figure's name, e.g. ``"profile"``.
+
+    Returns
+    -------
+    str
+        ``m``, when it is a rate (or names no loaded measure, which the
+        figure reports in its own words).
+
+    Raises
+    ------
+    ReportDataError
+        e.g. "the profile figure plots rates only; 'score' is an average".
+    """
+    if m in run.rates and run.info(m).kind == "mean":
+        raise ReportDataError(f"the {figure} figure plots rates only; '{m}' is an average")
+    return m
+
+
 def measure_desc(run: RunData, m: str) -> str:
     """What a measure counts, for axis titles and hover tips.
 
@@ -1046,18 +1195,45 @@ def render_chart(block: Block, run: RunData) -> str:
     if not have:
         raise ReportDataError(f"no rates for measure '{measure}' in the chosen conditions")
     shown = shown_names(run, cids)
+    fmt = measure_fmt(run, measure)
     rows = []
     for c in have:
-        lo, hi = rates[c].wilson95
+        r = rates[c]
+        lo, hi = (fmt.clip(v) for v in r.ci95)
+        size = {"k": r.k} if isinstance(r, Rate) else {"sd": r.sd}
         rows.append({
-            "name": shown[c], "pct": rates[c].pct, "lo": lo, "hi": hi, "kind": role_of(run, c),
-            "k": rates[c].k, "n": rates[c].n, "about": cond_about(c),
+            "name": shown[c], "pct": r.value, "lo": lo, "hi": hi, "kind": role_of(run, c),
+            **size, "n": r.n, "about": cond_about(c),
         })  # fmt: skip
     # The axis says what the measure is, with its unit: the writer's name for
     # it, else the Analyst's description, else the cleaned key.
     desc = _label("measure", measure) or run.measure_text.get(measure) or _clean_name(measure)
-    svg = bar_chart_svg(rows, noise_for(run, measure), alt, desc.strip().rstrip(".") + " (%)")
+    svg = bar_chart_svg(rows, _band_for(run, measure, have), alt, fmt.axis_title(desc.strip().rstrip(".")), fmt=fmt)
     return figure_html(svg, title)
+
+
+def _band_for(run: RunData, measure: str, cids: list[str]) -> float | None:
+    """The noise band a one-measure figure draws for the conditions it shows.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    measure : str
+        The figure's measure.
+    cids : list[str]
+        The conditions (or cells) drawn.
+
+    Returns
+    -------
+    float or None
+        The measure's band; in a multi-model run, the one model's band when
+        every cell drawn is on it (each model has its own baseline), else None.
+    """
+    if not run.models:
+        return noise_for(run, measure)
+    models = {run.conditions[c].model for c in cids}
+    return noise_for(run, measure, cids[0]) if len(models) == 1 else None
 
 
 def render_round_chart(block: Block, run: RunData) -> str:
@@ -1085,6 +1261,7 @@ def render_round_chart(block: Block, run: RunData) -> str:
     if not measure or measure not in run.rates:
         raise ReportDataError(f"unknown measure '{measure}'")
     rates = run.rates[measure]
+    fmt = measure_fmt(run, measure)
 
     def kind(cid: str) -> str:
         """Marker style: control, pass, fail, nocheck, or norecord (no verdict, so no claim either way)."""
@@ -1122,13 +1299,13 @@ def render_round_chart(block: Block, run: RunData) -> str:
             groups.append({
                 "label": round_label(rnd.index),
                 # Each row carries its 95% interval, drawn as a whisker.
-                "rows": [(cond_label(run, c), rates[c].pct, kind(c), *rates[c].wilson95) for c in order],
+                "rows": [(cond_label(run, c), rates[c].value, kind(c), *(fmt.clip(v) for v in rates[c].ci95)) for c in order],
                 "abouts": {i: a for i, c in enumerate(order) if (a := cond_about(c))},
                 "control": 0 if own is not None and own.cid in have else None,
                 "stacks": [
                     {
                         "name": f"{cond_label(run, b)} ({round_label(base_round[b])})" if b in base_round else cond_label(run, b),
-                        "pct": rates[b].pct,
+                        "pct": rates[b].value,
                         "about": cond_about(b),
                         "rows": rows,
                     }
@@ -1139,7 +1316,7 @@ def render_round_chart(block: Block, run: RunData) -> str:
 
     # The axis says what the measure is, as the conventional charts do.
     desc = _label("measure", measure) or run.measure_text.get(measure) or _clean_name(measure)
-    axis = desc.strip().rstrip(".") + " (%)"
+    axis = fmt.axis_title(desc.strip().rstrip("."))
     # The scroll box lets a phone keep the chart's text readable by scrolling
     # it sideways rather than shrinking it (see the page's CSS).
     if not run.models:
@@ -1154,7 +1331,7 @@ def render_round_chart(block: Block, run: RunData) -> str:
     panels = [p for p in panels if p[1]]
     if not panels:
         raise ReportDataError(f"no rates for measure '{measure}'")
-    svg = round_chart_svg(panels, alt, axis)
+    svg = round_chart_svg(panels, alt, axis, fmt=fmt)
     # The intervals live in the markers' hover tips, so the chart says how to see them.
     has_iv = any(len(r) > 4 for _, groups, _ in panels for g in groups for r in g["rows"])
     hint = '<p class="rc-hint">Hover over or tap a marker to see its 95% interval</p>' if has_iv else ""

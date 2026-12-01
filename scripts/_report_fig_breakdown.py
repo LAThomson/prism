@@ -167,7 +167,8 @@ def answer_categories(answers: dict[str, list[str]]) -> tuple[list[dict], dict[s
 # --- grouping a score field -------------------------------------------------------------------
 
 
-def value_categories(values: dict[str, list[float]], field: str, lead: str) -> tuple[list[dict], dict[str, list[int]]]:
+def value_categories(values: dict[str, list[float]], field: str, lead: str,
+                     average: bool = False) -> tuple[list[dict], dict[str, list[int]]]:  # fmt: skip
     """One category per distinct value of a per-episode field.
 
     Values are ordered from high to low, so a score's full marks (or a
@@ -182,13 +183,16 @@ def value_categories(values: dict[str, list[float]], field: str, lead: str) -> t
         The field's name (for refusals).
     lead : str
         The field's name as the legend shows it, e.g. "Accuracy".
+    average : bool
+        The field is an average measure's per-episode rows (an eval's own
+        score), whose values keep their own units rather than percentages.
 
     Returns
     -------
     tuple[list[dict], dict[str, list[int]]]
         As `answer_categories`. A yes/no field's values are "Yes" and "No";
         a field with every value in [0, 1] is written as percentages
-        ("100%", "50%"); anything else as numbers.
+        ("100%", "50%"), unless it is an average's; anything else as numbers.
 
     Raises
     ------
@@ -201,8 +205,8 @@ def value_categories(values: dict[str, list[float]], field: str, lead: str) -> t
             f"'{field}' takes {len(distinct)} values; a breakdown shows at most {MAX_VALUES}: "
             f'use kind="dist" to show how they spread'
         )
-    binary = set(distinct) <= {0.0, 1.0}
-    frac = all(0 <= v <= 1 for v in distinct)
+    binary = not average and set(distinct) <= {0.0, 1.0}
+    frac = not average and all(0 <= v <= 1 for v in distinct)
 
     def name(v: float) -> str:
         if binary:
@@ -314,10 +318,12 @@ def render(block, run) -> str:
             raise ReportDataError(f"{exc}: {hint}") from None
     else:
         values = field_values(run, cids, by)
+        source = field_source(run, cids, by)
         # The legend's lead is short: "Accuracy", not "Per-episode accuracy".
-        lead = field_title(by, field_source(run, cids, by)).removeprefix("Per-episode ")
+        lead = field_title(by, source).removeprefix("Per-episode ")
         lead = lead[:1].upper() + lead[1:]
-        cats, counts = value_categories(values, by, lead)
+        average = by in run.rates and run.info(by).kind == "mean" and source == "rows"
+        cats, counts = value_categories(values, by, lead, average)
     order = _list(block, "order")
     if order:
         cats, counts = apply_order(cats, counts, order)

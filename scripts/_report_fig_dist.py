@@ -27,7 +27,7 @@ from _report_figkit import (
     tick_text, tipped, x_axis,
 )  # fmt: skip
 
-def _unit(field: str, values: list[float]) -> dict:
+def _unit(field: str, values: list[float], average: bool = False) -> dict:
     """How a field's values are written on the axis and in tips.
 
     Parameters
@@ -36,6 +36,9 @@ def _unit(field: str, values: list[float]) -> dict:
         Field name.
     values : list[float]
         Every value drawn.
+    average : bool
+        The field is an average measure's per-episode rows (an eval's own
+        score, say), which keep their own units: never a percentage.
 
     Returns
     -------
@@ -50,7 +53,7 @@ def _unit(field: str, values: list[float]) -> dict:
     if field in TRANSCRIPT_FIELDS:
         return {"pct": False, "noun": field, "after": True}
     words = " ".join(field.replace("_", " ").split())
-    return {"pct": all(0 <= v <= 1 for v in values), "noun": words, "after": False}
+    return {"pct": not average and all(0 <= v <= 1 for v in values), "noun": words, "after": False}
 
 
 # --- the block ---------------------------------------------------------------------------
@@ -87,7 +90,8 @@ def render(block, run) -> str:
 
     # --- refuse fields with no spread worth drawing
     distinct = sorted({v for vs in values.values() for v in vs})
-    unit = _unit(field, distinct)
+    average = field in run.rates and run.info(field).kind == "mean" and field_source(run, cids, field) == "rows"
+    unit = _unit(field, distinct, average)
     if len(distinct) == 1:
         raise ReportDataError(
             f"every chosen episode has the same '{field}' ({_fmt(distinct[0], unit)}), so there is no spread to show"

@@ -66,11 +66,13 @@ def render(block, run) -> str:
     str
         The figure with its caption.
     """
-    from _report_blocks import _need, chart_conds, cond_about, figure_html, measure_desc, measure_label, shown_names
+    from _report_blocks import _need, chart_conds, cond_about, figure_html, measure_desc, measure_label, rates_only, shown_names
     from _report_episodes import episodes
 
     title, alt = _need(block, "title", "alt")
     measure, by = _need(block, "measure", "by")
+    # The behaviour is a rate within each group; an average's split would need other statistics.
+    rates_only(run, measure, "split")
     if measure == by:
         raise ReportDataError(f"measure and by are both '{measure}': split the behaviour by a different feature")
     cids = chart_conds(block, run, 1, MAX_ROWS)

@@ -78,6 +78,7 @@ from _report_claim_blocks import (  # noqa: F401 - re-exported names
     chart_measure,
     figure_html,
     measure_desc,
+    rates_only,
     render_chart,
     render_claim,
     render_edits_table,

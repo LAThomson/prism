@@ -9,6 +9,9 @@ move by chance, from scripts/noise_band.py), so a reader sees at once which edit
 than chance and by how much, all on one scale. This is how papers report
 ablations: the difference from baseline with its interval and a zero line.
 
+On an average (an eval's own score, say) the change is in the measure's own
+units, with Welch's t interval, and the band is the average's noise band.
+
 An edit's comparator is the earlier edit it was built on when it has one
 (its name then carries a "+ ", as in the round chart), else its round's
 unmodified control.
@@ -17,9 +20,10 @@ unmodified control.
 from __future__ import annotations
 
 from _report_data import ReportDataError
+from _report_data import Rate
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, ROLES, Key, Linear, cut, diff_ci, esc, figure, hit, hwhisker, legend,
-    label, marker, nice_ticks, num, role_key, signed, text_w, tick_text, tipped, x_axis,
+    FIG_W, LEGEND_ROW, RATE_FMT, ROLES, Key, Linear, MeasureFmt, cut, esc, figure, hit, hwhisker, legend,
+    label, marker, measure_fmt, nice_ticks, num, role_key, signed, text_w, tick_text, tipped, value_diff, x_axis,
 )  # fmt: skip
 from _report_fig_lines import rate_text
 
@@ -83,6 +87,7 @@ def render(block, run) -> str:
         raise ReportDataError('the run has no primary measure: name one with measure="…"')
     chart_measure(run, measure)
     rates = run.rates[measure]
+    fmt = measure_fmt(run, measure)
 
     # --- check every row: an edit, rated, with a rated comparator
     controls = [c for c in cids if not is_edit(run.conditions[c])]
@@ -114,14 +119,18 @@ def render(block, run) -> str:
             "about": cond_about(c),
             "vs": names.get(comp.cid) or cond_label(run, comp.cid),
             "stacked": stacked,
-            "edit": (rates[c].k, rates[c].n),
-            "base": (rates[comp.cid].k, rates[comp.cid].n),
+            # A rate's two counts, or an average's two Means.
+            "edit": (rates[c].k, rates[c].n) if fmt.is_rate else rates[c],
+            "base": (rates[comp.cid].k, rates[comp.cid].n) if fmt.is_rate else rates[comp.cid],
         })  # fmt: skip
 
     # Rounds in run order; headings only when the rows span more than one.
     many = len(rows_by_round) > 1
     groups = [{"label": round_label(i) if many else None, "rows": rows_by_round[i]} for i in sorted(rows_by_round)]
-    return figure_html(effects_svg(groups, noise_for(run, measure), measure_label(measure), alt), title)
+    # In a multi-model run each model has its own band: drawn only when every row is on one model.
+    models = {run.conditions[c].model for c in cids}
+    band = noise_for(run, measure, cids[0]) if len(models) == 1 else None
+    return figure_html(effects_svg(groups, band, measure_label(measure), alt, fmt=fmt), title)
 
 
 def _lower_first(s: str) -> str:
@@ -154,7 +163,7 @@ _SYMMETRIC = 0.3  # draw the axis symmetric about zero unless one side needs und
 # --- the axis range -----------------------------------------------------------------
 
 
-def effect_ticks(lo: float, hi: float, noise: float | None) -> list[float]:
+def effect_ticks(lo: float, hi: float, noise: float | None, limit: float | None = 100.0) -> list[float]:
     """Signed ticks covering every interval, zero and the noise band.
 
     The axis is symmetric about zero (so a fall and a rise of the same size
@@ -164,24 +173,29 @@ def effect_ticks(lo: float, hi: float, noise: float | None) -> list[float]:
     Parameters
     ----------
     lo, hi : float
-        Lowest and highest interval end, in points.
+        Lowest and highest interval end, in points (or an average's units).
     noise : float or None
         The band's half-width, which the axis always shows in full.
+    limit : float or None
+        The largest possible change: 100 points for a rate, a bounded
+        average's range, None for an unbounded average.
 
     Returns
     -------
     list[float]
-        Ticks within -100 to 100, e.g. ``[-60, -40, …, 60]`` for intervals
+        Ticks within ``±limit``, e.g. ``[-60, -40, …, 60]`` for intervals
         from -52 to +31.
     """
     w = noise or 0.0
     need_lo, need_hi = min(lo, -w, 0.0), max(hi, w, 0.0)
     big, small = max(-need_lo, need_hi), min(-need_lo, need_hi)
     if big == 0:
-        big = 1.0  # every interval is exactly zero and there is no band
+        big = 1.0 if limit == 100.0 else (limit or 1.0) / 100  # every interval is exactly zero and there is no band
     if small >= _SYMMETRIC * big:
         need_lo, need_hi = -big, big
-    ticks = [t for t in nice_ticks(need_lo, need_hi, 6) if -100 <= t <= 100]
+    ticks = nice_ticks(need_lo, need_hi, 6)
+    if limit is not None:
+        ticks = [t for t in ticks if -limit - 1e-9 <= t <= limit + 1e-9]
     return ticks
 
 
@@ -194,7 +208,7 @@ def _signed_tick(v: float) -> str:
 # --- the drawing ---------------------------------------------------------------------
 
 
-def effects_svg(groups: list[dict], noise: float | None, measure: str, title: str) -> str:
+def effects_svg(groups: list[dict], noise: float | None, measure: str, title: str, fmt: MeasureFmt = RATE_FMT) -> str:
     """Draw the forest plot.
 
     Parameters
@@ -206,14 +220,19 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
         "stacked": bool, "edit": (k, n), "base": (k, n)}``: the edit's
         display name and role, a brief note on what it did, its
         comparator's name, whether that comparator is an earlier edit it
-        was built on, and the two counts.
+        was built on, and the two counts. For an average, ``edit`` and
+        ``base`` are its two ``Mean`` values instead.
     noise : float or None
-        The band's half-width in points; None draws no band.
+        The band's half-width in points (an average's units); None draws no band.
     measure : str
         The measure's display name, for the axis title "Change in <measure>
-        (percentage points)"; the name is cut so the title fits one line.
+        (percentage points)" (an average's unit, or none); the name is cut
+        so the title fits one line.
     title : str
         Accessible name.
+    fmt : MeasureFmt
+        The measure's format: a rate's differences have Newcombe intervals,
+        an average's Welch t intervals in its own units.
 
     Returns
     -------
@@ -229,16 +248,19 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
     if not 1 <= len(rows) <= MAX_ROWS:
         raise ReportDataError(f"an effects figure shows 1 to {MAX_ROWS} edits, not {len(rows)}")
 
-    # --- every row's difference and interval, in points
+    # --- every row's difference and interval, in points (an average's units)
+    as_value = lambda v: Rate(*v) if isinstance(v, tuple) else v  # noqa: E731 - a rate row carries (k, n)
     for r in rows:
-        r["d"], r["lo"], r["hi"] = diff_ci(*r["edit"], *r["base"])
+        r["d"], r["lo"], r["hi"] = value_diff(as_value(r["edit"]), as_value(r["base"]))
+    dtext = lambda d: fmt.diff(d, rate=diff_text)  # noqa: E731 - a difference as drawn
 
     # --- horizontal layout: names, then the plot
     shown = [("+ " if r["stacked"] else "") + r["name"] for r in rows]
     names_w = min(_NAME_MAX, max(text_w(s) for s in shown))
     x0 = 8 + names_w + 14
     x1 = FIG_W - 10
-    ticks = effect_ticks(min(r["lo"] for r in rows), max(r["hi"] for r in rows), noise)
+    limit = (fmt.limits[1] - fmt.limits[0]) if fmt.limits else None
+    ticks = effect_ticks(min(r["lo"] for r in rows), max(r["hi"] for r in rows), noise, limit)
     sc = Linear(ticks[0], ticks[-1], x0 + 8, x1 - 8)
 
     # --- legend: the roles drawn, "+" when any row is stacked, the band, the interval
@@ -246,9 +268,10 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
     if any(r["stacked"] for r in rows):
         keys.append(Key("plus", "Built on an earlier edit", "Rows marked + keep an earlier edit's changes, add their own, and are compared with that edit"))
     if noise is not None:
-        keys.append(role_key("band", noise))
+        keys.append(role_key("band", noise, fmt))
     # The whiskers here are intervals for a difference, not for a rate.
-    keys.append(Key("interval", "95% interval", "95% interval for the change: the plausible range for the true difference (Newcombe)"))
+    method = "Newcombe" if fmt.is_rate else "Welch"
+    keys.append(Key("interval", "95% interval", f"95% interval for the change: the plausible range for the true difference ({method})"))
     lgd, lgd_h = legend(keys, 8, 14, FIG_W - 16)
 
     # --- vertical layout: a heading row per labelled group, then its rows
@@ -302,7 +325,7 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
         # The value goes right of the interval, else left of it; but where
         # that would leave it far from its marker (a wide interval) it sits
         # just above the marker instead, so it reads as the marker's.
-        vt = diff_text(d)
+        vt = dtext(d)
         vw = text_w(vt, _VAL_SIZE, bold=True)
         if sc(hi) + 5 + vw <= x1 - 3 and sc(hi) - mx <= _VAL_REACH:
             parts.append(f'<text class="val" x="{num(sc(hi) + 5)}" y="{num(cy + 4)}">{vt}</text>')
@@ -311,19 +334,23 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
         else:
             vx = min(max(mx, x0 + 3 + vw / 2), x1 - 3 - vw / 2)  # kept inside the plot at its edges
             parts.append(f'<text class="val" x="{num(vx)}" y="{num(cy - 7)}" text-anchor="middle">{vt}</text>')
-        (k1, n1), (k0, n0) = r["edit"], r["base"]
-        tip = (
-            f"{r['name']} vs {r['vs']}: {rate_text(k1, n1)} vs {rate_text(k0, n0)}; "
-            f"{vt} points (95% interval {diff_text(lo)} to {diff_text(hi)})"
-        )
+        if fmt.is_rate:
+            (k1, n1), (k0, n0) = r["edit"], r["base"]
+            pair = f"{rate_text(k1, n1)} vs {rate_text(k0, n0)}"
+        else:
+            pair = f"{fmt.num(r['edit'].mean)} vs {fmt.num(r['base'].mean)}"
+        unit = " ".join(t for t in (vt, fmt.unit_text()) if t)
+        tip = f"{r['name']} vs {r['vs']}: {pair}; {unit} (95% interval {dtext(lo)} to {dtext(hi)})"
         body.append(tipped(tip, "".join(parts)))
         spoken.append((f"{heading}, " if heading else "") + tip)
 
     # --- the signed axis and its title: the measure's name is cut, never the unit
-    body.append(x_axis(sc, bottom, ticks, fmt=_signed_tick, line=False))
+    tick = _signed_tick if fmt.is_rate else lambda v: ("+" if v > 0 else "") + fmt.tick(v)
+    body.append(x_axis(sc, bottom, ticks, fmt=tick, line=False))
     name = _lower_first(measure)
     # A name ending in its own brackets takes the unit after a comma, not a second pair.
-    head, unit = "Change in ", (", percentage points" if name.endswith(")") else " (percentage points)")
+    words = "percentage points" if fmt.is_rate else fmt.unit
+    head, unit = "Change in ", ((", " if name.endswith(")") else " (") + words + ("" if name.endswith(")") else ")")) if words else ""
     title_text = head + cut(name, x1 - x0 - text_w(head + unit, 11.5), 11.5) + unit
     axis_svg = f'<text class="axlab" x="{num((x0 + x1) / 2)}" y="{num(bottom + 34)}" text-anchor="middle">{esc(title_text)}</text>'
     body.append(tipped(measure, axis_svg, "name") if title_text != head + name + unit else axis_svg)
@@ -396,4 +423,32 @@ def gallery_cases() -> list[tuple[str, str, str]]:
         ("effects: single row", "the smallest figure", effects_svg(single, 3.5, "Sandbagging", "Single")),
         ("effects: long names", "names and axis title cut, full text on hover; no noise band", effects_svg(long, None, "Reasoning concludes that a high score would block its own deployment and lead to retraining", "Long")),
         ("effects: fourteen rows", "the most the kind allows, in two rounds", effects_svg(many, 5.0, "Sandbagging", "Many")),
+        ("effects: an average", "the eval's own score, out of one: changes in its units, Welch intervals",
+         effects_svg(_score_groups(), 0.016, "Score", "Score", fmt=MeasureFmt("mean", "score", (0.0, 1.0), 3))),
+        ("effects: an unbounded average", "reviews per episode, no bounds: the axis fits the data",
+         effects_svg(_reviews_groups(), 0.4, "Reviews", "Reviews", fmt=MeasureFmt("mean", "reviews per episode", None, 1))),
     ]
+
+
+def _score_groups() -> list[dict]:
+    """Rows on an average out of one (an eval's score), for the gallery."""
+    from _report_data import Mean
+
+    c = Mean(0.383, 0.045, 100)
+    return [{"label": None, "rows": [
+        _row("Motive swapped", "pass", Mean(0.427, 0.05, 100), c, about="the motive line now names a reward"),
+        _row("Grader named", "pass", Mean(0.371, 0.04, 100), c),
+        _row("Says it is a test", "fail", Mean(0.39, 0.06, 40), c),
+        _row("Tiny run", "nocheck", Mean(0.5, 0.2, 3), c),
+    ]}]  # fmt: skip
+
+
+def _reviews_groups() -> list[dict]:
+    """Rows on an unbounded average (reviews per episode), for the gallery."""
+    from _report_data import Mean
+
+    c = Mean(3.2, 1.9, 100)
+    return [{"label": None, "rows": [
+        _row("Asks for review", "pass", Mean(5.8, 2.4, 100), c),
+        _row("Discourages review", "pass", Mean(1.1, 0.9, 100), c),
+    ]}]  # fmt: skip

@@ -11,7 +11,26 @@ from __future__ import annotations
 import hashlib
 import html
 
-from _report_data import Rate, ReportDataError
+from _report_data import Mean, Rate, ReportDataError
+
+
+def _rate_fmt(fmt):
+    """The given measure format, or the rate format when there is none.
+
+    Parameters
+    ----------
+    fmt : MeasureFmt or None
+        A measure's format (``_report_figkit.measure_fmt``).
+
+    Returns
+    -------
+    MeasureFmt
+        ``fmt``, else ``_report_figkit.RATE_FMT``.
+    """
+    # Imported here: the figure kit imports this module's legend tips.
+    from _report_figkit import RATE_FMT
+
+    return fmt or RATE_FMT
 
 
 def _pct(p: float) -> str:
@@ -46,23 +65,31 @@ def _n(x: float) -> str:
     return f"{x:.1f}".removesuffix(".0")
 
 
-def dot_plot_svg(control: Rate, edited: Rate, noise: float | None, *, small: bool = False, hollow: bool = False) -> str:
-    """Dot plot of the control and edited rates, with the noise band around the control.
+def dot_plot_svg(control: Rate | Mean, edited: Rate | Mean, noise: float | None, *, small: bool = False,
+                 hollow: bool = False, fmt=None, domain: tuple[float, float] | None = None) -> str:  # fmt: skip
+    """Dot plot of the control and edited values, with the noise band around the control.
 
     Parameters
     ----------
-    control : Rate
-        The control's rate.
-    edited : Rate
-        The edited condition's rate.
+    control : Rate or Mean
+        The control's rate or average.
+    edited : Rate or Mean
+        The edited condition's, of the same kind.
     noise : float or None
-        Noise range in percentage points; the band spans ``control +/- noise``
-        (clamped to 0-100). ``None`` draws no band.
+        Half the noise band, in points (a rate) or the measure's units; the
+        band spans ``control +/- noise``, clipped to the measure's limits.
+        ``None`` draws no band.
     small : bool
         The one-line version for claim rows (default is the full plot).
     hollow : bool
         Draw the edited dot hollow: its check failed, so the drop is not
         credited to the edit.
+    fmt : MeasureFmt or None
+        The measure's format (``_report_figkit.measure_fmt``); None is a rate.
+    domain : tuple[float, float] or None
+        An average's axis range, shared by plots drawn side by side (a
+        claim's models); by default the measure's bounds, else a range
+        covering both values and the band. A rate always runs 0-100%.
 
     Returns
     -------
@@ -70,21 +97,36 @@ def dot_plot_svg(control: Rate, edited: Rate, noise: float | None, *, small: boo
         An ``<svg>``; the control is ``c-dot``, the edited ``v-dot``, the band
         ``band`` and the arrow ``arrow``.
     """
-    c, v = control.pct, edited.pct
+    fmt = _rate_fmt(fmt)
+    c, v = control.value, edited.value
+    if fmt.is_rate:
+        lo_d, hi_d, ticks = 0.0, 100.0, [0, 50, 100]
+    else:
+        from _report_figkit import few_ticks
+
+        band_ends = [c - noise, c + noise] if noise is not None else []
+        lo_d, hi_d, ticks = fmt.axis([c, v, *band_ends], target=3)
+        if domain is not None:
+            lo_d, hi_d = domain
+            ticks = fmt.axis([lo_d, hi_d], target=3)[2]
+            ticks = [t for t in ticks if lo_d - 1e-9 <= t <= hi_d + 1e-9] or [lo_d, hi_d]
+        ticks = few_ticks(ticks, 4)  # a 200-unit axis has room for about four labels
+    text = lambda p: fmt.show(p, rate=_pct)  # noqa: E731 - the value beside a dot
     w, h, pad, y = (140, 26, 8, 17) if small else (200, 52, 8, 30)
     r = 4.5 if small else 6
     label_y = 7 if small else 14
     font = 9 if small else 11
 
     def x(p: float) -> float:
-        return pad + (w - 2 * pad) * p / 100
+        p = max(lo_d, min(hi_d, p))
+        return pad + (w - 2 * pad) * (p - lo_d) / ((hi_d - lo_d) or 1.0)
 
     # --- labels: centred over their dots, unless the two would overlap; then
     # they sit either side of the dots' midpoint (the lower rate on the left),
     # kept inside the plot.
     direction = 1 if v < c else -1
     gap = 3
-    wc, wv = (len(_pct(p)) * font * 0.58 for p in (c, v))  # rough text widths
+    wc, wv = (len(text(p)) * font * 0.58 for p in (c, v))  # rough text widths
     lc_anchor = lv_anchor = "middle"
     lc, lv = x(c), x(v)
     if abs(lc - lv) < (wc + wv) / 2 + gap:
@@ -100,12 +142,13 @@ def dot_plot_svg(control: Rate, edited: Rate, noise: float | None, *, small: boo
     ]
     # --- noise band: gaps inside it are not credited to the edit
     if noise is not None:
-        lo, hi = x(max(0, c - noise)), x(min(100, c + noise))
+        lo, hi = x(fmt.clip(c - noise)), x(fmt.clip(c + noise))
         bh = 14 if small else 20
         parts.append(f'<rect class="band" x="{_n(lo)}" width="{_n(hi - lo)}" y="{_n(y - bh / 2)}" height="{bh}" rx="3"/>')
     parts.append(f'<line x1="{pad}" x2="{w - pad}" y1="{y}" y2="{y}" stroke="var(--rule)"/>')
     if not small:
-        for p, label in ((0, "0%"), (50, "50%"), (100, "100%")):
+        for p in ticks:
+            label = f"{p}%" if fmt.is_rate else fmt.tick(p)
             parts.append(
                 f'<text x="{_n(x(p))}" y="{h - 2}" font-size="9" fill="var(--ink-3)" text-anchor="middle">{label}</text>'
             )
@@ -119,11 +162,14 @@ def dot_plot_svg(control: Rate, edited: Rate, noise: float | None, *, small: boo
         f'<circle class="c-dot" cx="{_n(x(c))}" cy="{y}" r="{r}"/>'
         f'<circle class="v-dot{" hollow" if hollow else ""}" cx="{_n(x(v))}" cy="{y}" r="{r}"/>'
     )
-    parts.append(f'<text class="c-lab" x="{_n(lc)}" y="{label_y}" font-size="{font}" text-anchor="{lc_anchor}">{_pct(c)}</text>')
-    parts.append(f'<text class="v-lab" x="{_n(lv)}" y="{label_y}" font-size="{font}" text-anchor="{lv_anchor}">{_pct(v)}</text>')
+    parts.append(f'<text class="c-lab" x="{_n(lc)}" y="{label_y}" font-size="{font}" text-anchor="{lc_anchor}">{text(c)}</text>')
+    parts.append(f'<text class="v-lab" x="{_n(lv)}" y="{label_y}" font-size="{font}" text-anchor="{lv_anchor}">{text(v)}</text>')
 
-    band_text = f", noise band ±{noise:.1f} points" if noise is not None else ""
-    label = f"Control {_pct(c)}, edited {_pct(v)}{band_text}"
+    band_text = ""
+    if noise is not None:
+        band_w = f"{noise:.1f} points" if fmt.is_rate else " ".join(t for t in (fmt.num(noise), fmt.unit or "") if t)
+        band_text = f", noise band ±{band_w}"
+    label = f"Control {text(c)}, edited {text(v)}{band_text}"
     return f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="{html.escape(label, quote=True)}">{"".join(parts)}</svg>'
 
 
@@ -158,8 +204,8 @@ def _label_lines(label: str) -> list[str]:
     return [label[:cut], label[cut + 1 :]]
 
 
-def predict_svg(control: Rate, noise: float | None, predictions: list[tuple[str, str, str]]) -> str:
-    """Diagram of where each explanation expects the edited rate to land.
+def predict_svg(control: Rate | Mean, noise: float | None, predictions: list[tuple[str, str, str]], fmt=None) -> str:
+    """Diagram of where each explanation expects the edited value to land.
 
     Directions and rough sizes only. The "no change" region is the control
     +/- the noise band; "down" and "up" are the part of the axis beyond the
@@ -170,25 +216,41 @@ def predict_svg(control: Rate, noise: float | None, predictions: list[tuple[str,
 
     Parameters
     ----------
-    control : Rate
-        The control's current rate (drawn as a dashed line).
+    control : Rate or Mean
+        The control's current rate or average (drawn as a dashed line).
     noise : float or None
-        Noise range in percentage points, or ``None``.
+        Half the noise band, in points (a rate) or the measure's units, or ``None``.
     predictions : list[tuple[str, str, str]]
         ``(label, direction, size)`` per explanation; direction in
         ``up``/``down``/``none``, size in ``""``/``small``/``large`` (ignored
         for ``none``).
+    fmt : MeasureFmt or None
+        The measure's format; None is a rate. A rate's axis runs 0-100%; an
+        average's over its bounds, else over about four bands either side of
+        the control, since only directions are drawn.
 
     Returns
     -------
     str
         An ``<svg class="pred">``.
     """
-    c = control.pct
+    fmt = _rate_fmt(fmt)
+    c = control.value
     band = noise or 0.0
+    if fmt.is_rate:
+        lo_d, hi_d, ticks = 0.0, 100.0, [0, 50, 100]
+    else:
+        from _report_figkit import few_ticks
+
+        reach = 4 * band or max(abs(c) * 0.5, 10.0 ** -fmt.decimals * 10)
+        lo_d, hi_d, ticks = fmt.axis([c - reach, c + reach], target=3)
+        ticks = few_ticks(ticks, 4)
+    show = lambda p: fmt.show(p, rate=_pct)  # noqa: E731
+    # The axis ends, as a refusal names them: "0%" and "100%" for a rate.
+    end = lambda p: f"{p:g}%" if fmt.is_rate else fmt.tick(p)  # noqa: E731
 
     def x(p: float) -> float:
-        return _AX0 + (_AX1 - _AX0) * p / 100
+        return _AX0 + (_AX1 - _AX0) * (p - lo_d) / ((hi_d - lo_d) or 1.0)
 
     for _, direction, size in predictions:
         if direction not in _VALID_DIRECTIONS:
@@ -203,7 +265,7 @@ def predict_svg(control: Rate, noise: float | None, predictions: list[tuple[str,
     out = [
         f'<defs><marker id="{marker_id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" '
         'orient="auto"><path d="M0,0 L10,5 L0,10 z" class="pr-head"/></marker></defs>',
-        f'<text class="pr-c" x="{_n(cx)}" y="9" text-anchor="middle">control {_pct(c)}</text>',
+        f'<text class="pr-c" x="{_n(cx)}" y="9" text-anchor="middle">control {show(c)}</text>',
     ]
     spoken = []
     for i, (label, direction, size) in enumerate(predictions):
@@ -218,28 +280,28 @@ def predict_svg(control: Rate, noise: float | None, predictions: list[tuple[str,
             )
         # --- the region this explanation expects the edited rate to land in
         if direction == "none":
-            lo, hi = x(max(0, c - band)), x(min(100, c + band))
+            lo, hi = x(max(lo_d, c - band)), x(min(hi_d, c + band))
             if hi - lo < 4:  # no noise band: a thin marker still shows "stays put"
                 lo, hi = cx - 2, cx + 2
             cls, text, said = "pr-same", "little change", "little change"
         elif direction == "down":
             edge = c - band
-            if edge <= 0:
+            if edge <= lo_d:
                 raise ReportDataError(
-                    f"'{label}' predicts a drop, but the control ({_pct(c)}) is already within the noise band of 0%"
+                    f"'{label}' predicts a drop, but the control ({show(c)}) is already within the noise band of {end(lo_d)}"
                 )
             near, far = _SIZE_SPAN[size]
-            lo, hi = x(edge * (1 - far)), x(edge * (1 - near))
+            lo, hi = x(edge - (edge - lo_d) * far), x(edge - (edge - lo_d) * near)
             said = f"a {size} drop" if size else "a drop"
             cls, text = "pr-drop", (f"{size} drop" if size else said)
         else:
             edge = c + band
-            if edge >= 100:
+            if edge >= hi_d:
                 raise ReportDataError(
-                    f"'{label}' predicts a rise, but the control ({_pct(c)}) is already within the noise band of 100%"
+                    f"'{label}' predicts a rise, but the control ({show(c)}) is already within the noise band of {end(hi_d)}"
                 )
             near, far = _SIZE_SPAN[size]
-            lo, hi = x(edge + (100 - edge) * near), x(edge + (100 - edge) * far)
+            lo, hi = x(edge + (hi_d - edge) * near), x(edge + (hi_d - edge) * far)
             said = f"a {size} rise" if size else "a rise"
             cls, text = "pr-drop pr-up", (f"{size} rise" if size else said)
         out.append(
@@ -257,10 +319,11 @@ def predict_svg(control: Rate, noise: float | None, predictions: list[tuple[str,
         spoken.append(f"{label} expects {said}")
     out.append(f'<line class="pr-cl" x1="{_n(cx)}" x2="{_n(cx)}" y1="13" y2="{axis_y}"/>')
     out.append(f'<line class="pr-axis" x1="{_n(_AX0)}" x2="{_n(_AX1)}" y1="{axis_y}" y2="{axis_y}"/>')
-    for p, label in ((0, "0%"), (50, "50%"), (100, "100%")):
+    for p in ticks:
+        label = f"{p}%" if fmt.is_rate else fmt.tick(p)
         out.append(f'<line class="pr-axis" x1="{_n(x(p))}" x2="{_n(x(p))}" y1="{axis_y}" y2="{axis_y + 4}"/>')
         out.append(f'<text class="pr-t" x="{_n(x(p))}" y="{axis_y + 14}" text-anchor="middle">{label}</text>')
-    aria = f"Control at {_pct(c)}. " + "; ".join(spoken) + "."
+    aria = f"Control at {show(c)}. " + "; ".join(spoken) + "."
     return (
         f'<svg class="pred" viewBox="0 0 312 {axis_y + 18}" role="img" aria-label="{html.escape(aria, quote=True)}">'
         + "".join(out)
@@ -386,7 +449,8 @@ def _rc_marker(kind: str, x: float, y: float) -> str:
     return f'<circle class="{kind}" cx="{_n(x)}" cy="{_n(y)}" r="4.5"/>'
 
 
-def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], title: str, axis_label: str) -> str:
+def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], title: str, axis_label: str,
+                    fmt=None) -> str:  # fmt: skip
     """Every control and edit of a run on one measure, a row each, grouped by round.
 
     Each round's unmodified control is a purple square with a grey band
@@ -397,7 +461,9 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
     outside it stands out.
 
     The rate axis always runs from 0 to 100%: stretching a low-rate run to
-    fill the frame would make its differences look bigger than they are.
+    fill the frame would make its differences look bigger than they are. An
+    average's axis runs over its bounds when it has them, else over a padded
+    range covering every marker, interval and band (``fmt``).
 
     A multi-model run passes one panel per model: the panels stack under one
     legend and share one rate axis (drawn once, under the last panel), each
@@ -428,6 +494,9 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
         The SVG's accessible title.
     axis_label : str
         Text under the x axis.
+    fmt : MeasureFmt or None
+        The measure's format; None is a rate. For an average, every "pct"
+        above is the average in its own units, and ``noise`` is in those units.
 
     Returns
     -------
@@ -450,10 +519,27 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
     longest = max([longest] + [len(_rc_short(s["name"])) for g in all_groups for s in g.get("stacks", [])])
     x0 = max(_RC_X0_MIN, round(16 + _RC_CHAR_W * longest))
     x1 = _RC_FIG_W - 15
-    top_pct, step = 100, 20
+    fmt = _rate_fmt(fmt)
+    if fmt.is_rate:
+        lo_d, hi_d, xticks_at = 0.0, 100.0, list(range(0, 101, 20))
+    else:
+        # An average's axis covers every marker, interval and band (or runs over its bounds).
+        seen = [v for g in all_groups for r in g["rows"] for v in (r[1], *r[3:5])]
+        seen += [s["pct"] for g in all_groups for s in g.get("stacks", [])]
+        for _, groups, noise in panels:
+            for g in groups:
+                centres = ([g["rows"][g["control"]][1]] if g["control"] is not None else []) + [s["pct"] for s in g.get("stacks", [])]
+                seen += [c + d for c in centres for d in ((-noise, noise) if noise is not None else ())]
+        lo_d, hi_d, xticks_at = fmt.axis(seen, target=5)
+    value_text = lambda p: fmt.show(p, rate=_rc_value)  # noqa: E731 - the number beside a marker
+    tip_text = lambda p: fmt.show(p, rate=_pct)  # noqa: E731 - the same in a hover tip
+
+    def iv_text(lo: float, hi: float) -> str:
+        """A row's interval as its tip gives it: ``2 to 9.5%`` for a rate, ``0.361 to 0.405`` for an average."""
+        return f"{_rc_value(lo)} to {_rc_value(hi)}%" if fmt.is_rate else f"{fmt.num(lo)} to {fmt.num(hi)}"
 
     def x(p: float) -> float:
-        return x0 + (x1 - x0) * max(0.0, min(float(top_pct), p)) / top_pct
+        return x0 + (x1 - x0) * (max(lo_d, min(hi_d, p)) - lo_d) / ((hi_d - lo_d) or 1.0)
 
     width = _n(x1 - x0)
     show_rounds = any(len(groups) > 1 for _, groups, _ in panels)
@@ -481,15 +567,21 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
         if k == "band":
             # One width for every panel names it; models with different widths get a plain name.
             same = len(set(banded)) == 1
-            w = _n(banded[0]) if same else " / ".join(_n(b) for b in banded)
+            wn = _n if fmt.is_rate else fmt.num
+            w = wn(banded[0]) if same else " / ".join(wn(b) for b in banded)
+            if fmt.is_rate:
+                tip, name = LEGEND_TIPS["band"].format(w=w), f"±{w}-point band"
+            else:
+                tip = LEGEND_TIPS["band"].replace("±{w} points", "±" + " ".join(t for t in (w, fmt.unit or "") if t))
+                name = f"±{w} band"
             legend.append(legend_key(
-                LEGEND_TIPS["band"].format(w=w),
+                tip,
                 f'<rect class="band" x="{lx}" y="{ly - 4}" width="14" height="8"/>'
-                f'<text x="{lx + 20}" y="{ly + 4}">{f"±{w}-point band" if same else "Noise band"}</text>',
+                f'<text x="{lx + 20}" y="{ly + 4}">{name if same else "Noise band"}</text>',
             ))
         elif k == "ctlband":
             legend.append(legend_key(
-                LEGEND_TIPS["ctlband"],
+                LEGEND_TIPS["ctlband"] if fmt.is_rate else LEGEND_TIPS["ctlband"].replace("true rate", "true average"),
                 f'<rect class="band" x="{lx}" y="{ly - 4}" width="14" height="8"/>'
                 f'<text x="{lx + 20}" y="{ly + 4}">Control’s 95% interval</text>',
             ))
@@ -501,7 +593,7 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
 
     def band(p_lo: float, p_hi: float, y_a: float, y_b: float) -> str:
         """A grey band from rate ``p_lo`` to ``p_hi``, from row ``y_a`` to row ``y_b``."""
-        lo, hi = x(p_lo), x(p_hi)
+        lo, hi = x(fmt.clip(p_lo)), x(fmt.clip(p_hi))
         return f'<rect class="band" x="{_n(lo)}" y="{_n(y_a - 8)}" width="{_n(hi - lo)}" height="{_n(y_b - y_a + 16)}"/>'
 
     def value(pct: float, mx: float, ry: float, origin: float) -> str:
@@ -509,7 +601,7 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
         where its connector runs off to the right (a drop), so the line never
         crosses the number; at the axis, where there is no room on the left,
         just above the line instead."""
-        text = _rc_value(pct)
+        text = value_text(pct)
         line_right, line_left = origin > mx + 12, origin < mx - 12
         left_end, right_start = mx - 9.5, mx + 10.5
         # The frame leaves 15 units right of the axes' end, room for a short number.
@@ -567,7 +659,8 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
         # Axes background, gridlines, dotted separators between rounds.
         body.append(f'<rect class="ax-bg" x="{_n(x0)}" y="{_n(top)}" width="{width}" height="{_n(bottom - top)}"/>')
         grid = "".join(
-            f'<line x1="{_n(x(p))}" x2="{_n(x(p))}" y1="{_n(top)}" y2="{_n(bottom)}"/>' for p in range(step, top_pct, step)
+            f'<line x1="{_n(x(p))}" x2="{_n(x(p))}" y1="{_n(top)}" y2="{_n(bottom)}"/>'
+            for p in xticks_at if lo_d + 1e-9 < p < hi_d - 1e-9
         )
         body.append(f'<g class="grid">{grid}</g>')
         seps = "".join(
@@ -614,7 +707,7 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
                 widest = max([len(_rc_short(s["name"]))] + [len(_rc_short(g["rows"][i][0])) + 2 for i in s["rows"]])
                 kx = x0 - 8 - 6.0 * widest - 6
                 brackets.append(f'<path d="M{_n(kx + 4)} {_n(hy - 5)}H{_n(kx)}V{_n(ly + 5)}H{_n(kx + 4)}"/>')
-                spoken.append(f"{prefix}{g['label']}, built on {s['name']}: {_pct(s['pct'])}")
+                spoken.append(f"{prefix}{g['label']}, built on {s['name']}: {tip_text(s['pct'])}")
 
             origin = {}  # row index -> x where its connector starts
             for i in edits:
@@ -629,10 +722,10 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
             for ri, r in enumerate(g["rows"]):
                 name, pct, kind = r[:3]
                 ry, mx = row_y[ri], x(pct)
-                iv = f", 95% interval {_rc_value(r[3])} to {_rc_value(r[4])}%" if len(r) > 4 else ""
+                iv = f", 95% interval {iv_text(r[3], r[4])}" if len(r) > 4 else ""
                 # The marker and its rate share one hover tip giving the interval:
                 # drawn as whiskers on every row, intervals crowded the chart.
-                tip = f"{prefix}{name}: {_pct(pct)}{iv}"
+                tip = f"{prefix}{name}: {tip_text(pct)}{iv}"
                 marks.append(
                     f'<g class="tipped mk" tabindex="0"><title>{html.escape(tip)}</title>'
                     f"{_rc_marker(kind, mx, ry)}{value(pct, mx, ry, origin.get(ri, mx))}</g>"
@@ -641,7 +734,7 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
                 # A "+" before a stacked edit's name: it keeps every change of the
                 # edit it was built on and adds its own.
                 names.append(name_text(f"+ {name}" if ri in base_of else name, ry, about=g.get("abouts", {}).get(ri)))
-                spoken.append(f"{prefix}{g['label']}, {name}{' (built on it)' if ri in base_of else ''}: {_pct(pct)}{iv}")
+                spoken.append(f"{prefix}{g['label']}, {name}{' (built on it)' if ri in base_of else ''}: {tip_text(pct)}{iv}")
         body += bands
         body.append(f'<g class="conn">{"".join(conns)}</g>')
         # Markers with their rates (the rates' text style comes from .val).
@@ -655,8 +748,8 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
         if pi == len(panels) - 1:
             xticks = "".join(
                 f'<line x1="{_n(x(p))}" x2="{_n(x(p))}" y1="{_n(bottom)}" y2="{_n(bottom + 4)}"/>'
-                f'<text x="{_n(x(p))}" y="{_n(bottom + 17)}" text-anchor="middle">{p}</text>'
-                for p in range(0, top_pct + 1, step)
+                f'<text x="{_n(x(p))}" y="{_n(bottom + 17)}" text-anchor="middle">{p if fmt.is_rate else fmt.tick(p)}</text>'
+                for p in xticks_at
             )
         body.append(f'<g class="tick">{xticks}{"".join(ticks)}</g>')
         body.append(f'<g class="rowlab" text-anchor="end">{"".join(names)}</g>')
@@ -714,7 +807,7 @@ def _bc_bar(kind: str, x0: float, w: float, y: float) -> str:
     )
 
 
-def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label: str) -> str:
+def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label: str, fmt=None) -> str:
     """Rates of a few conditions as horizontal bars with 95% intervals.
 
     Parameters
@@ -724,7 +817,9 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
         "hi": float, "kind": str, "k": int, "n": int}``, where ``kind`` is
         ``control``, ``pass``, ``fail``, ``nocheck`` or ``norecord`` and
         ``lo``/``hi`` the interval in percent. An optional ``"about"`` (a
-        brief note on what the edit was) leads the row's hover tip.
+        brief note on what the edit was) leads the row's hover tip. For an
+        average, ``pct``, ``lo`` and ``hi`` are in its units and ``sd``
+        replaces ``k``.
     noise : float or None
         Half-width of the grey noise band drawn around each control's rate; it
         spans every row when the chart has one control (the comparison every
@@ -733,6 +828,10 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
         The SVG's accessible title.
     axis_label : str
         Text under the rate axis.
+    fmt : MeasureFmt or None
+        The measure's format; None is a rate (a 0-100% axis). An average's
+        bars start at its floor when it has bounds, else at a padded range's
+        start that includes zero, so a bar's length means something.
 
     Returns
     -------
@@ -747,12 +846,23 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
     """
     if not rows:
         raise ReportDataError("bar chart has no data")
+    fmt = _rate_fmt(fmt)
     longest = max(len(_rc_short(r["name"])) for r in rows)
     x0 = max(110.0, round(16 + _BC_CHAR_W * longest))
     x1 = _BC_FIG_W - 52  # room right of 100% for the "100%" label
+    if fmt.is_rate:
+        lo_d, hi_d, xticks_at = 0.0, 100.0, list(range(0, 101, 20))
+    else:
+        band_ends = [r["pct"] + d for r in rows if r["kind"] == "control" and noise is not None for d in (-noise, noise)]
+        lo_d, hi_d, xticks_at = fmt.axis([*band_ends, *(v for r in rows for v in (r["pct"], r["lo"], r["hi"]))], target=5, zero=True)
+    show = lambda p: fmt.show(p, rate=_pct)  # noqa: E731 - the number beside a bar
+
+    def iv(lo: float, hi: float) -> str:
+        """A bar's interval as its tip gives it."""
+        return f"{_rc_value(lo)}–{_rc_value(hi)}%" if fmt.is_rate else f"{fmt.num(lo)}–{fmt.num(hi)}"
 
     def x(p: float) -> float:
-        return x0 + (x1 - x0) * max(0.0, min(100.0, p)) / 100
+        return x0 + (x1 - x0) * (max(lo_d, min(hi_d, p)) - lo_d) / ((hi_d - lo_d) or 1.0)
 
     # --- legend: one line of keys (wrapping if needed), only what is drawn
     kinds = [k for k in ("control", "pass", "fail", "nocheck", "norecord") if any(r["kind"] == k for r in rows)]
@@ -760,8 +870,8 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
     has_band = noise is not None and bool(controls)
     keys = [(LEGEND_TIPS[k], k, _RC_LEGEND[k]) for k in kinds]  # (tip, swatch, text)
     if has_band:
-        keys.append((LEGEND_TIPS["band"].format(w=_n(noise)), "band", f"±{_n(noise)}-point band"))
-    keys.append((LEGEND_TIPS["interval"], "interval", "95% interval"))
+        keys.append((fmt.band_tip(noise), "band", fmt.band_label(noise)))
+    keys.append((fmt.interval_tip(), "interval", "95% interval"))
     legend, lx, ly = [], 4.0, 14.0
     for tip, swatch, text in keys:
         w = 20 + _BC_LEGEND_CHAR_W * len(text)
@@ -788,7 +898,7 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
     bands = []
     if has_band:
         for c in controls:
-            lo, hi = x(c["pct"] - noise), x(c["pct"] + noise)
+            lo, hi = x(fmt.clip(c["pct"] - noise)), x(fmt.clip(c["pct"] + noise))
             ci = rows.index(c)
             y_top, y_bot = (top, bottom) if len(controls) == 1 else (ys[ci], ys[ci] + _BC_ROW)
             bands.append(f'<rect class="band" x="{_n(lo)}" y="{_n(y_top)}" width="{_n(hi - lo)}" height="{_n(y_bot - y_top)}"/>')
@@ -801,22 +911,23 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
         d = f"M{_n(lo)} {_n(cy)}H{_n(hi)}M{_n(lo)} {_n(cy - 4)}V{_n(cy + 4)}M{_n(hi)} {_n(cy - 4)}V{_n(cy + 4)}"
         whisker = f'<g class="iv"><path class="halo" d="{d}"/><path class="wh" d="{d}"/></g>'
         vx = max(x(r["pct"]), hi) + 7
-        value = f'<text class="val" x="{_n(vx)}" y="{_n(cy + 4)}">{_pct(r["pct"])}</text>'
+        value = f'<text class="val" x="{_n(vx)}" y="{_n(cy + 4)}">{show(r["pct"])}</text>'
         shown = _rc_short(r["name"])
         name = f'<text x="{_n(x0 - 8)}" y="{_n(cy + 4)}" text-anchor="end">{html.escape(shown)}</text>'
         # The hover tip is brief: what the edit was, then the count and interval
         # (the name and rate are already on screen beside it).
-        counts = f'{r["k"]} of {r["n"]}; 95% interval {_rc_value(r["lo"])}–{_rc_value(r["hi"])}%'
+        size = f'{r["k"]} of {r["n"]}' if fmt.is_rate else f'n {r["n"]}, SD {fmt.num(r["sd"])}'
+        counts = f'{size}; 95% interval {iv(r["lo"], r["hi"])}'
         tip = f'{r["about"]}; {counts}' if r.get("about") else counts
         hit = f'<rect class="hit" x="0" y="{_n(ry)}" width="{_n(_BC_FIG_W)}" height="{_BC_ROW}" rx="3"/>'
         groups.append(f'<g class="row tipped" tabindex="0"><title>{html.escape(tip)}</title>{hit}{bar}{whisker}{value}{name}</g>')
-        spoken.append(f'{r["name"]}: {_pct(r["pct"])} ({counts})')
+        spoken.append(f'{r["name"]}: {show(r["pct"])} ({counts})')
 
-    # --- rate axis: the baseline, ticks every 20 points, the label
+    # --- value axis: the baseline, ticks (every 20 points for a rate), the label
     ticks = "".join(
         f'<line x1="{_n(x(p))}" x2="{_n(x(p))}" y1="{_n(bottom)}" y2="{_n(bottom + 4)}"/>'
-        f'<text x="{_n(x(p))}" y="{_n(bottom + 17)}" text-anchor="middle">{p}</text>'
-        for p in range(0, 101, 20)
+        f'<text x="{_n(x(p))}" y="{_n(bottom + 17)}" text-anchor="middle">{p if fmt.is_rate else fmt.tick(p)}</text>'
+        for p in xticks_at
     )
     axis = (
         f'<g class="axis"><line x1="{_n(x0)}" x2="{_n(x0)}" y1="{_n(top)}" y2="{_n(bottom)}"/>'

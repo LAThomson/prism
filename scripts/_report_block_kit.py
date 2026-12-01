@@ -16,7 +16,7 @@ import html
 import re
 from dataclasses import dataclass, field
 
-from _report_data import CELL_SEP, Condition, Rate, ReportDataError, RunData
+from _report_data import CELL_SEP, Condition, Mean, Rate, ReportDataError, RunData
 
 # At most this many characters of context either side of a highlighted phrase,
 # trimmed to whole sentences: the approved mock-up's quotes are the phrase's
@@ -515,12 +515,12 @@ class _Figures:
     """One edited condition's figures: its check, its rate and its control's."""
 
     check: str | None  # "passed" / "failed" / "none" (no check run) / None when only rates are known
-    control: Rate
-    edited: Rate
+    control: Rate | Mean  # a Mean when the measure is an average (see RunData.info)
+    edited: Rate | Mean
     reason: str | None = None
     note: str = ""
     kappa: float | None = None
-    measure: str | None = None  # the measure both rates are on; None for transcribed figures
+    measure: str | None = None  # the measure both values are on; None for transcribed figures (rates)
 
 
 def _control_for(run: RunData, cond: Condition) -> Condition | None:

@@ -11,17 +11,19 @@ designed set of arms:
   series the second's. Parallel lines mean the edits add up; lines that
   converge, diverge or cross mean one edit's effect depends on the other.
 
-The y axis always runs 0-100%, so a slope's size is honest. Series are told
-apart by colour and named at their right ends as well as in the legend. A
-point whose edit's check failed is drawn hollow, as weaker evidence.
+The y axis always runs 0-100% for a rate, so a slope's size is honest; an
+average's runs over its bounds, else over a padded range covering every
+point. Series are told apart by colour and named at their right ends as well
+as in the legend. A point whose edit's check failed is drawn hollow, as
+weaker evidence.
 """
 
 from __future__ import annotations
 
 from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, Key, Linear, cut, esc, figure, hit, label, legend, marker, nice_ticks, num,
-    pct, role_key, text_w, tipped, vwhisker, wilson, wrap, y_axis,
+    FIG_W, LEGEND_ROW, RATE_FMT, Key, Linear, MeasureFmt, cut, esc, figure, hit, label, legend, marker,
+    measure_fmt, nice_ticks, num, pct, role_key, text_w, tipped, vwhisker, wilson, wrap, y_axis,
 )  # fmt: skip
 from _report_svg import LEGEND_TIPS
 
@@ -118,18 +120,21 @@ def render(block, run) -> str:
         if c not in rates or not rates[c].n:
             raise ReportDataError(f"{c} has no rate on '{measure}': mark its cell '-' or pick a measure it was rated on")
     names = shown_names(run, list(dict.fromkeys(cids)))
+    fmt = measure_fmt(run, measure)
+    # A rate's point carries its count and total; an average's its Mean.
+    value = (lambda c: {"k": rates[c].k, "n": rates[c].n}) if fmt.is_rate else (lambda c: {"mean": rates[c]})
     rows = [
         {
             "name": series[i] if series else None,
             "points": [
                 None if c == "-" else
-                {"k": rates[c].k, "n": rates[c].n, "kind": role_of(run, c), "about": cond_about(c), "cond": names[c]}
+                {**value(c), "kind": role_of(run, c), "about": cond_about(c), "cond": names[c]}
                 for c in row
             ],
         }
         for i, row in enumerate(grid)
     ]  # fmt: skip
-    svg = lines_svg(rows, levels, measure_label(measure), block.attrs.get("x-title") or None, alt)
+    svg = lines_svg(rows, levels, measure_label(measure), block.attrs.get("x-title") or None, alt, fmt=fmt)
     return figure_html(svg, title)
 
 
@@ -319,7 +324,38 @@ _ROLE_NOTE = {
 }
 
 
-def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str | None, title: str) -> str:
+def _point(cell: dict, fmt: MeasureFmt) -> tuple[float, float, float, str, str]:
+    """One point's value, interval and texts, for a rate or an average.
+
+    Parameters
+    ----------
+    cell : dict
+        A rate's ``{"k", "n", …}`` or an average's ``{"mean": Mean, …}``.
+    fmt : MeasureFmt
+        The measure's format.
+
+    Returns
+    -------
+    tuple[float, float, float, str, str]
+        ``(value, low, high, label, detail)``: the value and its 95% interval
+        (percent, or the average's units clipped to its bounds), the label
+        drawn beside the point, and the detail its tip adds, e.g. ``"52%"``
+        and ``"52% (104 of 200; 95% interval 45–59%)"``, or ``"0.383"`` and
+        ``"0.383 (n 40, SD 0.045; 95% interval 0.369–0.397)"``.
+    """
+    if "k" in cell:
+        k, n = cell["k"], cell["n"]
+        lo, hi = (100 * v for v in wilson(k, n))
+        text = rate_text(k, n)
+        return 100 * k / n, lo, hi, text, f"{text} ({k} of {n}; 95% interval {pct(lo, unit=False)}–{pct(hi)})"
+    m = cell["mean"]
+    lo, hi = (fmt.clip(v) for v in m.ci95)
+    text = fmt.num(m.mean)
+    return m.mean, lo, hi, text, f"{text} (n {m.n}, SD {fmt.num(m.sd)}; 95% interval {fmt.num(lo)}–{fmt.num(hi)})"
+
+
+def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str | None, title: str,
+              fmt: MeasureFmt = RATE_FMT) -> str:  # fmt: skip
     """Draw the lines figure.
 
     Parameters
@@ -329,15 +365,20 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
         with a cell per level, None where it was not run, else ``{"k": int,
         "n": int, "kind": role, "about": str or None, "cond": str}`` (its
         count, total, role, the writer's note on the edit, and the
-        condition's display name).
+        condition's display name). An average's cell has ``"mean": Mean``
+        in place of ``k`` and ``n``.
     levels : list[str]
         The x positions' names, in order.
     measure : str
-        The measure's display name; the y title is "<measure> (%)".
+        The measure's display name; the y title is "<measure> (%)", or the
+        average's unit in brackets.
     x_title : str or None
         A title under the level names.
     title : str
         Accessible name.
+    fmt : MeasureFmt
+        The measure's format. A rate's axis runs 0-100%; an average's over
+        its bounds, else over a padded range covering every point and interval.
 
     Returns
     -------
@@ -359,7 +400,7 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
     # --- legend: one key per series (several series), else the roles drawn; hollow points; the interval
     if multi:
         keys = [
-            Key(f"line{i + 1}", cut(s["name"], 200, 11.5), f"{s['name']}: its rate at each level, joined by a line")
+            Key(f"line{i + 1}", cut(s["name"], 200, 11.5), f"{s['name']}: its {'rate' if fmt.is_rate else 'average'} at each level, joined by a line")
             for i, s in enumerate(series)
         ]
         if fails:
@@ -367,12 +408,19 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
     else:
         kinds = [k for k in ("control", "pass", "fail", "nocheck", "norecord") if any(p and p["kind"] == k for p in series[0]["points"])]
         keys = [role_key(k) for k in kinds]
-    keys.append(role_key("interval"))
+    keys.append(role_key("interval", fmt=fmt))
+
+    # --- the value axis: 0-100% for a rate, else covering every point and interval
+    if fmt.is_rate:
+        lo_d, hi_d, yticks = 0.0, 100.0, nice_ticks(0, 100, 5)
+    else:
+        seen = [v for s in series for c in s["points"] if c for v in _point(c, fmt)[:3]]
+        lo_d, hi_d, yticks = fmt.axis(seen, target=5)
 
     # --- horizontal layout: tick labels, the plot, then room for the series'
     # names. Few levels make a narrower plot rather than a stretched one, and
     # the whole figure is then centred on the canvas.
-    tick_w = text_w("100", 11) + 10
+    tick_w = (text_w("100", 11) if fmt.is_rate else max(text_w(fmt.tick(t), 11) for t in yticks)) + 10
     labels = []
     if multi:
         labels = [wrap(s["name"], _LABEL_MAX, 11.5, lines=2) for s in series]
@@ -391,15 +439,15 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
     ytitle_y = 14 + lgd_h - LEGEND_ROW + 26
     top = ytitle_y + 12
     bottom = top + _PLOT_H
-    sc = Linear(0, 100, bottom, top)
+    sc = Linear(lo_d, hi_d, bottom, top)
     level_lines = [wrap(t, step - 10, 12, lines=2) for t in levels]
     n_lines = max(len(ls) for ls in level_lines)
     names_end = bottom + 18 + _LINE_H * (n_lines - 1)
 
     body = [lgd]
-    body.append(label(f"{measure} (%)", left, ytitle_y, FIG_W - 8 - left, anchor="start", size=11.5, cls="axlab"))
+    body.append(label(fmt.axis_title(measure), left, ytitle_y, FIG_W - 8 - left, anchor="start", size=11.5, cls="axlab"))
     body.append(f'<rect class="panel" x="{num(x0)}" y="{num(top)}" width="{num(x1 - x0)}" height="{num(bottom - top)}"/>')
-    body.append(y_axis(sc, x0, nice_ticks(0, 100, 5), grid=(x0 + 1, x1 - 1)))
+    body.append(y_axis(sc, x0, yticks, fmt=fmt.tick, grid=(x0 + 1, x1 - 1)))
 
     # --- the level names under the plot, with a tick at each level
     ticks = "".join(f'<line x1="{num(x)}" x2="{num(x)}" y1="{num(bottom)}" y2="{num(bottom + 4)}"/>' for x in xs)
@@ -423,8 +471,8 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
         for j, cell in enumerate(s["points"]):
             if cell is None:
                 continue
-            lo, hi = (100 * v for v in wilson(cell["k"], cell["n"]))
-            pts.append((si, j, xs[j] + dx, sc(100 * cell["k"] / cell["n"]), sc(hi), sc(lo), cell))
+            v, lo, hi, _, _ = _point(cell, fmt)
+            pts.append((si, j, xs[j] + dx, sc(v), sc(hi), sc(lo), cell))
 
     # --- the lines: one path per run of consecutive cells, so a missing cell leaves a gap
     segments, paths = [], []
@@ -468,7 +516,7 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
         obstacles.append((x - 5.5, y - 5.5, x + 5.5, y + 5.5))
         obstacles.append((x - 4.5, yt - 1, x + 4.5, yb + 1))
     vals = place_values(
-        [{"x": x, "y": y, "top": yt, "bot": yb, "text": rate_text(c["k"], c["n"]), "level": j} for _, j, x, y, yt, yb, c in pts],
+        [{"x": x, "y": y, "top": yt, "bot": yb, "text": _point(c, fmt)[3], "level": j} for _, j, x, y, yt, yb, c in pts],
         obstacles, segments, (x0 + 1, top + 1, x1 - 1, bottom - 1),
     )  # fmt: skip
 
@@ -483,14 +531,14 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
             mk = f'<circle class="{cls}" cx="{num(x)}" cy="{num(y)}" r="4"/>'
         else:
             mk = marker(c["kind"], x, y, 4.5)
-        lo, hi = (100 * v for v in wilson(c["k"], c["n"]))
+        _, _, _, text, detail = _point(c, fmt)
         where = " · ".join(t for t in (series[si]["name"], levels[j]) if t)
-        tip = f"{where}: {rate_text(c['k'], c['n'])} ({c['k']} of {c['n']}; 95% interval {pct(lo, unit=False)}–{pct(hi)})"
+        tip = f"{where}: {detail}"
         tip += "".join(f"; {t}" for t in (c["cond"] if c["cond"] not in (series[si]["name"], levels[j]) else "", _ROLE_NOTE.get(c["kind"]), c.get("about")) if t)
         val = ""
         if vals is not None and n in vals:
             vx, vb, anchor = vals[n]
-            val = f'<text class="val" x="{num(vx)}" y="{num(vb)}" text-anchor="{anchor}">{rate_text(c["k"], c["n"])}</text>'
+            val = f'<text class="val" x="{num(vx)}" y="{num(vb)}" text-anchor="{anchor}">{text}</text>'
         box = hit(x - hit_w / 2, min(yt, y - 8), hit_w, max(yb, y + 8) - min(yt, y - 8))
         marks.append(tipped(tip, box + mk + val))
         spoken.append(tip)
@@ -560,4 +608,20 @@ def gallery_cases() -> list[tuple[str, str, str]]:
         ("lines: 0% and 100%", "points on the floor and ceiling, n of 3 and 40, a hollow point", lines_svg(extremes, ["A", "B", "C", "D"], "Sandbagging", None, "Extremes")),
         ("lines: failed check", "a hollow point where the edit's check failed", lines_svg(failed, ["Unmodified prompt", "Says it is real"], "Sandbagging", None, "Failed")),
         ("lines: widest", "3 series × 6 levels, the most the kind allows", lines_svg(six, ["L0", "L1", "L2", "L3", "L4", "L5"], "Sandbagging", "Level", "Six")),
+        ("lines: an unbounded average", "2×2 on reviews per episode: a padded axis in its units, no %",
+         lines_svg(_reviews_series(), ["Absent", "Present"], "Reviews", "Reward named", "Reviews",
+                   fmt=MeasureFmt("mean", "reviews per episode", None, 1))),
+    ]
+
+
+def _reviews_series() -> list[dict]:
+    """Two series on an unbounded average (reviews per episode), for the gallery."""
+    from _report_data import Mean
+
+    def cell(m, sd, n, kind="pass", cond=""):
+        return {"mean": Mean(m, sd, n), "kind": kind, "about": None, "cond": cond}
+
+    return [
+        {"name": "Without the ask", "points": [cell(3.2, 1.9, 100, "control", "Unmodified"), cell(4.1, 2.0, 100)]},
+        {"name": "With the ask", "points": [cell(5.8, 2.4, 100), cell(9.6, 3.1, 60)]},
     ]

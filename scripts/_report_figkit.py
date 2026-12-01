@@ -251,6 +251,337 @@ def signed(d: float) -> str:
     return ("+" if d > 0 else "−") + s
 
 
+# --- measures: how a rate or an average is written and scaled ---------------------
+
+
+def _decimals(sd: float) -> int:
+    """Decimals that show an average to about a tenth of its episode SD.
+
+    Mirrors ``noise_band._num_format``, so the page and the lead's log write
+    an average the same way.
+
+    Parameters
+    ----------
+    sd : float
+        The pooled episode SD; 0 when the episodes show no spread.
+
+    Returns
+    -------
+    int
+        e.g. ``3`` for SD 0.045 (0.383), ``1`` for SD 4 (12.3), ``2`` for SD 0.
+    """
+    return max(0, 1 - math.floor(math.log10(sd))) if sd > 0 else 2
+
+
+@dataclass(frozen=True)
+class MeasureFmt:
+    """How one measure's values are written and placed on an axis.
+
+    A rate is in percent, 0-100; an average is in its own units, written to
+    a fixed number of decimals (about a tenth of its pooled episode SD) and
+    never with "%". Callers keep their own rate formatting (it differs by
+    figure) and pass it in, so a rate is drawn exactly as before.
+
+    Parameters
+    ----------
+    kind : str
+        ``"rate"`` or ``"mean"``.
+    unit : str or None
+        An average's unit label ("score", "reviews per episode").
+    bounds : tuple[float, float] or None
+        An average's floor and ceiling, if it has them.
+    decimals : int
+        An average's decimals.
+    """
+
+    kind: str = "rate"
+    unit: str | None = None
+    bounds: tuple[float, float] | None = None
+    decimals: int = 2
+
+    @property
+    def is_rate(self) -> bool:
+        """Whether the measure is a rate (in percent)."""
+        return self.kind == "rate"
+
+    @property
+    def limits(self) -> tuple[float, float] | None:
+        """The floor and ceiling values can't pass: 0-100 for a rate, an average's bounds."""
+        return (0.0, 100.0) if self.is_rate else self.bounds
+
+    def num(self, x: float) -> str:
+        """An average's value at the measure's precision, true minus sign, e.g. ``0.383``, ``−1.2``.
+
+        Parameters
+        ----------
+        x : float
+            Value in the measure's units.
+
+        Returns
+        -------
+        str
+            The number; never "−0.000".
+        """
+        s = f"{x:.{self.decimals}f}"
+        if float(s) == 0:
+            s = s.lstrip("-")
+        return s.replace("-", "−")
+
+    def show(self, x: float, rate=None) -> str:
+        """A value as the page writes it.
+
+        Parameters
+        ----------
+        x : float
+            A rate in percent, or an average in its units.
+        rate : callable or None
+            The caller's rate formatter (percent -> text); default the kit's `pct`.
+
+        Returns
+        -------
+        str
+            e.g. ``52%`` for a rate, ``0.383`` for an average.
+        """
+        if self.is_rate:
+            return (rate or pct)(x)
+        return self.num(x)
+
+    def diff(self, d: float, rate=None) -> str:
+        """A difference with its sign, e.g. ``+12`` points or ``+0.044``.
+
+        Parameters
+        ----------
+        d : float
+            Difference in points (a rate) or the measure's units.
+        rate : callable or None
+            The caller's formatter for a rate difference; default the kit's `signed`.
+
+        Returns
+        -------
+        str
+            Signed text with a true minus sign; ``0`` for no difference.
+        """
+        if self.is_rate:
+            return (rate or signed)(d)
+        s = self.num(abs(d))
+        if float(s) == 0:
+            return "0"
+        return ("+" if d > 0 else "−") + s
+
+    def clip(self, x: float) -> float:
+        """A value (an interval end, a band edge) kept within the measure's limits."""
+        lim = self.limits
+        return x if lim is None else max(lim[0], min(lim[1], x))
+
+    def unit_text(self) -> str:
+        """What follows a value's number in words: "points" for a rate, else the unit (may be "")."""
+        return "points" if self.is_rate else (self.unit or "")
+
+    def axis_title(self, desc: str) -> str:
+        """An axis title naming the measure and its unit: ``Readers (%)``, ``Score (score)``.
+
+        Parameters
+        ----------
+        desc : str
+            The measure's name or description.
+
+        Returns
+        -------
+        str
+            ``desc`` and its unit in brackets; an average without a unit has none.
+        """
+        if self.is_rate:
+            return f"{desc} (%)"
+        return f"{desc} ({self.unit})" if self.unit else desc
+
+    def band_label(self, half: float) -> str:
+        """A legend's name for the noise band: ``±16.5-point band``, ``±0.016 band``."""
+        if self.is_rate:
+            return f"±{num(half)}-point band"
+        return f"±{self.num(half)} band"
+
+    def band_tip(self, half: float) -> str:
+        """The noise band's hover tip, with its half-width in the measure's units."""
+        if self.is_rate:
+            return LEGEND_TIPS["band"].format(w=num(half))
+        w = f"{self.num(half)} {self.unit}" if self.unit else self.num(half)
+        return LEGEND_TIPS["band"].replace("±{w} points", "±" + w)
+
+    def interval_tip(self) -> str:
+        """The 95% interval's hover tip: the plausible range for the true rate, or average."""
+        return LEGEND_TIPS["interval"] if self.is_rate else LEGEND_TIPS["interval"].replace("true rate", "true average")
+
+    def tick(self, v: float) -> str:
+        """Tick text: the kit's `tick_text` for a rate; an average's ticks as few decimals as they need.
+
+        Parameters
+        ----------
+        v : float
+            Tick value.
+
+        Returns
+        -------
+        str
+            e.g. ``0.385`` (a tick between 0.38 and 0.39), ``12``.
+        """
+        if self.is_rate:
+            return tick_text(v)
+        d = next((d for d in range(9) if abs(round(v, d) - v) < 1e-9), 9)
+        s = f"{v:.{d}f}"
+        return (s.lstrip("-") if float(s) == 0 else s).replace("-", "−")
+
+    def axis(self, values: list[float], target: int = 5, zero: bool = False) -> tuple[float, float, list[float]]:
+        """An axis domain and its ticks for the values a figure draws.
+
+        A rate runs 0-100. An average with bounds runs over its bounds;
+        without, over a padded range covering every value given (marks,
+        interval ends, band edges), widened to nice tick values.
+
+        Parameters
+        ----------
+        values : list[float]
+            Every value the axis must show.
+        target : int
+            Roughly how many ticks.
+        zero : bool
+            Start an unbounded average's axis at zero (or end it there, when
+            every value is negative), as bars measured from zero need.
+
+        Returns
+        -------
+        tuple[float, float, list[float]]
+            ``(low, high, ticks)``, e.g. ``(0, 1, [0, 0.2, …, 1])`` for a score
+            out of one, ``(0.3, 0.5, [0.3, 0.35, …])`` for an unbounded one.
+        """
+        lim = self.limits
+        if lim is not None:
+            lo, hi = lim
+            ticks = [t for t in nice_ticks(lo, hi, target) if lo - 1e-9 <= t <= hi + 1e-9]
+            return lo, hi, ticks
+        vals = [v for v in values if math.isfinite(v)] or [0.0]
+        if zero:
+            vals.append(0.0)
+        lo, hi = min(vals), max(vals)
+        # A little air either side; a single value gets room of its own.
+        span = hi - lo or max(abs(hi) * 0.1, 10.0 ** -self.decimals * 5)
+        ticks = nice_ticks(lo - 0.08 * span, hi + 0.08 * span, target)
+        # No air past zero for bars that start there (nice ticks always include it).
+        if zero and lo >= 0:
+            ticks = [t for t in ticks if t >= 0]
+        elif zero and hi <= 0:
+            ticks = [t for t in ticks if t <= 0]
+        return ticks[0], ticks[-1], ticks
+
+
+def few_ticks(ticks: list[float], most: int = 5) -> list[float]:
+    """Thin a tick list for a small axis: every tick up to ``most``, else every other one.
+
+    Parameters
+    ----------
+    ticks : list[float]
+        Evenly spaced ticks, low to high.
+    most : int
+        Most ticks the axis has room for.
+
+    Returns
+    -------
+    list[float]
+        e.g. ``[0, 10, 20, 30]`` unchanged, ``[0, 2, 4, 6, 8, 10, 12]`` as
+        ``[0, 4, 8, 12]``; always the two ends when thinned from an odd count.
+    """
+    while len(ticks) > most:
+        ticks = ticks[::2]
+    return ticks
+
+
+RATE_FMT = MeasureFmt()
+
+
+def measure_fmt(run, measure: str | None) -> MeasureFmt:
+    """How a run's measure is written: a rate, or an average at its own precision.
+
+    The precision is about a tenth of the measure's pooled episode SD over
+    its unmodified runs (over every run when none has two episodes), so one
+    measure is written the same way everywhere on the page.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    measure : str or None
+        A measure key; None (a transcribed claim) is a rate.
+
+    Returns
+    -------
+    MeasureFmt
+        `RATE_FMT` for a rate.
+    """
+    from _report_data import Mean, is_edit
+
+    if measure is None or run.info(measure).kind != "mean":
+        return RATE_FMT
+    info = run.info(measure)
+    means = [(c, m) for c, m in run.rates.get(measure, {}).items() if isinstance(m, Mean) and m.n >= 2]
+    unmodified = [m for c, m in means if c in run.conditions and not is_edit(run.conditions[c])]
+    pool = unmodified or [m for _, m in means]
+    dof = sum(m.n - 1 for m in pool)
+    sd = math.sqrt(sum((m.n - 1) * m.sd**2 for m in pool) / dof) if dof else 0.0
+    return MeasureFmt("mean", info.unit, info.bounds, _decimals(sd))
+
+
+def value_diff(a, b) -> tuple[float, float, float]:
+    """Difference of two measurements (first minus second) with its 95% interval.
+
+    Parameters
+    ----------
+    a, b : Rate or Mean
+        The edit's and the comparator's measurement, both of one kind.
+
+    Returns
+    -------
+    tuple[float, float, float]
+        ``(difference, lower, upper)``: in points for rates (Newcombe's
+        interval, `diff_ci`), in the measure's units for averages (Welch's
+        t interval, `mean_diff_ci`).
+    """
+    from _report_data import Mean
+
+    if isinstance(a, Mean):
+        return mean_diff_ci(a, b)
+    return diff_ci(a.k, a.n, b.k, b.n)
+
+
+def mean_diff_ci(a, b) -> tuple[float, float, float]:
+    """Difference of two averages (first minus second) with Welch's 95% t interval.
+
+    Sampling noise only, like the rates' Newcombe interval: Welch rather
+    than a pooled t because an edit can change the episodes' spread too.
+
+    Parameters
+    ----------
+    a, b : Mean
+        The edit's and the comparator's averages.
+
+    Returns
+    -------
+    tuple[float, float, float]
+        ``(difference, lower, upper)`` in the measure's units; the interval
+        collapses to the difference when neither average has spread (or two
+        episodes) to estimate it from.
+    """
+    from _report_data import t975
+
+    d = a.mean - b.mean
+    # A side with fewer than two episodes has no SD to estimate, so it adds no variance.
+    parts = [(m.sd**2 / m.n, m.n - 1) for m in (a, b) if m.n >= 2]
+    var = sum(v for v, _ in parts)
+    if var <= 0:
+        return d, d, d
+    df = var**2 / sum(v**2 / k for v, k in parts if v > 0)
+    half = t975(max(1, math.floor(df))) * math.sqrt(var)
+    return d, d - half, d + half
+
+
 # --- statistics ------------------------------------------------------------------
 
 _Z = 1.959963984540054
@@ -560,7 +891,7 @@ class Key:
     tip: str
 
 
-def role_key(kind: str, noise: float | None = None) -> Key:
+def role_key(kind: str, noise: float | None = None, fmt: MeasureFmt = RATE_FMT) -> Key:
     """The standard legend entry for a condition role, the noise band or the interval.
 
     Parameters
@@ -569,6 +900,9 @@ def role_key(kind: str, noise: float | None = None) -> Key:
         A role from `ROLES`, ``band`` or ``interval``.
     noise : float or None
         The band's half-width (for ``band``).
+    fmt : MeasureFmt
+        The measure's format: the band's width and the interval's wording
+        follow it (points for a rate, the unit for an average).
 
     Returns
     -------
@@ -576,9 +910,9 @@ def role_key(kind: str, noise: float | None = None) -> Key:
         With the same wording as the round chart's legend.
     """
     if kind == "band":
-        return Key("band", f"±{num(noise or 0)}-point band", LEGEND_TIPS["band"].format(w=num(noise or 0)))
+        return Key("band", fmt.band_label(noise or 0), fmt.band_tip(noise or 0))
     if kind == "interval":
-        return Key("interval", "95% interval", LEGEND_TIPS["interval"])
+        return Key("interval", "95% interval", fmt.interval_tip())
     return Key(kind, _RC_LEGEND[kind], LEGEND_TIPS[kind])
 
 

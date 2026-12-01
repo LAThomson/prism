@@ -81,9 +81,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import launch_subagent  # noqa: E402
 from _report_blocks import FillResult, fill, parse_page_source  # noqa: E402
 from _report_checks import check  # noqa: E402
-from _report_data import ReportDataError, RunData, load_run, round_folders  # noqa: E402
+from _report_data import CELL_SEP, Mean, ReportDataError, RunData, load_run, round_folders  # noqa: E402
 from _report_episodes import _samples as _episode_samples  # noqa: E402
 from _report_episodes import episodes  # noqa: E402
+from _report_figkit import measure_fmt  # noqa: E402
 from _report_line_edit import _same_warnings, apply_edits, opening_view, parse_edits  # noqa: E402
 from _report_logs import dump_all  # noqa: E402
 from _report_page import assemble  # noqa: E402
@@ -433,13 +434,64 @@ def _episode_summary(run: RunData, cid: str) -> dict:
     }
 
 
+def _digest_value(run: RunData, measure: str, value) -> dict:
+    """One condition's rate or average on one measure, as the digest gives it.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    measure : str
+        The measure.
+    value : Rate or Mean
+        Its value for one condition.
+
+    Returns
+    -------
+    dict
+        A rate: ``{"k", "n", "pct", "wilson95"}``. An average, in its own
+        units at the precision the page writes it: ``{"mean", "sd", "n",
+        "interval95"}`` (Student-t, clipped to the measure's bounds), e.g.
+        ``{"mean": 0.383, "sd": 0.045, "n": 40, "interval95": [0.369, 0.397]}``.
+    """
+    if not isinstance(value, Mean):
+        return {"k": value.k, "n": value.n, "pct": value.pct, "wilson95": [round(x, 1) for x in value.wilson95]}
+    fmt = measure_fmt(run, measure)
+    num = lambda x: round(x, fmt.decimals)  # noqa: E731
+    return {"mean": num(value.mean), "sd": num(value.sd), "n": value.n,
+            "interval95": [num(fmt.clip(x)) for x in value.ci95]}  # fmt: skip
+
+
+def _digest_band(run: RunData, measure: str | None, band: float | None) -> float | None:
+    """A noise band's half-width as the digest gives it.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    measure : str or None
+        The band's measure.
+    band : float or None
+        Its half-width.
+
+    Returns
+    -------
+    float or None
+        Points for a rate (already rounded on loading); an average's own
+        units at the precision the page writes it.
+    """
+    fmt = measure_fmt(run, measure)
+    return band if band is None or fmt.is_rate else round(band, fmt.decimals)
+
+
 def make_digest(run: RunData, transcripts: Path) -> dict:
     """The de-blinded run facts the Writer and Reader get in their prompts.
 
     Complete enough that neither sub-agent needs the label map or the verdict
     records: real condition ids, names and roles, every rate with its Wilson
-    interval, verdicts, the noise band, cost, and the samples each condition's
-    logs hold (the ids and epochs a ``sample=`` attribute may name).
+    interval (every average with its SD, n and interval, and which measures
+    are averages), verdicts, the noise band, cost, and the samples each
+    condition's logs hold (the ids and epochs a ``sample=`` attribute may name).
 
     Parameters
     ----------
@@ -456,11 +508,7 @@ def make_digest(run: RunData, transcripts: Path) -> dict:
     # --- conditions, with their rates, verdict and samples
     conditions = []
     for cid, cond in run.conditions.items():
-        rates = {
-            m: {"k": r.k, "n": r.n, "pct": r.pct, "wilson95": [round(x, 1) for x in r.wilson95]}
-            for m, by_cid in run.rates.items()
-            if (r := by_cid.get(cid)) is not None
-        }
+        rates = {m: _digest_value(run, m, r) for m, by_cid in run.rates.items() if (r := by_cid.get(cid)) is not None}
         v = run.verdicts.get(cid)
         ids, epochs, uneven = _samples_of(cond.log_paths)
         entry = {
@@ -505,9 +553,15 @@ def make_digest(run: RunData, transcripts: Path) -> dict:
         "models": run.models,
         "has_records": run.has_records,
         "primary_measure": run.primary_measure,
-        "noise_points": run.noise,
-        "noise_points_by_measure": run.noise_by_measure,
+        # An average's band is in its own units (not points), at its precision.
+        "noise_points": _digest_band(run, run.primary_measure, run.noise),
+        "noise_points_by_measure": {k: _digest_band(run, k.partition(CELL_SEP)[0], b) for k, b in run.noise_by_measure.items()},
         "measures": run.measure_text,
+        # Measures that are averages, shown in their own units rather than percent.
+        "averages": {
+            m: {"unit": i.unit, "bounds": list(i.bounds) if i.bounds else None}
+            for m, i in run.measure_info.items() if i.kind == "mean"
+        },
         "conditions": conditions,
         "rounds": [{"round": r.index, "folder": r.tag, "summary": r.summary, "conditions": r.cids} for r in run.rounds],
         "cost": cost,

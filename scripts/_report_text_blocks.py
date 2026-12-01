@@ -28,7 +28,8 @@ from _report_block_kit import (
     model_label,
     noise_for,
 )
-from _report_data import Condition, Rate, ReportDataError, RunData, is_edit
+from _report_data import Condition, Mean, Rate, ReportDataError, RunData, is_edit
+from _report_figkit import measure_fmt
 from _report_logs import GRADE_WORDS, get_sample
 
 # --- quoting code ------------------------------------------------------------
@@ -271,12 +272,13 @@ def _read_base_file(run: RunData, file: str) -> str:
 
 
 def render_v(block: Block, run: RunData) -> str:
-    """A named run value: rate, count, noise, n, kappa or cost.
+    """A named run value: rate, count, average, SD, noise, n, kappa or cost.
 
     Parameters
     ----------
     block : Block
-        ``<v k="rate|k|n|kappa" cond="..." [measure="..."]/>``,
+        ``<v k="rate|k|n|kappa" cond="..." [measure="..."]/>`` for a rate,
+        ``<v k="mean|sd|n" cond="..." [measure="..."]/>`` for an average,
         ``<v k="noise" [measure="..."]/>`` or ``<v k="cost"/>``. Without
         ``measure``, a condition's figure is on the measure ``_value_measure``
         picks, and the noise band is the enclosing claim's measure's, else
@@ -288,7 +290,9 @@ def render_v(block: Block, run: RunData) -> str:
     -------
     str
         The formatted figure, e.g. ``5.3%``, ``2`` (episodes counted),
-        ``15.0 points``, ``38``, ``0.90``, ``$1.50``.
+        ``15.0 points``, ``38``, ``0.90``, ``$1.50``; for an average
+        ``0.383`` (mean or SD, at the measure's precision) and a noise band
+        in its units, ``0.016 score``.
     """
     (k,) = _need(block, "k")
     if k == "noise":
@@ -302,13 +306,17 @@ def render_v(block: Block, run: RunData) -> str:
         if band is None:
             where = f" for measure '{measure}'" if measure else ""
             raise ReportDataError(f"the run has no noise band{where} (no unmodified run has this measure)")
-        return f"{band:.1f} points"
+        fmt = measure_fmt(run, measure)
+        if fmt.is_rate:
+            return f"{band:.1f} points"
+        # An average's band is in its own units, named when it has one.
+        return " ".join(t for t in (fmt.num(band), fmt.unit or "") if t)
     if k == "cost":
         total = run.spend.get("total_cost_usd")
         if total is None:
             raise ReportDataError("the run has no spend data")
         return f"${total:.2f}"
-    if k not in ("rate", "k", "n", "kappa"):
+    if k not in ("rate", "k", "n", "kappa", "mean", "sd"):
         raise ReportDataError(f"unknown value kind '{k}'")
     (cid,) = _need(block, "cond")
     _condition(run, cid)
@@ -328,6 +336,14 @@ def render_v(block: Block, run: RunData) -> str:
         rate = _transcribed_rate(run, cid)
     if rate is None:
         raise ReportDataError(f"no rate for {cid} on measure '{measure}'")
+    # A rate gives rate, k and n; an average mean, sd and n, in its own units.
+    if isinstance(rate, Mean):
+        if k not in ("mean", "sd", "n"):
+            raise ReportDataError(f"'{measure}' is an average, so it has no {k}: use k=\"mean\", \"sd\" or \"n\"")
+        fmt = measure_fmt(run, measure)
+        return {"mean": fmt.num(rate.mean), "sd": fmt.num(rate.sd), "n": str(rate.n)}[k]
+    if k not in ("rate", "k", "n"):
+        raise ReportDataError(f"'{measure}' is a rate, so it has no {k}: use k=\"rate\", \"k\" or \"n\"")
     return {"rate": f"{rate.pct:.1f}%", "k": str(rate.k), "n": str(rate.n)}[k]
 
 

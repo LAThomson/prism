@@ -40,13 +40,14 @@ def render(block, run) -> str:
     """
     from _report_blocks import (
         _need, chart_conds, chart_measure, cond_about, figure_html, measure_desc, measure_label,
-        role_of, shown_names,
+        rates_only, role_of, shown_names,
     )  # fmt: skip
 
     title, alt = _need(block, "title", "alt")
     x_key, y_key = _need(block, "x", "y")
-    chart_measure(run, x_key)
-    chart_measure(run, y_key)
+    # Both axes are 0-100% scales (with a diagonal and Wilson boxes), so averages are refused.
+    rates_only(run, chart_measure(run, x_key), "scatter")
+    rates_only(run, chart_measure(run, y_key), "scatter")
     if x_key == y_key:
         raise ReportDataError(f"x and y are both '{x_key}': a scatter compares two different measures")
     diagonal = block.attrs.get("diagonal", "no")
