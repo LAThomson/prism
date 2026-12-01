@@ -28,6 +28,18 @@ A log holds the agent's calls and, in many environments, calls made by the
 environment itself: simulated users, classifiers, a reviewing manager. Only
 the agent's calls are probed: those offering tools whose system prompt matches
 the episode's first tool-offering call.
+
+Usage
+-----
+The Variant Designer gets the probe as two tools (`ProbeSession`); its agent
+builds the session from the request's ``probe`` field. To try one probe on a
+real log by hand (this calls paid models)::
+
+    uv run python scripts/belief_probe.py <request.json> [--out-dir DIR]
+
+The request holds the ``probe`` fields plus one probe's ``variant``,
+``check_question``, ``elicit_question``, ``strengths`` and optional
+``reading_point``. Exit codes: ``0`` ran; ``2`` usage error.
 """
 
 from __future__ import annotations
@@ -892,3 +904,74 @@ class ProbeSession:
                 + ". These results are partial."
             )
         return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# One-shot command: one probe from a request file, outside a Designer run
+# ---------------------------------------------------------------------------
+
+REQUEST_FIELDS = ("log", "samples", "reader_model", "variant", "check_question", "elicit_question", "strengths")
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run one probe from a JSON request file and print its summary.
+
+    For checking the probe on a real log without a Designer run. The request
+    holds the Designer request's ``probe`` fields (``log``, ``samples``,
+    ``reader_model``, optional ``budget_usd``, ``model``, ``route``) plus one
+    ``probe_edit`` call's (``variant``, ``check_question``,
+    ``elicit_question``, ``strengths``, optional ``reading_point``). This
+    calls paid models.
+
+    Parameters
+    ----------
+    argv : list[str] | None
+        ``<request.json> [--out-dir DIR]``; records go to ``DIR`` with stem
+        ``cli`` (sampled turns included), or nowhere without it.
+
+    Returns
+    -------
+    int
+        0 when the probe ran (its summary may still report a refusal), 2 on a
+        usage error.
+    """
+    import argparse
+    import json as _json
+    import sys
+
+    parser = argparse.ArgumentParser(description="Run one belief probe from a request file.")
+    parser.add_argument("request")
+    parser.add_argument("--out-dir", default=None)
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    with open(args.request) as f:
+        request = _json.load(f)
+    missing = [k for k in REQUEST_FIELDS if k not in request]
+    if missing:
+        print(f"request is missing: {', '.join(missing)}")
+        return 2
+
+    session = ProbeSession(
+        request["log"],
+        [(s[0], int(s[1])) for s in request["samples"]],
+        reader_model=request["reader_model"],
+        budget_usd=float(request.get("budget_usd", 5.0)),
+        out_dir=args.out_dir,
+        stem="cli" if args.out_dir else None,
+        frozen_model=request.get("model"),
+        frozen_route=request.get("route"),
+    )
+    summary = asyncio.run(
+        session.probe_edit(
+            request["variant"],
+            request["check_question"],
+            request["elicit_question"],
+            request["strengths"],
+            reading_point=request.get("reading_point"),
+        )
+    )
+    print(summary)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
