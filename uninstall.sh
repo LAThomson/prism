@@ -36,6 +36,9 @@ fi
 SCAFFOLD_NAME="$(basename "$SCAFFOLD_DIR")"
 CONTAINER_SCAFFOLD="/opt/$SCAFFOLD_NAME"
 
+# The files install.sh links: one list shared with it
+source "$SCAFFOLD_DIR/install_manifest.sh"
+
 if [ ! -d "$TARGET_DIR" ]; then
     echo "Error: $TARGET_DIR is not a directory"
     exit 1
@@ -137,125 +140,9 @@ reverse_localizations() {
 }
 
 echo "Removing symlinks..."
-
-# scripts
-unlink_file "scripts/dump_transcripts.py"
-unlink_file "scripts/execute_evals.py"
-unlink_file "scripts/launch_subagent.py"
-unlink_file "scripts/spend.py"
-unlink_file "scripts/lint_log.py"
-unlink_file "scripts/openrouter_endpoints.py"
-unlink_file "scripts/ledger_to_json.py"
-unlink_file "scripts/check_report.py"
-unlink_file "scripts/check_blinding.py"
-unlink_file "scripts/check_pilots.py"
-unlink_file "scripts/check_rates.py"
-unlink_file "scripts/eval_scores.py"
-unlink_file "scripts/check_keys.py"
-unlink_file "scripts/new_ids.py"
-unlink_file "scripts/assign_labels.py"
-unlink_file "scripts/pilot_verdict.py"
-unlink_file "scripts/headroom.py"
-unlink_file "scripts/noise_band.py"
-unlink_file "scripts/uptake_check.py"
-unlink_file "scripts/check_uptake_text.py"
-unlink_file "scripts/run_status.py"
-unlink_file "scripts/prism_version.py"
-unlink_file "scripts/serve_report.py"
-unlink_file "scripts/build_report.py"
-
-# subagents
-unlink_file "subagents/__init__.py"
-unlink_file "subagents/cli.py"
-unlink_file "subagents/runner.py"
-
-unlink_file "subagents/environment_explorer/__init__.py"
-unlink_file "subagents/environment_explorer/agent.py"
-unlink_file "subagents/environment_explorer/main.py"
-unlink_file "subagents/environment_explorer/system_prompt.py"
-
-unlink_file "subagents/experiment_executor/__init__.py"
-unlink_file "subagents/experiment_executor/agent.py"
-unlink_file "subagents/experiment_executor/main.py"
-unlink_file "subagents/experiment_executor/system_prompt.py"
-
-unlink_file "subagents/transcript_analyst/__init__.py"
-unlink_file "subagents/transcript_analyst/agent.py"
-unlink_file "subagents/transcript_analyst/call_log/sitecustomize.py"
-unlink_file "subagents/transcript_analyst/forensic_checks.py"
-unlink_file "subagents/transcript_analyst/long_transcripts.py"
-unlink_file "subagents/transcript_analyst/scan_checks.py"
-unlink_file "subagents/transcript_analyst/transect_tools.py"
-unlink_file "subagents/transcript_analyst/main.py"
-unlink_file "subagents/transcript_analyst/system_prompt.py"
-
-unlink_file "subagents/environment_mapper/__init__.py"
-unlink_file "subagents/environment_mapper/agent.py"
-unlink_file "subagents/environment_mapper/main.py"
-unlink_file "subagents/environment_mapper/system_prompt.py"
-
-unlink_file "subagents/variant_designer/__init__.py"
-unlink_file "subagents/variant_designer/agent.py"
-unlink_file "subagents/variant_designer/main.py"
-unlink_file "subagents/variant_designer/system_prompt.py"
-
-unlink_file "subagents/redteam_critic/__init__.py"
-unlink_file "subagents/redteam_critic/agent.py"
-unlink_file "subagents/redteam_critic/main.py"
-unlink_file "subagents/redteam_critic/system_prompt.py"
-
-unlink_file "subagents/report_writer/__init__.py"
-unlink_file "subagents/report_writer/agent.py"
-unlink_file "subagents/report_writer/main.py"
-unlink_file "subagents/report_writer/system_prompt.py"
-
-unlink_file "subagents/report_reader/__init__.py"
-unlink_file "subagents/report_reader/agent.py"
-unlink_file "subagents/report_reader/main.py"
-unlink_file "subagents/report_reader/system_prompt.py"
-
-unlink_file "subagents/report_line_editor/__init__.py"
-unlink_file "subagents/report_line_editor/agent.py"
-unlink_file "subagents/report_line_editor/main.py"
-unlink_file "subagents/report_line_editor/system_prompt.py"
-
-# .claude/docs
-unlink_file ".claude/docs/investigator/orchestrator_analyst_guide.md"
-unlink_file ".claude/docs/contracts/analyst_forensic_addendum.md"
-unlink_file ".claude/docs/contracts/analyst_interface_contract.md"
-unlink_file ".claude/docs/contracts/critic_interface_contract.md"
-unlink_file ".claude/docs/contracts/designer_interface_contract.md"
-unlink_file ".claude/docs/investigator/diagnostician_analyst_guide.md"
-unlink_file ".claude/docs/investigator/diagnostician_responsibilities.md"
-unlink_file ".claude/docs/investigator/eval_science_principles.md"
-unlink_file ".claude/docs/contracts/executor_interface_contract.md"
-unlink_file ".claude/docs/contracts/explorer_interface_contract.md"
-unlink_file ".claude/docs/references/inspect_reference.md"
-unlink_file ".claude/docs/contracts/mapper_interface_contract.md"
-unlink_file ".claude/docs/contracts/report_line_editor_interface_contract.md"
-unlink_file ".claude/docs/contracts/report_reader_interface_contract.md"
-unlink_file ".claude/docs/contracts/report_writer_interface_contract.md"
-unlink_file ".claude/docs/references/report_example_page.html"
-unlink_file ".claude/docs/references/report_reader_feedback.md"
-unlink_file ".claude/docs/investigator/model_forensics_principles.md"
-unlink_file ".claude/docs/investigator/orchestrator_responsibilities.md"
-unlink_file ".claude/docs/references/scout_reference.md"
-unlink_file ".claude/docs/references/transect_reference.md"
-unlink_file ".claude/docs/investigator/subagent_invocation.md"
-unlink_file ".claude/docs/pipelines.json"
-
-# .claude/skills/orchestrate
-unlink_file ".claude/skills/orchestrate/SKILL.md"
-unlink_file ".claude/skills/orchestrate/experimental-design-patterns.md"
-unlink_file ".claude/skills/orchestrate/hypothesis-methodology.md"
-
-# .claude/skills/diagnose
-unlink_file ".claude/skills/diagnose/SKILL.md"
-unlink_file ".claude/skills/diagnose/candidate-methodology.md"
-unlink_file ".claude/skills/diagnose/perturbation-design-patterns.md"
-
-# .claude/settings.json
-unlink_file ".claude/settings.json"
+for rel_path in "${LINKED_FILES[@]}"; do
+    unlink_file "$rel_path"
+done
 
 # --- Remove the pinned copy (install.sh --pin) ---
 # Only a folder carrying install's marker file, so a user's own folder of the
@@ -286,30 +173,14 @@ fi
 # --- Clean up empty directories left by symlink removal ---
 echo ""
 echo "Cleaning up empty directories..."
-for dir in \
-    "$TARGET_DIR/subagents/environment_explorer" \
-    "$TARGET_DIR/subagents/experiment_executor" \
-    "$TARGET_DIR/subagents/transcript_analyst/call_log" \
-    "$TARGET_DIR/subagents/transcript_analyst" \
-    "$TARGET_DIR/subagents/environment_mapper" \
-    "$TARGET_DIR/subagents/variant_designer" \
-    "$TARGET_DIR/subagents/redteam_critic" \
-    "$TARGET_DIR/subagents/report_writer" \
-    "$TARGET_DIR/subagents/report_reader" \
-    "$TARGET_DIR/subagents/report_line_editor" \
-    "$TARGET_DIR/subagents" \
-    "$TARGET_DIR/.claude/docs/investigator" \
-    "$TARGET_DIR/.claude/docs/contracts" \
-    "$TARGET_DIR/.claude/docs/references" \
-    "$TARGET_DIR/.claude/docs" \
-    "$TARGET_DIR/.claude/skills/orchestrate" \
-    "$TARGET_DIR/.claude/skills/diagnose" \
-    "$TARGET_DIR/.claude/skills"; do
+# Every folder that holds a linked file, deepest first (from install_manifest.sh)
+while IFS= read -r rel_dir; do
+    dir="$TARGET_DIR/$rel_dir"
     if [ -d "$dir" ] && [ -z "$(ls -A "$dir")" ]; then
         rmdir "$dir"
-        echo "  Removed empty directory: ${dir#$TARGET_DIR/}"
+        echo "  Removed empty directory: $rel_dir"
     fi
-done
+done < <(linked_dirs_deepest_first)
 
 # --- Reverse directory localizations (promoted symlinks) ---
 reverse_localizations

@@ -312,8 +312,8 @@ def test_contract_reference_and_guides_carry_long_transcripts():
     for guide in ("orchestrator_analyst_guide.md", "diagnostician_analyst_guide.md"):
         text = (root / "investigator" / guide).read_text()
         assert "long_transcripts" in text and "[narrowing drift]" in text, guide
-    install = (root.parent.parent / "install.sh").read_text()
-    assert 'link_file ".claude/docs/references/transect_reference.md"' in install
+    manifest = (root.parent.parent / "install_manifest.sh").read_text()
+    assert '".claude/docs/references/transect_reference.md"' in manifest
 
 
 def test_transect_reference_keeps_the_spend_hook_on_the_path():

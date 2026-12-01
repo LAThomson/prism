@@ -118,6 +118,7 @@ prism/
 ├── tests/             # Offline pytest suite (no API spend)
 ├── docs/              # Diagrams and sub-agent internals
 ├── install.sh
+├── install_manifest.sh  # The files install.sh links (and uninstall.sh removes)
 └── uninstall.sh
 ```
 

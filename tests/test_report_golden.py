@@ -230,10 +230,9 @@ def test_write_page_defaults_are_the_golden_run_and_files():
 def test_example_page_is_the_golden_source():
     # The Writer's worked example and the golden page are one file.
     assert Path(build_report.EXAMPLE_PATH).resolve() == PAGE.resolve()
-    install = (REPO_ROOT / "install.sh").read_text()
-    uninstall = (REPO_ROOT / "uninstall.sh").read_text()
+    # Linked, gitignored and unlinked alike via the one install list
     rel = ".claude/docs/references/report_example_page.html"
-    assert f'link_file "{rel}"' in install and f'    "{rel}"' in install and f'unlink_file "{rel}"' in uninstall
+    assert f'    "{rel}"' in (REPO_ROOT / "install_manifest.sh").read_text()
 
 
 def test_page_source_is_a_body_in_block_form():

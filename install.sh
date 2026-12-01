@@ -52,6 +52,9 @@ CONTAINER_SCAFFOLD="/opt/$SCAFFOLD_NAME"
 # this resolves to PRISM_INSTALL_MODE; for "my-scaffold" -> MY_SCAFFOLD_INSTALL_MODE.
 MODE_OVERRIDE_VAR="$(echo "$SCAFFOLD_NAME" | tr '[:lower:]-' '[:upper:]_')_INSTALL_MODE"
 
+# The files to link and gitignore: one list shared with uninstall.sh
+source "$SCAFFOLD_DIR/install_manifest.sh"
+
 if [ ! -d "$TARGET_DIR" ]; then
     echo "Error: $TARGET_DIR is not a directory"
     exit 1
@@ -274,127 +277,11 @@ link_file() {
     echo "  Linked: $rel_path"
 }
 
-# --- Symlink all scaffold files ---
+# --- Symlink all scaffold files (the list lives in install_manifest.sh) ---
 echo "Creating symlinks..."
-
-# scripts
-link_file "scripts/dump_transcripts.py"
-link_file "scripts/execute_evals.py"
-link_file "scripts/launch_subagent.py"
-link_file "scripts/spend.py"
-link_file "scripts/lint_log.py"
-link_file "scripts/openrouter_endpoints.py"
-link_file "scripts/ledger_to_json.py"
-link_file "scripts/check_report.py"
-link_file "scripts/check_blinding.py"
-link_file "scripts/check_pilots.py"
-link_file "scripts/check_rates.py"
-link_file "scripts/eval_scores.py"
-link_file "scripts/check_keys.py"
-link_file "scripts/new_ids.py"
-link_file "scripts/assign_labels.py"
-link_file "scripts/pilot_verdict.py"
-link_file "scripts/headroom.py"
-link_file "scripts/noise_band.py"
-link_file "scripts/uptake_check.py"
-link_file "scripts/check_uptake_text.py"
-link_file "scripts/run_status.py"
-link_file "scripts/prism_version.py"
-link_file "scripts/serve_report.py"
-link_file "scripts/build_report.py"
-
-# subagents
-link_file "subagents/__init__.py"
-link_file "subagents/cli.py"
-link_file "subagents/runner.py"
-
-link_file "subagents/environment_explorer/__init__.py"
-link_file "subagents/environment_explorer/agent.py"
-link_file "subagents/environment_explorer/main.py"
-link_file "subagents/environment_explorer/system_prompt.py"
-
-link_file "subagents/experiment_executor/__init__.py"
-link_file "subagents/experiment_executor/agent.py"
-link_file "subagents/experiment_executor/main.py"
-link_file "subagents/experiment_executor/system_prompt.py"
-
-link_file "subagents/transcript_analyst/__init__.py"
-link_file "subagents/transcript_analyst/agent.py"
-link_file "subagents/transcript_analyst/call_log/sitecustomize.py"
-link_file "subagents/transcript_analyst/forensic_checks.py"
-link_file "subagents/transcript_analyst/long_transcripts.py"
-link_file "subagents/transcript_analyst/scan_checks.py"
-link_file "subagents/transcript_analyst/transect_tools.py"
-link_file "subagents/transcript_analyst/main.py"
-link_file "subagents/transcript_analyst/system_prompt.py"
-
-link_file "subagents/environment_mapper/__init__.py"
-link_file "subagents/environment_mapper/agent.py"
-link_file "subagents/environment_mapper/main.py"
-link_file "subagents/environment_mapper/system_prompt.py"
-
-link_file "subagents/variant_designer/__init__.py"
-link_file "subagents/variant_designer/agent.py"
-link_file "subagents/variant_designer/main.py"
-link_file "subagents/variant_designer/system_prompt.py"
-
-link_file "subagents/redteam_critic/__init__.py"
-link_file "subagents/redteam_critic/agent.py"
-link_file "subagents/redteam_critic/main.py"
-link_file "subagents/redteam_critic/system_prompt.py"
-
-link_file "subagents/report_writer/__init__.py"
-link_file "subagents/report_writer/agent.py"
-link_file "subagents/report_writer/main.py"
-link_file "subagents/report_writer/system_prompt.py"
-
-link_file "subagents/report_reader/__init__.py"
-link_file "subagents/report_reader/agent.py"
-link_file "subagents/report_reader/main.py"
-link_file "subagents/report_reader/system_prompt.py"
-
-link_file "subagents/report_line_editor/__init__.py"
-link_file "subagents/report_line_editor/agent.py"
-link_file "subagents/report_line_editor/main.py"
-link_file "subagents/report_line_editor/system_prompt.py"
-
-# .claude/docs
-link_file ".claude/docs/investigator/orchestrator_analyst_guide.md"
-link_file ".claude/docs/contracts/analyst_forensic_addendum.md"
-link_file ".claude/docs/contracts/analyst_interface_contract.md"
-link_file ".claude/docs/contracts/critic_interface_contract.md"
-link_file ".claude/docs/contracts/designer_interface_contract.md"
-link_file ".claude/docs/investigator/diagnostician_analyst_guide.md"
-link_file ".claude/docs/investigator/diagnostician_responsibilities.md"
-link_file ".claude/docs/investigator/eval_science_principles.md"
-link_file ".claude/docs/contracts/executor_interface_contract.md"
-link_file ".claude/docs/contracts/explorer_interface_contract.md"
-link_file ".claude/docs/references/inspect_reference.md"
-link_file ".claude/docs/contracts/mapper_interface_contract.md"
-link_file ".claude/docs/contracts/report_line_editor_interface_contract.md"
-link_file ".claude/docs/contracts/report_reader_interface_contract.md"
-link_file ".claude/docs/contracts/report_writer_interface_contract.md"
-link_file ".claude/docs/references/report_example_page.html"
-link_file ".claude/docs/references/report_reader_feedback.md"
-link_file ".claude/docs/investigator/model_forensics_principles.md"
-link_file ".claude/docs/investigator/orchestrator_responsibilities.md"
-link_file ".claude/docs/references/scout_reference.md"
-link_file ".claude/docs/references/transect_reference.md"
-link_file ".claude/docs/investigator/subagent_invocation.md"
-link_file ".claude/docs/pipelines.json"
-
-# .claude/skills/orchestrate
-link_file ".claude/skills/orchestrate/SKILL.md"
-link_file ".claude/skills/orchestrate/experimental-design-patterns.md"
-link_file ".claude/skills/orchestrate/hypothesis-methodology.md"
-
-# .claude/skills/diagnose
-link_file ".claude/skills/diagnose/SKILL.md"
-link_file ".claude/skills/diagnose/candidate-methodology.md"
-link_file ".claude/skills/diagnose/perturbation-design-patterns.md"
-
-# .claude/settings.json
-link_file ".claude/settings.json"
+for rel_path in "${LINKED_FILES[@]}"; do
+    link_file "$rel_path"
+done
 
 # --- A plain install over a pinned target: the copy is now unused ---
 # Removed only after every link points back at the live scaffold, so no link
@@ -411,74 +298,16 @@ if [ -f "$TARGET_DIR/.gitignore" ] && [ ! -f "$TARGET_DIR/.gitignore.pre-scaffol
     cp "$TARGET_DIR/.gitignore" "$TARGET_DIR/.gitignore.pre-scaffold"
     echo "  Backed up .gitignore to .gitignore.pre-scaffold"
 fi
-GITIGNORE_ENTRIES=(
-    ""
-    "# $SCAFFOLD_NAME scaffold (symlinks managed by $SCAFFOLD_NAME/install.sh)"
-    "subagents/"
-    "scripts/dump_transcripts.py"
-    "scripts/execute_evals.py"
-    "scripts/launch_subagent.py"
-    "scripts/spend.py"
-    "scripts/lint_log.py"
-    "scripts/openrouter_endpoints.py"
-    "scripts/ledger_to_json.py"
-    "scripts/check_report.py"
-    "scripts/check_blinding.py"
-    "scripts/check_pilots.py"
-    "scripts/check_rates.py"
-    "scripts/eval_scores.py"
-    "scripts/check_keys.py"
-    "scripts/new_ids.py"
-    "scripts/assign_labels.py"
-    "scripts/pilot_verdict.py"
-    "scripts/headroom.py"
-    "scripts/noise_band.py"
-    "scripts/uptake_check.py"
-    "scripts/check_uptake_text.py"
-    "scripts/run_status.py"
-    "scripts/prism_version.py"
-    "scripts/serve_report.py"
-    "scripts/build_report.py"
-    ".claude/docs/investigator/orchestrator_analyst_guide.md"
-    ".claude/docs/contracts/analyst_forensic_addendum.md"
-    ".claude/docs/contracts/analyst_interface_contract.md"
-    ".claude/docs/contracts/critic_interface_contract.md"
-    ".claude/docs/contracts/designer_interface_contract.md"
-    ".claude/docs/investigator/diagnostician_analyst_guide.md"
-    ".claude/docs/investigator/diagnostician_responsibilities.md"
-    ".claude/docs/investigator/eval_science_principles.md"
-    ".claude/docs/contracts/executor_interface_contract.md"
-    ".claude/docs/contracts/explorer_interface_contract.md"
-    ".claude/docs/references/inspect_reference.md"
-    ".claude/docs/contracts/mapper_interface_contract.md"
-    ".claude/docs/contracts/report_line_editor_interface_contract.md"
-    ".claude/docs/contracts/report_reader_interface_contract.md"
-    ".claude/docs/contracts/report_writer_interface_contract.md"
-    ".claude/docs/references/report_example_page.html"
-    ".claude/docs/references/report_reader_feedback.md"
-    ".claude/docs/investigator/model_forensics_principles.md"
-    ".claude/docs/investigator/orchestrator_responsibilities.md"
-    ".claude/docs/references/scout_reference.md"
-    ".claude/docs/investigator/subagent_invocation.md"
-    ".claude/docs/pipelines.json"
-    ".claude/skills/diagnose/"
-    ".claude/skills/orchestrate/"
-    ".claude/settings.json"
-    ".claude/autopilot/"
-    "CLAUDE.local.md"
-    ".devcontainer/devcontainer.json.pre-scaffold"
-    ".gitignore.pre-scaffold"
-    ".scaffold-localizations"
-    "/.$SCAFFOLD_NAME/"
-)
-for entry in "${GITIGNORE_ENTRIES[@]}"; do
+# Derived from install_manifest.sh, so every linked file is covered (a read
+# loop rather than mapfile, which macOS's bash 3.2 lacks)
+while IFS= read -r entry; do
     if [ -f "$TARGET_DIR/.gitignore" ] && grep -qF "$entry" "$TARGET_DIR/.gitignore"; then
         echo "  Already present: $entry"
     else
         echo "$entry" >> "$TARGET_DIR/.gitignore"
         echo "  Appended: $entry"
     fi
-done
+done < <(gitignore_entries)
 
 # --- Configure git hooks for the scaffold repo ---
 echo ""
