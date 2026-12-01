@@ -137,6 +137,18 @@ def test_every_strength_of_an_edit_pilots_together(tmp_path):
     assert cp.pilot_problems(str(inv), req) == []
 
 
+def test_an_edit_pilot_entry_may_carry_uptake_text(tmp_path):
+    # After a pilot runs, the lead records whether the uptake check's text reached the agent
+    # (check_uptake_text.py) on that strength's entry; the gate must still pass the arm
+    inv = _investigation(tmp_path, {
+        "c_3f9a": {"name": "no_deadline", "role": "variant", "check": PASSED},
+        "c_77a1": {"name": "no_deadline S1 pilot", "role": "edit_pilot", "pilot_of": "c_3f9a", "strength": 1,
+                   "uptake_text": "matched"},
+        "c_8b21": {"name": "concurrent_control", "role": "control"},
+    })
+    assert cp.pilot_problems(str(inv), _request(inv, "c_3f9a", "c_8b21")) == []
+
+
 def test_an_edit_pilot_must_name_an_edited_arm(tmp_path):
     inv = _investigation(tmp_path, {
         "c_8b21": {"name": "concurrent_control", "role": "control"},

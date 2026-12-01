@@ -440,3 +440,31 @@ def test_diagnostician_sends_the_uptake_check_and_checks_its_text_before_pilotin
     for item in ("`uptake_check`", "different family", "`check_uptake_text.py`", "`uptake_text`", "Critic"):
         assert item in rule, f"the uptake check rule no longer mentions {item}"
     assert text.index(lead_in) < text.index("**Pilot the edits before 3b.**"), "the uptake check rule must come before the pilot"
+
+
+def test_orchestrator_sends_the_uptake_check_and_checks_its_text_before_piloting():
+    """The Explorer checks uptake before the pilot; the Orchestrator sends it, seeds its checks from it, and checks the text.
+
+    The Explorer's check question becomes the starting draft of the
+    Orchestrator's construal check, so the uptake numbers measure roughly what
+    the pilot will. The pilot still decides every arm, and the checked text
+    must be what the shipped diff produced.
+
+    Returns
+    -------
+    None
+    """
+    text = (MANUALS / "orchestrator_responsibilities.md").read_text()
+    def step(heading: str) -> str:
+        return text.split(f"\n{heading}\n", 1)[1].split("\n### ", 1)[0]
+
+    step_2a = step("### Step 2a: Launch Environment Explorer")
+    for item in ("`uptake_check`", "headroom survey", "earlier arm"):
+        assert item in step_2a, f"Step 2a no longer mentions {item}"
+    step_2b = step("### Step 2b: Review Explorer Report")
+    construal = next(line for line in step_2b.splitlines() if "**Specifying a construal check" in line)
+    for item in ("check question", "starting draft", "whatever its uptake numbers", "realism flags"):
+        assert item in construal, f"the construal check bullet no longer mentions {item}"
+    step_2d = step("### Step 2d: Construct Executor Input and Launch Executor")
+    for item in ("`check_uptake_text.py`", "`uptake_text`"):
+        assert item in step_2d, f"Step 2d no longer mentions {item}"
