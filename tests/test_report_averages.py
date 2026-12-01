@@ -170,16 +170,33 @@ def test_lines_of_an_average(tmp_path):
     assert "Score (score)" in svg and "0.450 (n 38, SD 0.060; 95% interval" in svg and "%" not in svg.replace("95% interval", "")
 
 
+def test_profile_gives_an_average_its_own_panel_axis(tmp_path):
+    run = _run(tmp_path, unit="score")
+    src = '<chart kind="profile" conds="c_bbbb,c_cccc" measures="conceal_among_readers,score" title="t" alt="a"/>'
+    out = fill(src, run)
+    assert not out.errors, out.errors
+    svg = _svgs(out.html)
+    # The average in its units, with Welch's difference from the control in its tip.
+    assert "0.450 (n 38, SD 0.060; 95% interval" in svg
+    assert re.search(r"\+0\.080 score vs the control \(95% interval \+0\.0\d\d to \+0\.1\d\d\)", svg)
+    # Each panel names its own unit; the shared percent title would mislabel the score.
+    assert ">average score<" in svg and ">% of episodes<" in svg and "% of episodes in each condition" not in svg
+    # The score's axis zooms near its values instead of running 0-100.
+    ticks = re.findall(r'text-anchor="middle">(0\.\d+)</text>', svg)
+    assert ticks and all(0.2 <= float(t) <= 0.6 for t in ticks), ticks
+
+
 def test_side_by_side_figures_refuse_an_average(tmp_path):
     run = _run(tmp_path)
     cases = {
-        "profile": '<chart kind="profile" conds="c_bbbb,c_cccc" measures="conceal_among_readers,score" title="t" alt="a"/>',
         "scatter": '<chart kind="scatter" conds="c_aaaa,c_bbbb,c_cccc" x="conceal_among_readers" y="score" title="t" alt="a"/>',
         "split": '<chart kind="split" conds="c_bbbb,c_cccc" measure="score" by="conceal_among_readers" title="t" alt="a"/>',
     }
     for figure, src in cases.items():
         errors = fill(src, run).errors
         assert any(f"the {figure} figure plots rates only; 'score' is an average" in e for e in errors), (figure, errors)
+        # The refusal points at figures that do draw an average.
+        assert any('kind="bars"' in e and 'kind="lines"' in e for e in errors), (figure, errors)
 
 
 def test_per_episode_figures_show_an_average_in_its_units(tmp_path):

@@ -16,7 +16,7 @@ Every figure is drawn by the build script from the run's own numbers, in the pag
 |---|---|---|
 | every edit's rate against its control, round by round | `<round-chart>` (once per page) | rates |
 | a few arms on one measure | `kind="bars"` | rates |
-| several arms on 2–5 measures at once (the behaviour beside the reasoning that may explain it) | `kind="profile"` | rates |
+| several arms on 2–5 measures at once (the behaviour beside the reasoning that may explain it) | `kind="profile"` | rates or averages |
 | how big each edit's effect was, with its uncertainty | `kind="effects"` | rates of each edit and its comparator |
 | a rate across ordered levels (an edit's strengths), or two crossed edits (2×2) | `kind="lines"` | rates of a grid of arms |
 | whether two measures move together across arms | `kind="scatter"` | two measures per arm |
@@ -24,7 +24,7 @@ Every figure is drawn by the build script from the run's own numbers, in the pag
 | how episodes ended (answer YES / NO / other) | `kind="breakdown"` | per-episode answers or a score field with ≤ 5 values |
 | how a per-episode number is spread (accuracy, turns, tokens) | `kind="dist"` | per-episode numbers |
 
-An average (a measure the digest lists under `averages`, such as the eval's own score) works in `<round-chart>`, `bars`, `effects`, `lines`, `breakdown` and `dist`, drawn in its own units. `profile`, `scatter` and `split` plot rates only and refuse it.
+An average (a measure the digest lists under `averages`, such as the eval's own score) works in `<round-chart>`, `bars`, `effects`, `lines`, `profile`, `breakdown` and `dist`, drawn in its own units. `scatter` and `split` plot rates only and refuse it.
 
 The digest says what each condition has. `rates` lists its measures. `per_episode` gives its episode count, its most common final `answers`, its numeric `fields` (each with a median and the number of distinct values), and the `measure_rows` that have per-episode values.
 
@@ -48,7 +48,7 @@ Horizontal bars with 95% intervals and each rate printed, with the measure's noi
 
 `<chart kind="profile" conds="c_a,c_b,…" measures="m1,m2,…" [ref="c_x" | ref="none"] title="…" alt="…"/>`
 
-A row per condition and a panel per measure, each panel a 0–100% axis with every rate as a dot, its 95% interval and its value. In each panel, a dashed line marks the reference control's rate inside that measure's noise band, so a reader scans down a panel to see which arms moved, and across a row to see one arm's whole profile. `ref` defaults to the first unmodified control in `conds`; `ref="none"` draws no line.
+A row per condition and a panel per measure, each panel with every value as a dot, its 95% interval and its value. A rate's panel is a 0–100% axis; an average's panel (a share of turns, the eval's own score) gets an axis of its own, in its units and zoomed to its values, and each panel then names its own unit underneath. In each panel, a dashed line marks the reference control's rate inside that measure's noise band, so a reader scans down a panel to see which arms moved, and across a row to see one arm's whole profile. `ref` defaults to the first unmodified control in `conds`; `ref="none"` draws no line.
 
 - **Limits:** 2 to 14 conditions; 2 to 5 measures (4 reads best). For one measure use `bars`.
 - **One reference:** every arm is read against the reference, not its own control. List one round's arms with their control, or arms built on one edit with `ref` set to that edit. With controls from several rounds listed, `ref` is required. To compare each edit with its own control, use `effects`.

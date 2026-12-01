@@ -1090,7 +1090,7 @@ def rates_only(run: RunData, m: str, figure: str) -> str:
     m : str
         A measure named by the block.
     figure : str
-        The figure's name, e.g. ``"profile"``.
+        The figure's name, e.g. ``"scatter"``.
 
     Returns
     -------
@@ -1101,10 +1101,15 @@ def rates_only(run: RunData, m: str, figure: str) -> str:
     Raises
     ------
     ReportDataError
-        e.g. "the profile figure plots rates only; 'score' is an average".
+        e.g. "the scatter figure plots rates only; 'score' is an average: draw
+        it with kind="bars" or kind="lines" instead, or beside rates in
+        kind="profile"".
     """
     if m in run.rates and run.info(m).kind == "mean":
-        raise ReportDataError(f"the {figure} figure plots rates only; '{m}' is an average")
+        raise ReportDataError(
+            f"the {figure} figure plots rates only; '{m}' is an average: draw it with "
+            'kind="bars" or kind="lines" instead, or beside rates in kind="profile"'
+        )
     return m
 
 
