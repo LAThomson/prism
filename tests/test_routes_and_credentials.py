@@ -3,7 +3,7 @@ exhaustion as its own failure class (D05's suspension trigger).
 
 Network calls are mocked; the credential strings are the archive's own,
 quoted verbatim from the six runs' stderr logs and investigation logs (see
-`subagents/runner.py` CREDENTIAL_PATTERNS for provenance), and re-read from
+`scripts/_credentials.py` CREDENTIAL_PATTERNS for provenance), and re-read from
 the corpus where a saved stderr log holds them.
 """
 
@@ -160,10 +160,26 @@ def test_user_exported_window_wins_without_a_fetch(catalogue, monkeypatch) -> No
 # --- Part 3: credential exhaustion classifiers ---------------------------------
 
 
-def test_classifier_pattern_lists_are_identical() -> None:
-    """runner.py and execute_evals.py must recognise the same failures."""
-    assert tuple(ee._CREDENTIAL_PATTERNS) == runner.CREDENTIAL_PATTERNS
-    assert ee._CREDENTIAL_STATUS_RE.pattern == runner.CREDENTIAL_STATUS_RE.pattern
+def test_both_classifiers_read_the_one_shared_pattern_list(monkeypatch) -> None:
+    """runner.py and execute_evals.py recognise the same failures: both ask scripts/_credentials.py."""
+    import _credentials
+
+    novel = "API Error: 400 a wording no provider has used yet"
+    assert runner.classify_failure(novel) is None and not ee.is_credential_exhaustion(novel)
+    # One new pattern there reaches both (the runner loads its own copy by path)
+    for module in (_credentials, runner._load_scaffold_script("_credentials")):
+        monkeypatch.setattr(module, "CREDENTIAL_PATTERNS", (*module.CREDENTIAL_PATTERNS, "no provider has used"))
+    assert runner.classify_failure(novel) == "credentials_exhausted"
+    assert ee.is_credential_exhaustion(novel)
+
+
+def test_the_key_check_and_the_eval_runner_share_the_sdk_map() -> None:
+    import _credentials
+    import check_keys
+
+    assert ee.DIRECT_ROUTE_SDKS == {f"{p}/": sdk for p, sdk in _credentials.PROVIDER_SDKS.items()}
+    assert check_keys.KEY_SDKS["GOOGLE_API_KEY"] == ee.DIRECT_ROUTE_SDKS["google/"] == "google-genai"
+    assert "OPENROUTER_API_KEY" not in check_keys.KEY_SDKS
 
 
 @pytest.mark.parametrize("text", CREDENTIAL_STRINGS + ["APIStatusError: status_code=402 body=..."])

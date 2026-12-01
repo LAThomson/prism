@@ -64,7 +64,9 @@ from pathlib import Path
 from typing import Any
 
 # Shared with the lead's start-up key check, so both judge "is the SDK
-# installed" the same way (both scripts sit side by side in `scripts/`).
+# installed" the same way (both scripts sit side by side in `scripts/`);
+# the credit-refusal wordings are shared with the sub-agent runner too.
+from _credentials import PROVIDER_SDKS, mentions_credential_exhaustion
 from check_keys import find_venv, installed_packages, normalise_name
 
 # ---------------------------------------------------------------------------
@@ -160,11 +162,8 @@ OPENROUTER_OPENAI_PIN = f"openai>={OPENROUTER_OPENAI_FLOOR}"
 # `missing_sdk_requirements`), not only the target's: a task's helper models
 # (simulated users, judges) are often fixed inside the task file, where the
 # runner cannot see their provider.
-DIRECT_ROUTE_SDKS: dict[str, str] = {
-    "anthropic/": "anthropic",
-    "openai/": "openai",
-    "google/": "google-genai",
-}
+# The map itself is shared with `check_keys.py` (`scripts/_credentials.py`).
+DIRECT_ROUTE_SDKS: dict[str, str] = {f"{provider}/": sdk for provider, sdk in PROVIDER_SDKS.items()}
 
 # Override keys the runner acts on. Anything else is recorded as unrecognised.
 RECOGNISED_OVERRIDES = {
@@ -323,28 +322,8 @@ _ROUTING_PATTERNS = [
 # prefixed "Failed to authenticate", either of which would otherwise read as a
 # misconfiguration. These were formerly routed via the `402`/credits entries
 # of _ROUTING_PATTERNS; an account that cannot pay is not a pinned provider
-# that is down. Kept identical to `subagents/runner.py`'s CREDENTIAL_PATTERNS
-# (a test pins the two); see there for each string's archive provenance.
-_CREDENTIAL_PATTERNS = [
-    "reached your specified workspace api usage limits",  # Anthropic workspace cap (R04/R05 stderr)
-    "workspace lifetime budget",  # OpenRouter workspace budget (R01/R02/R04)
-    "credit balance is too low",  # Anthropic prepaid credit (documented)
-    "requires more credits",  # OpenRouter 402 (documented)
-    "insufficient credits",  # OpenRouter 402 (documented)
-    # OpenAI quota exhaustion arrives as a 429, which would otherwise read as
-    # a rate limit and be retried: error code `insufficient_quota`, message
-    # "You exceeded your current quota, please check your plan and billing
-    # details" (documented).
-    "insufficient_quota",
-    "you exceeded your current quota",
-    # OpenAI project spend limit: also a 429, code `project_spend_limit_exceeded`,
-    # "Your project has reached its configured enforced spend limit" (seen in
-    # the rule-breaking run, where Inspect retried it for over an hour)
-    "project_spend_limit_exceeded",
-    "reached its configured enforced spend limit",
-]
-# A bare "402" also matches sample ids and hashes; count it only as a status.
-_CREDENTIAL_STATUS_RE = re.compile(r"(?:error code|api error|http|status(?:[ _]code)?)[:=\s]*402\b", re.I)
+# that is down. The providers' wordings live in `scripts/_credentials.py`,
+# shared with `subagents/runner.py`, with each string's archive provenance.
 
 # The shape of a provider API error inside a sample's error text: an SDK
 # exception class or an HTTP status. A sample error that merely *mentions*
@@ -388,8 +367,7 @@ def is_credential_exhaustion(output: str) -> bool:
     ...     "You have reached your specified workspace API usage limits.")
     True
     """
-    low = output.lower()
-    return any(p in low for p in _CREDENTIAL_PATTERNS) or bool(_CREDENTIAL_STATUS_RE.search(output))
+    return mentions_credential_exhaustion(output)
 
 
 def is_provider_credential_error(text: str) -> bool:

@@ -18,9 +18,11 @@ cost a run hours or a model (the sycophancy demo hit all three):
 - **A key from the wrong provider.** Each value's prefix is compared with its
   provider's (``sk-ant-`` Anthropic, ``sk-or-`` OpenRouter, other ``sk-``
   OpenAI). Only the provider it looks like is printed, never the value.
-- **A missing model SDK.** Direct ``anthropic/`` and ``openai/`` models need
-  their SDK, and the leads may not install packages into the eval repo's own
-  environment (the nearest ``.venv``). The eval runner adds a missing one to
+- **A missing model SDK.** Every direct route needs its provider's SDK
+  (``anthropic/`` models ``anthropic``, ``openai/`` ``openai``, ``google/``
+  ``google-genai``; the map is ``_credentials.PROVIDER_SDKS``), checked for
+  each such key that is present, and the leads may not install packages into
+  the eval repo's own environment (the nearest ``.venv``). The eval runner adds a missing one to
   each run with ``uv run --with`` (as it always does for OpenRouter's), so
   this is a heads-up for the user, not a blocker.
 - **An OpenRouter key's spending limit.** The key's own limit and what is
@@ -69,6 +71,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from _credentials import PROVIDER_SDKS
+
 # The providers the scaffold routes to: Anthropic direct, OpenRouter, and
 # OpenAI (a target model's provider; not a sub-agent route).
 DEFAULT_KEYS: tuple[str, ...] = ("ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY")
@@ -79,6 +83,7 @@ KEY_PROVIDERS: dict[str, str] = {
     "ANTHROPIC_API_KEY": "anthropic",
     "OPENROUTER_API_KEY": "openrouter",
     "OPENAI_API_KEY": "openai",
+    "GOOGLE_API_KEY": "google",
 }
 PROVIDER_PREFIXES: tuple[tuple[str, str], ...] = (
     ("sk-ant-", "anthropic"),
@@ -87,11 +92,11 @@ PROVIDER_PREFIXES: tuple[tuple[str, str], ...] = (
 )
 PROVIDER_NAMES = {"anthropic": "Anthropic", "openrouter": "OpenRouter", "openai": "OpenAI"}
 
-# The SDK Inspect needs in the eval repo's environment for a direct route.
-# OpenRouter is absent on purpose: the runner declares `openai` per run.
+# The SDK Inspect needs in the eval repo's environment for each direct
+# route's key, from the map the eval runner also uses (`_credentials.py`).
+# OpenRouter has none on purpose: the runner declares `openai` per run.
 KEY_SDKS: dict[str, str] = {
-    "ANTHROPIC_API_KEY": "anthropic",
-    "OPENAI_API_KEY": "openai",
+    key: PROVIDER_SDKS[provider] for key, provider in KEY_PROVIDERS.items() if provider in PROVIDER_SDKS
 }
 
 OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key"

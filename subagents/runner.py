@@ -378,26 +378,43 @@ SUBAGENT_SETTINGS: dict[str, Any] = {
 CONTEXT_FETCH_TIMEOUT = 10.0
 
 
-@functools.lru_cache(maxsize=1)
-def _load_openrouter_endpoints() -> ModuleType:
-    """Import `scripts/openrouter_endpoints.py` (stdlib-only) by path.
+@functools.lru_cache(maxsize=None)
+def _load_scaffold_script(stem: str) -> ModuleType:
+    """Import a stdlib-only module from the scaffold's `scripts/` by path.
 
     Loaded from the scaffold checkout rather than imported as a package:
     `scripts/` is not a package, and the checkout always holds the file even
-    when a target's symlinks are incomplete.
+    when a target's symlinks are incomplete (underscored modules are never
+    linked at all).
+
+    Parameters
+    ----------
+    stem : str
+        The file name without ``.py``, e.g. ``"openrouter_endpoints"``.
+
+    Returns
+    -------
+    ModuleType
+        The loaded module, cached per stem (so tests can patch its functions).
+    """
+    path = os.path.join(SCAFFOLD_ROOT, "scripts", f"{stem}.py")
+    spec = importlib.util.spec_from_file_location(f"prism_{stem.lstrip('_')}", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _load_openrouter_endpoints() -> ModuleType:
+    """The scaffold's `scripts/openrouter_endpoints.py`, loaded once by path.
 
     Returns
     -------
     ModuleType
         The loaded module (cached, so tests can patch its `_get_json`).
     """
-    path = os.path.join(SCAFFOLD_ROOT, "scripts", "openrouter_endpoints.py")
-    spec = importlib.util.spec_from_file_location("prism_openrouter_endpoints", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load {path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return _load_scaffold_script("openrouter_endpoints")
 
 
 @functools.lru_cache(maxsize=None)
@@ -521,47 +538,12 @@ def _resolve_route_env(route: str | None, model: str) -> dict[str, str]:
 # --- Credential exhaustion ----------------------------------------------------
 #
 # A provider refusing on account credit or a usage cap is its own failure
-# class: it is not transient (retrying fails identically until credit is
-# restored), not a refusal, and not a scaffold bug — and when it takes both
-# routes it is the trigger for the lead docs' Suspension procedure. Provider
-# caps are not observable in advance, so this is detected reactively, from
-# the error text. Every pattern is the provider's own wording, lower-cased;
-# the archive provenance is noted per entry. Kept identical to
-# `scripts/execute_evals.py`'s `_CREDENTIAL_PATTERNS` (a test pins the two).
+# class: it is not transient, not a refusal, and not a scaffold bug, and when
+# it takes both routes it is the trigger for the lead docs' Suspension
+# procedure. The providers' wordings live in `scripts/_credentials.py`, shared
+# with the eval runner so the two always recognise the same failures.
 
 FAILURE_CREDENTIALS_EXHAUSTED = "credentials_exhausted"
-
-CREDENTIAL_PATTERNS: tuple[str, ...] = (
-    # Anthropic workspace spend cap. Archive: R04/R05 stderr verbatim,
-    # "API Error: 400 You have reached your specified workspace API usage
-    # limits. You will regain access on 2026-10-01 at 00:00 UTC." (also R06,
-    # R03, R01 logs).
-    "reached your specified workspace api usage limits",
-    # OpenRouter workspace budget. Archive: R02 log, "Failed to authenticate.
-    # API Error: 403 Workspace lifetime budget of $150.00 exceeded." (also R01,
-    # R04 logs). Note the "Failed to authenticate" prefix: it is not a bad key.
-    "workspace lifetime budget",
-    # Anthropic prepaid credit and OpenRouter 402 wording — the providers'
-    # documented messages, not observed in the archive.
-    "credit balance is too low",
-    "requires more credits",
-    "insufficient credits",
-    # OpenAI quota exhaustion, sent as a 429 that would otherwise read as a
-    # rate limit: error code `insufficient_quota`, message "You exceeded your
-    # current quota, please check your plan and billing details" (documented,
-    # not observed in the archive).
-    "insufficient_quota",
-    "you exceeded your current quota",
-    # OpenAI project spend limit, also a 429: code `project_spend_limit_exceeded`,
-    # "Your project has reached its configured enforced spend limit" (observed
-    # in the rule-breaking run, retried by Inspect for over an hour).
-    "project_spend_limit_exceeded",
-    "reached its configured enforced spend limit",
-)
-
-# A bare "402" also matches sample ids and hashes, so the status code counts
-# only where an error line states it as one.
-CREDENTIAL_STATUS_RE = re.compile(r"(?:error code|api error|http|status(?:[ _]code)?)[:=\s]*402\b", re.I)
 
 
 def classify_failure(text: str | None) -> str | None:
@@ -582,10 +564,7 @@ def classify_failure(text: str | None) -> str | None:
     >>> classify_failure("API Error: 400 You have reached your specified workspace API usage limits.")
     'credentials_exhausted'
     """
-    if not text:
-        return None
-    low = text.lower()
-    if any(p in low for p in CREDENTIAL_PATTERNS) or CREDENTIAL_STATUS_RE.search(text):
+    if _load_scaffold_script("_credentials").mentions_credential_exhaustion(text):
         return FAILURE_CREDENTIALS_EXHAUSTED
     return None
 
