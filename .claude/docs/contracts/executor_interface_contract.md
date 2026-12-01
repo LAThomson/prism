@@ -340,7 +340,7 @@ Edge-case handling:
 
 ## Preflight-Taxonomy Interaction
 
-Preflight (run via `--limit 1` unless `skip_preflight=true`) is a structural trial. The Executor maps preflight outcomes to actions as follows:
+Preflight (run via `--limit 1` unless `skip_preflight=true`) is a structural check. The Executor maps preflight outcomes to actions as follows:
 
 | Preflight outcome | Category | Executor response |
 |---|---|---|
