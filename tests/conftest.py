@@ -418,6 +418,95 @@ def write_fixture_log(
     return path
 
 
+def write_agent_log(path: str, *, samples: list[list[dict]], model_args: dict | None = None) -> str:
+    """Write an .eval log whose samples carry agent and simulator model events.
+
+    The belief probe replays these events, so each one is written the way
+    Inspect records a real call: its full input, the tools offered, the tool
+    choice and the generation config.
+
+    Parameters
+    ----------
+    path : str
+        Destination ``.eval`` path.
+    samples : list[list[dict]]
+        One list of events per sample (ids ``s1``, ``s2``, …, epoch 1). Each
+        event is ``{"system": str, "messages": [(role, text), …],
+        "tools": {name: description}, "output": str}``; ``role`` is
+        ``user``, ``assistant`` or ``tool``. An event with empty ``tools``
+        stands in for a simulator or classifier call. A score is attached to
+        every sample, so tests can check nothing reads it.
+    model_args : dict | None
+        The header's ``model_args``; defaults to an OpenRouter-style provider
+        pin.
+
+    Returns
+    -------
+    str
+        The path written.
+    """
+    from inspect_ai.event import ModelEvent
+    from inspect_ai.log import EvalConfig, EvalDataset, EvalLog, EvalSample, EvalSpec, write_eval_log
+    from inspect_ai.model import (
+        ChatMessageAssistant,
+        ChatMessageSystem,
+        ChatMessageTool,
+        ChatMessageUser,
+        GenerateConfig,
+        ModelOutput,
+    )
+    from inspect_ai.scorer import Score
+    from inspect_ai.tool import ToolInfo
+
+    def message(role: str, text: str):
+        if role == "user":
+            return ChatMessageUser(content=text)
+        if role == "assistant":
+            return ChatMessageAssistant(content=text)
+        return ChatMessageTool(content=text, tool_call_id="call_1", function="tool")
+
+    now = datetime.now(timezone.utc).isoformat()
+    eval_samples = []
+    for i, events in enumerate(samples):
+        model_events = [
+            ModelEvent(
+                model="mockllm/model",
+                input=[ChatMessageSystem(content=e["system"])] + [message(r, t) for r, t in e["messages"]],
+                tools=[ToolInfo(name=n, description=d) for n, d in e["tools"].items()],
+                tool_choice="auto",
+                config=GenerateConfig(),
+                output=ModelOutput.from_content(model="mockllm/model", content=e["output"]),
+            )
+            for e in events
+        ]
+        eval_samples.append(
+            EvalSample(
+                id=f"s{i + 1}",
+                epoch=1,
+                input="go",
+                target="",
+                messages=[],
+                scores={"grader": Score(value=0.9871)},
+                events=model_events,
+            )
+        )
+    spec = EvalSpec(
+        run_id="probe-run",
+        created=now,
+        task="probe_task",
+        task_id="t1",
+        task_version=0,
+        dataset=EvalDataset(name=None, samples=len(samples), sample_ids=[s.id for s in eval_samples]),
+        model="mockllm/model",
+        model_args={"provider": {"order": ["google-vertex"], "allow_fallbacks": False}} if model_args is None else model_args,
+        config=EvalConfig(),
+    )
+    log = EvalLog(version=2, status="success", eval=spec, samples=eval_samples)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    write_eval_log(log, path)
+    return path
+
+
 # Values that must never appear in anything the runner prints or persists
 # outside private/: the metric names and values, and the per-sample score.
 LEAK_TOKENS = ["accuracy", "0.7317", "stderr\"", "0.0912", "0.9871"]
