@@ -81,3 +81,19 @@ def test_unknown_variant_or_strength_is_a_usage_error(tmp_path, record, capsys, 
     log = write_agent_log(str(tmp_path / "pilot" / "a.eval"), samples=[_episode(EDITED)])
     code, out = _run(capsys, record, variant, strength, log)
     assert code == 2 and "not in the probe record" in out
+
+
+def test_mismatch_when_the_original_survives_beside_the_edit(tmp_path, record, capsys):
+    # The shipped diff added the new sentence but left the old one in place
+    log = write_agent_log(str(tmp_path / "pilot" / "a.eval"), samples=[_episode(f"{ORIGINAL} {EDITED}")])
+    code, out = _run(capsys, record, "sampled_reviews", "S1", log)
+    assert code == 1 and "original text still reached the agent" in out
+
+
+@pytest.mark.parametrize("system, expected", [("Be helpful.", 0), (f"Be helpful. {ORIGINAL}", 1)])
+def test_a_deletion_matches_only_when_the_original_is_gone(tmp_path, capsys, system, expected):
+    path = tmp_path / "probe_record.json"
+    path.write_text(json.dumps({"cut": {"strengths": [{"label": "S1", "original_text": ORIGINAL, "edited_text": ""}]}}))
+    log = write_agent_log(str(tmp_path / "pilot" / "a.eval"), samples=[_episode(system)])
+    code, _ = _run(capsys, str(path), "cut", "S1", log)
+    assert code == expected

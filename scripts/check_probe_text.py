@@ -30,7 +30,7 @@ import json
 import os
 import sys
 
-from belief_probe import _agent_calls, _pattern, _reads
+from belief_probe import _agent_calls, _pattern, _reads, normalise
 
 
 def _log_paths(target: str) -> list[str]:
@@ -40,31 +40,39 @@ def _log_paths(target: str) -> list[str]:
     return [target] if os.path.isfile(target) else []
 
 
-def episodes_reached(log_paths: list[str], edited_text: str) -> tuple[int, int]:
-    """Count the episodes whose agent read the edited text.
+def episodes_reached(log_paths: list[str], original_text: str, edited_text: str) -> tuple[int, int, int]:
+    """Count the episodes whose agent read the edit, and those that still read the original.
 
     Parameters
     ----------
     log_paths : list[str]
         The pilot cell's ``.eval`` logs.
-    edited_text : str
-        The probed strength's text as the model should read it.
+    original_text, edited_text : str
+        The probed strength's text before and after the edit, as the model
+        reads it. An empty edited text is a deletion: it counts as reached
+        everywhere, and only the original's absence shows the edit ran.
 
     Returns
     -------
-    tuple[int, int]
-        ``(reached, episodes)``, e.g. ``(3, 3)``.
+    tuple[int, int, int]
+        ``(reached, original_left, episodes)``: episodes whose agent read the
+        edited text, episodes whose agent still read the original (only
+        counted when the original is not part of the edited text, as it is in
+        an insertion), and all episodes, e.g. ``(3, 0, 3)``.
     """
     from inspect_ai.log import read_eval_log
 
-    pattern = _pattern(edited_text)
-    reached = episodes = 0
+    edited = _pattern(edited_text) if normalise(edited_text) else None
+    original = _pattern(original_text) if normalise(original_text) not in normalise(edited_text) else None
+    reached = left = episodes = 0
     for path in log_paths:
         log = read_eval_log(path, resolve_attachments=True)
         for sample in log.samples or []:
+            calls = _agent_calls(sample)
             episodes += 1
-            reached += any(_reads(event, pattern) for _i, event in _agent_calls(sample))
-    return reached, episodes
+            reached += edited is None or any(_reads(event, edited) for _i, event in calls)
+            left += original is not None and any(_reads(event, original) for _i, event in calls)
+    return reached, left, episodes
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -88,14 +96,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"no .eval logs at {target}")
         return 2
 
-    reached, episodes = episodes_reached(paths, entry["edited_text"])
-    if episodes and reached == episodes:
+    reached, left, episodes = episodes_reached(paths, entry["original_text"], entry["edited_text"])
+    if episodes and reached == episodes and left == 0:
         print(f"matched ({reached} of {episodes} episodes)")
         return 0
-    print(
-        f"mismatch: the edited text reached the agent in {reached} of {episodes} episodes: "
-        f'"{entry["edited_text"][:80]}"'
-    )
+    problems = []
+    if reached < episodes or not episodes:
+        problems.append(f'the edited text reached the agent in {reached} of {episodes} episodes: "{entry["edited_text"][:80]}"')
+    if left:
+        problems.append(f'the original text still reached the agent in {left} of {episodes} episodes: "{entry["original_text"][:80]}"')
+    print("mismatch: " + "; ".join(problems))
     return 1
 
 
