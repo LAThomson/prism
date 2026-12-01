@@ -284,6 +284,20 @@ def test_assign_labels_writes_the_request_and_labelled_notes(tmp_path, monkeypat
     assert "warning: no such folder yet" in out and "c_3f9a/openai-gpt-5" in out
 
 
+def test_assign_labels_drops_a_reused_drafts_notes_even_without_new_ones(tmp_path, capsys):
+    # The old notes name the previous shuffle's labels: kept, each would now
+    # describe whichever condition drew that label this time
+    path = _label_map(tmp_path)
+    request = tmp_path / "iter_01_analyst.json"
+    request.write_text(json.dumps({"topic": "t", "execution_notes": ["condition_A: 2 of 20 samples errored"]}))
+    assert al.main([
+        str(path), "iter_01_analyst_2", "c_8b21", "c_3f9a", "--logs", str(tmp_path / "logs"), "--request", str(request),
+    ]) == 0
+    written = json.loads(request.read_text())
+    assert "execution_notes" not in written and set(written["transcript_source"]) == {"condition_A", "condition_B"}
+    assert "earlier execution_notes were removed" in capsys.readouterr().out
+
+
 def test_label_maps_are_read_oldest_round_first_and_the_latest_entry_wins(tmp_path):
     import _label_maps
 

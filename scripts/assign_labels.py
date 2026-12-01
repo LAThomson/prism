@@ -36,8 +36,10 @@ paste, each label pointing at ``<logs>/<source>/``::
 With ``--request``, the transcript source is written straight into that draft
 request instead, and each ``--note c_3f9a="..."`` becomes an
 ``execution_notes`` entry under the source's label (``"condition_B: ..."``),
-replacing any notes the draft held (they named the old labels), so per-condition execution facts never need a label looked up by hand. Then
-run ``check_blinding.py`` on the request as usual.
+so per-condition execution facts never need a label looked up by hand. Any
+notes the draft already held are always dropped, with or without ``--note``:
+they named the old labels. Then run ``check_blinding.py`` on the request as
+usual.
 
 ``--show`` prints every scope in the map as label -> id (name, role), the
 de-blinded view a lead needs when reading an Analyst report.
@@ -395,10 +397,17 @@ def run(args: argparse.Namespace) -> str:
         lines.append(f"warning: no such folder yet: {', '.join(missing)}")
     if request is not None:
         request["transcript_source"] = source
+        # Always replaced, even with no --note: a reused draft's old notes
+        # name the previous shuffle's labels, so keeping them would attach
+        # each note to the wrong condition
+        stale = request.pop("execution_notes", None)
         if notes:
             request["execution_notes"] = notes
         write_json(Path(args.request), request)
         lines.append(f"transcript_source{' and execution_notes' if notes else ''} written to {args.request}")
+        if stale and not notes:
+            lines.append("the draft's earlier execution_notes were removed (they named the old labels); "
+                         "re-add any still true with --note")
     else:
         lines.append("transcript_source:")
         lines.append(json.dumps(source, ensure_ascii=False))
