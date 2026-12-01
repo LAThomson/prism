@@ -99,6 +99,8 @@ def test_sample_details_counts_compactions_and_overflows(tmp_path):
         "completed_episodes": 3,
         "compactions_median": 2,
         "context_overflow": 1,
+        "episodes_rerun": 0,
+        "rerun_error_kinds": [],
     }
 
 
@@ -111,6 +113,8 @@ def test_sample_details_is_zero_for_plain_logs(tmp_path):
         "completed_episodes": 1,
         "compactions_median": 0,
         "context_overflow": 0,
+        "episodes_rerun": 0,
+        "rerun_error_kinds": [],
     }
 
 
@@ -128,6 +132,28 @@ def test_sample_details_median_can_be_a_half(tmp_path):
     d = ee.sample_details(p)
     assert (d["compactions"], d["compacted_episodes"], d["completed_episodes"]) == (7, 3, 4)
     assert d["compactions_median"] == 1.5
+
+
+def test_sample_details_says_why_episodes_were_rerun(tmp_path):
+    # In the rule-breaking run, a helper's answer-letter parse crashed Gemini
+    # episodes; --retry-on-error restarted them and nobody saw why
+    p = write_fixture_log(
+        str(tmp_path / "a.eval"),
+        epochs=3,
+        retry_errors=[["KeyError('T')", "KeyError('T')"], [], ["KeyError('B')"]],
+    )
+    d = ee.sample_details(p)
+    assert d["episodes_rerun"] == 2
+    assert d["rerun_error_kinds"] == [{"kind": "KeyError", "count": 3, "example": None}]
+
+
+def test_apply_shape_records_reruns_on_the_pair(tmp_path):
+    p = write_fixture_log(str(tmp_path / "a.eval"), epochs=2, retry_errors=[["KeyError('T')"], []])
+    entry = {"errors": []}
+    ee._apply_shape(entry, p)
+    assert entry["sample_retries"] == 1
+    assert entry["episodes_rerun"] == 1
+    assert entry["rerun_error_kinds"] == [{"kind": "KeyError", "count": 1, "example": None}]
 
 
 def test_sample_shape_reads_shape_only(tmp_path):
@@ -610,6 +636,7 @@ def test_draft_report_has_contract_headings_in_order(tmp_path, fake_eval_script,
         "### Error Summary",
         "#### Structural (0 condition-model pair(s))",
         "#### Sample-level (0 condition-model pair(s))",
+        "#### Re-run episodes (0 condition-model pair(s))",
         "#### Transient, recovered (0 condition-model pair(s))",
         "#### Pinned provider unavailable (0 condition-model pair(s))",
         "### Transcript Termination Metadata",
@@ -957,6 +984,92 @@ def test_the_report_withholds_a_non_provider_error_message(tmp_path, fake_eval_s
     report = ee.render_report(ee.Status.load(run_dir).data)
     assert "1 × ValueError (message withheld" in report
     assert "0.73" not in report
+
+
+def _two_model_run(tmp_path, fake_eval_script, monkeypatch, reruns):
+    """A finished run's status, its two pairs on two models with given re-run counts.
+
+    Parameters
+    ----------
+    reruns : dict[str, int]
+        Re-runs per model, e.g. ``{"openai/gpt-5": 3, "google/gemini": 30}``;
+        each pair has 20 episodes.
+
+    Returns
+    -------
+    dict
+        The status data, ready for `render_report`.
+    """
+    run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, overrides={"skip_preflight": True})
+    data = ee.Status.load(run_dir).data
+    for pid, (model, n) in zip(data["pair_order"], reruns.items()):
+        e = data["pairs"][pid]
+        e.update(
+            model=model,
+            samples_total=20,
+            samples_completed=20,
+            sample_retries=n,
+            episodes_rerun=min(n, 20),
+            rerun_error_kinds=[{"kind": "KeyError", "count": n, "example": None}] if n else [],
+        )
+    return data
+
+
+def test_the_report_lists_rerun_episodes_and_why(tmp_path, fake_eval_script, monkeypatch):
+    data = _two_model_run(tmp_path, fake_eval_script, monkeypatch, {"openai/gpt-5": 0, "google/gemini": 22})
+    data["pairs"][data["pair_order"][1]]["episodes_rerun"] = 15
+    report = ee.render_report(data)
+    assert "#### Re-run episodes (1 condition-model pair(s))" in report
+    assert "- **`treatment / google/gemini`**: 22 re-runs across 15 of 20 episodes." in report
+    assert "  - **Why re-run**: 22 × KeyError (message withheld" in report
+    # The section says what a re-run means for the finished episodes
+    section = report.split("#### Re-run episodes")[1].split("####")[0]
+    assert "from scratch" in section and "survivors" in section
+
+
+def test_uneven_reruns_between_models_are_flagged_in_the_summary(tmp_path, fake_eval_script, monkeypatch):
+    # The rule-breaking run's shape: Gemini re-ran about four times as often as Luna
+    data = _two_model_run(tmp_path, fake_eval_script, monkeypatch, {"openai/gpt-5": 8, "google/gemini": 32})
+    summary = ee.render_report(data).split("### Parent Log Directory")[0]
+    assert "Uneven re-runs between models" in summary
+    assert "google/gemini 1.6 re-runs per episode" in summary
+    assert "openai/gpt-5 0.4" in summary
+
+
+@pytest.mark.parametrize(
+    "reruns",
+    [
+        {"openai/gpt-5": 1, "google/gemini": 4},  # four times as many, but both rare
+        {"openai/gpt-5": 12, "google/gemini": 20},  # both common, not far apart
+    ],
+)
+def test_reruns_that_are_rare_or_even_are_not_flagged(tmp_path, fake_eval_script, monkeypatch, reruns):
+    data = _two_model_run(tmp_path, fake_eval_script, monkeypatch, reruns)
+    assert "Uneven re-runs" not in ee.render_report(data)
+
+
+def test_summary_names_reruns_even_when_they_are_even(tmp_path, fake_eval_script, monkeypatch):
+    data = _two_model_run(tmp_path, fake_eval_script, monkeypatch, {"openai/gpt-5": 12, "google/gemini": 20})
+    summary = ee.render_report(data).split("### Parent Log Directory")[0]
+    assert "no asymmetric exclusions, attrition, or retry activity" not in summary.lower()
+    assert "Episodes were re-run after crashes: baseline / openai/gpt-5 (12), treatment / google/gemini (20)." in summary
+
+
+def test_uneven_reruns_against_a_model_with_none_are_flagged():
+    pairs = [
+        {"model": "a", "samples_total": 20, "sample_retries": 0},
+        {"model": "b", "samples_total": 20, "sample_retries": 10},
+    ]
+    assert "b 0.5 re-runs per episode" in ee.uneven_reruns(pairs)
+
+
+def test_uneven_reruns_ignore_pairs_without_counts():
+    # Excluded or unfinished pairs have no counts; one model alone is never uneven
+    pairs = [
+        {"model": "a", "samples_total": None, "sample_retries": None},
+        {"model": "b", "samples_total": 20, "sample_retries": 10},
+    ]
+    assert ee.uneven_reruns(pairs) is None
 
 
 # ---------------------------------------------------------------------------

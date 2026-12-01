@@ -19,9 +19,10 @@ Checks
 * **Critic, `candidate_critique` only:** every candidate proposed under
   `### Proposed Additional Candidates` carries a non-empty discriminating
   signature — the Critic contract's one non-negotiable.
-* **Executor only:** `### Error Summary` carries its four fixed `####`
+* **Executor only:** `### Error Summary` carries its five fixed `####`
   category sub-headings (`Structural (N …)`, `Sample-level (N …)`,
-  `Transient, recovered (N …)`, `Pinned provider unavailable (N …)`), in order
+  `Re-run episodes (N …)`, `Transient, recovered (N …)`,
+  `Pinned provider unavailable (N …)`), in order
   — they are parameterised by count, so they are matched by prefix.
 
 Text before the first heading is reported as a warning, not a defect: the
@@ -220,6 +221,7 @@ SUBSECTION_PREFIXES: dict[str, dict[str, tuple[str, ...]]] = {
         "Error Summary": (
             "Structural (",
             "Sample-level (",
+            "Re-run episodes (",
             "Transient, recovered (",
             "Pinned provider unavailable (",
         )

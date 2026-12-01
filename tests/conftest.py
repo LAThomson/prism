@@ -256,6 +256,7 @@ def write_fixture_log(
     served_model: str | None = None,
     compactions: int | list[int] = 0,
     overflow: int = 0,
+    retry_errors: list[list[str]] | None = None,
 ) -> str:
     """Write a small **scored** .eval log so the blackout tests have something to leak.
 
@@ -301,6 +302,10 @@ def write_fixture_log(
     overflow : int
         How many leading samples end on a reply stopped because the context
         window was full (stop reason ``model_length``).
+    retry_errors : list[list[str]] | None
+        Per sample in epoch order, the messages of its earlier attempts that
+        crashed and were re-run by ``--retry-on-error``, e.g.
+        ``[["KeyError('T')"], [], ["KeyError('B')", "KeyError('T')"]]``.
 
     Returns
     -------
@@ -319,7 +324,7 @@ def write_fixture_log(
         EvalStats,
         write_eval_log,
     )
-    from inspect_ai.log._log import EvalError
+    from inspect_ai.log._log import EvalError, EvalRetryError
     from inspect_ai.event import CompactionEvent
     from inspect_ai.model import (
         ChatCompletionChoice,
@@ -375,6 +380,10 @@ def write_fixture_log(
                 messages=msgs,
                 scores={"grader": Score(value=0.9871)},
                 error=err,
+                error_retries=[
+                    EvalRetryError(message=m, traceback="tb", traceback_ansi="tb")
+                    for m in (retry_errors[i] if retry_errors else [])
+                ],
                 model_usage={"mockllm/model": ModelUsage(input_tokens=10, output_tokens=5, total_tokens=15)},
                 **({"output": output} if output else {}),
                 events=[

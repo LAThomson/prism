@@ -237,6 +237,15 @@ Relay it unchanged and do not re-run the pair yourself; like the structural tag,
 
 Once any pair shows a `[credentials]` refusal for a model, the runner starts no further pair on that model: each is recorded `aborted`, and a line under the execution matrix gives the reason (`[credentials] Skipped: <pair> found the provider refusing <model> on account credit or a usage cap, …`). Pairs already running finish on their own, within the model request limit (`model_timeout_seconds`). Pairs on other models carry on.
 
+#### Re-run episodes (N condition-model pair(s))
+
+Criterion: one or more samples in the pair's log crashed and were restarted from scratch by `--retry-on-error` (the matrix's Sample-Level Retries). Displays `None.` if no episode was re-run. A restarted episode begins again, so the finished episodes are survivors of the crashes: when a crash follows what the agent does (a tool it calls, a message it writes), the pair's data are selected on that behaviour. Each pair carries a **Why re-run** line grouping the crashed attempts by kind, under the same rule as the **Errors** line above.
+
+For each:
+- **`<condition> / <model>`**: `R` re-runs across `E` of `Y` episodes.
+
+When one model was re-run at least 0.25 times per episode and at least three times as often as another model (pooled over each model's pairs), the Summary names it: `Uneven re-runs between models: <model> <rate> re-runs per episode, <model> <rate>. …`. Relay it unchanged: comparisons between those models carry a selection caveat. Re-runs that are not uneven are still listed in the Summary (`Episodes were re-run after crashes: …`).
+
 #### Transient, recovered (N condition-model pair(s))
 
 Criterion: error occurred during execution, but a subsequent retry succeeded; net outcome was success. Displays `None.` if no transient failures were absorbed.

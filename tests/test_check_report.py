@@ -476,6 +476,14 @@ def test_executor_synthetic_conformant_and_missing_subheading() -> None:
     assert any("missing its `#### Sample-level (" in d for d in defects), defects
 
 
+def test_executor_report_needs_its_rerun_section() -> None:
+    # Re-runs select the finished episodes, so the section may not be dropped
+    report = _executor_report().replace("#### Re-run episodes (0 condition-model pair(s))\n\nNone.\n\n", "")
+    report = "\n".join(l for l in report.splitlines() if not l.startswith("#### Re-run episodes ("))
+    defects, _ = cr.check_report("executor", report)
+    assert any("missing its `#### Re-run episodes (" in d for d in defects), defects
+
+
 @pytest.mark.parametrize(
     "relative",
     [

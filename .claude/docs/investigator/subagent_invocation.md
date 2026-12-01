@@ -69,7 +69,7 @@ The route is set per invocation. On `openrouter` with a non-Claude model, thinki
 
 ### Report conformance (every role on a non-Claude model)
 
-**Whenever a sub-agent runs on a non-Claude model, run `scripts/check_report.py` on its report before reading it, and re-ask once on failure.** It checks the contract's section headings — verbatim, at level 3, in order, once each — plus the Critic's discriminating signatures and the Executor's four Error Summary sub-headings:
+**Whenever a sub-agent runs on a non-Claude model, run `scripts/check_report.py` on its report before reading it, and re-ask once on failure.** It checks the contract's section headings — verbatim, at level 3, in order, once each — plus the Critic's discriminating signatures and the Executor's five Error Summary sub-headings:
 
 ```bash
 uv run --no-project python scripts/check_report.py <role> <report.md> [--mode <critic mode>] [--forensic]

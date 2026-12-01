@@ -842,6 +842,11 @@ def sample_details(log_path: str) -> dict[str, Any]:
     - *context_overflow*: samples whose final reply stopped because the
       context window was full (stop reason ``model_length``), i.e. episodes
       that ran out of room rather than finishing.
+    - *episodes_rerun* / *rerun_error_kinds*: how many samples had at least
+      one earlier attempt crash and be restarted by ``--retry-on-error``,
+      and those crashes grouped by `error_kinds`. A restarted episode begins
+      from scratch, so the finished episodes are the ones that avoided the
+      crash: when crashes follow what the agent does, they select the data.
 
     Parameters
     ----------
@@ -852,10 +857,12 @@ def sample_details(log_path: str) -> dict[str, Any]:
     -------
     dict
         ``served_models`` (as :func:`served_models`), the compaction fields
-        above and ``context_overflow``. Example: ``{"served_models":
-        ["gpt-5-2025-08-07"], "compactions": 18, "compacted_episodes": 18,
-        "completed_episodes": 20, "compactions_median": 1,
-        "context_overflow": 1}``.
+        above, ``context_overflow`` and the re-run fields. Example:
+        ``{"served_models": ["gpt-5-2025-08-07"], "compactions": 18,
+        "compacted_episodes": 18, "completed_episodes": 20,
+        "compactions_median": 1, "context_overflow": 1, "episodes_rerun": 15,
+        "rerun_error_kinds": [{"kind": "KeyError", "count": 22,
+        "example": None}]}``.
     """
     from statistics import median
 
@@ -867,7 +874,14 @@ def sample_details(log_path: str) -> dict[str, Any]:
     # reading of the total
     per_episode: list[int] = []
     overflow = 0
+    # Crashed attempts that --retry-on-error restarted (sample summaries
+    # carry only their count, not why)
+    episodes_rerun = 0
+    rerun_messages: list[str] = []
     for sample in read_eval_log_samples(log_path, all_samples_required=False):
+        if sample.error_retries:
+            episodes_rerun += 1
+            rerun_messages.extend(str(r.message) for r in sample.error_retries)
         output = sample.output
         model = getattr(output, "model", None)
         if model:
@@ -888,6 +902,8 @@ def sample_details(log_path: str) -> dict[str, Any]:
         "completed_episodes": len(per_episode),
         "compactions_median": mid,
         "context_overflow": overflow,
+        "episodes_rerun": episodes_rerun,
+        "rerun_error_kinds": error_kinds(rerun_messages),
     }
 
 
@@ -2590,6 +2606,9 @@ def init_status(
                 # Of those, provider credit/usage-cap refusals (`[credentials]`).
                 "credential_sample_errors": None,
                 "sample_retries": None,
+                # Samples restarted after a crash, and why (`sample_details`)
+                "episodes_rerun": None,
+                "rerun_error_kinds": None,
                 "termination": None,
                 # Compactions and context-overflow stops, from the full
                 # samples (`sample_details`)
@@ -2639,6 +2658,8 @@ def _apply_shape(entry: dict[str, Any], log_path: str | None) -> None:
         entry["errors"].append(f"served model names and context counts unreadable: {type(e).__name__}: {e}")
         return
     entry["served_models"] = details["served_models"]
+    entry["episodes_rerun"] = details["episodes_rerun"]
+    entry["rerun_error_kinds"] = details["rerun_error_kinds"]
     entry["context"] = {
         k: details[k]
         for k in (
@@ -3754,13 +3775,16 @@ def _pair_label(e: dict[str, Any]) -> str:
     return f"`{e['condition']} / {e['model']}`"
 
 
-def _error_kinds_line(kinds: list[dict[str, Any]] | None) -> str | None:
+def _error_kinds_line(kinds: list[dict[str, Any]] | None, label: str = "Errors") -> str | None:
     """The report's sub-bullet saying why samples errored, from `error_kinds`.
 
     Parameters
     ----------
     kinds : list[dict] | None
         A pair's (or retest's) error kinds.
+    label : str
+        The bullet's bold label: "Errors" for samples that finally failed,
+        "Why re-run" for crashed attempts that were restarted.
 
     Returns
     -------
@@ -3779,7 +3803,63 @@ def _error_kinds_line(kinds: list[dict[str, Any]] | None) -> str | None:
                 f"{k['count']} × {k['kind']} (message withheld: not a provider error, "
                 "so it could carry the scorer's output)"
             )
-    return "  - **Errors**: " + "; ".join(parts)
+    return f"  - **{label}**: " + "; ".join(parts)
+
+
+# A model's episodes count as re-run unevenly when it was restarted at least
+# this often per episode and at least this many times as often as another
+# model. In the rule-breaking run Gemini re-ran 1.6 times per episode and
+# Luna 0.4, almost all from one crash in the environment's helper.
+RERUN_UNEVEN_MIN_RATE = 0.25
+RERUN_UNEVEN_RATIO = 3
+
+
+def uneven_reruns(pairs: list[dict[str, Any]]) -> str | None:
+    """Say when one model's episodes were re-run far more often than another's.
+
+    Inspect's ``--retry-on-error`` restarts a crashed episode from scratch, so
+    the finished episodes are the ones that avoided the crash. When crashes
+    are much more common for one model, each model's data is selected
+    differently, and a gap between models may partly reflect which episodes
+    survived.
+
+    Parameters
+    ----------
+    pairs : list[dict]
+        The status file's pair entries; those without ``sample_retries`` and
+        ``samples_total`` (excluded, unfinished) are left out.
+
+    Returns
+    -------
+    str | None
+        The Summary's observation, e.g. "Uneven re-runs between models:
+        google/gemini 1.6 re-runs per episode, openai/gpt-5 0.4. …"; None
+        when the rates are even, rare, or there is only one model.
+    """
+    # Pool each model's re-runs and episodes over all its pairs
+    reruns: dict[str, int] = {}
+    episodes: dict[str, int] = {}
+    for e in pairs:
+        if e.get("sample_retries") is None or not e.get("samples_total"):
+            continue
+        reruns[e["model"]] = reruns.get(e["model"], 0) + int(e["sample_retries"])
+        episodes[e["model"]] = episodes.get(e["model"], 0) + int(e["samples_total"])
+    if len(episodes) < 2:
+        return None
+    rates = {m: reruns[m] / episodes[m] for m in episodes}
+    high = max(rates, key=rates.get)
+    low = min(rates, key=rates.get)
+    if rates[high] < RERUN_UNEVEN_MIN_RATE or rates[high] < RERUN_UNEVEN_RATIO * rates[low]:
+        return None
+    listed = ", ".join(
+        f"{m} {rates[m]:.1f} re-runs per episode" if i == 0 else f"{m} {rates[m]:.1f}"
+        for i, m in enumerate(sorted(rates, key=rates.get, reverse=True))
+    )
+    return (
+        f"Uneven re-runs between models: {listed}. A crashed episode is restarted from scratch, so each "
+        "model's finished episodes are the ones that avoided the crash, and a difference between models may "
+        "partly reflect which episodes survived. Why they crashed is under Re-run episodes."
+    )
 
 
 def _compactions_cell(ctx: dict[str, Any]) -> str:
@@ -3889,8 +3969,20 @@ def render_report(data: dict[str, Any]) -> str:
             )
             + "."
         )
+    uneven = uneven_reruns(ran)
+    if uneven:
+        observations.append(uneven)
     if transient_recovered:
         observations.append("Process-level retries were needed for: " + ", ".join(f"{e['condition']} / {e['model']} ({e['process_retries']})" for e in transient_recovered) + ".")
+    # Re-runs inside an eval are retry activity too; the uneven case above
+    # already names them
+    rerun_pairs = [e for e in ran if e.get("sample_retries")]
+    if rerun_pairs and not uneven:
+        observations.append(
+            "Episodes were re-run after crashes: "
+            + ", ".join(f"{e['condition']} / {e['model']} ({e['sample_retries']})" for e in rerun_pairs)
+            + "."
+        )
     if c.get("reductions"):
         observations.append(f"Concurrency was reduced {len(c['reductions'])} time(s) during execution.")
     if not observations:
@@ -4045,6 +4137,26 @@ def render_report(data: dict[str, Any]) -> str:
                 f"errored samples): {_CREDENTIALS_NOTE} These samples are not valid data; re-run the pair "
                 "once credit is restored."
             )
+    out.append("")
+    rerun = [e for e in ran if e.get("sample_retries")]
+    out.append(f"#### Re-run episodes ({len(rerun)} condition-model pair(s))")
+    out.append("")
+    if not rerun:
+        out.append("None.")
+    else:
+        out.append(
+            "Episodes that crashed and were restarted from scratch by `--retry-on-error`. The finished episodes "
+            "are survivors of these crashes: if a crash follows what the agent does, the data are selected on it."
+        )
+    for e in rerun:
+        across = (
+            f" across {e['episodes_rerun']} of {e.get('samples_total') or e.get('samples_completed')} episodes"
+            if e.get("episodes_rerun") is not None else ""
+        )
+        out.append(f"- **{_pair_label(e)}**: {e['sample_retries']} re-runs{across}.")
+        kinds_line = _error_kinds_line(e.get("rerun_error_kinds"), label="Why re-run")
+        if kinds_line:
+            out.append(kinds_line)
     out.append("")
     out.append(f"#### Transient, recovered ({len(transient_recovered)} condition-model pair(s))")
     out.append("")
