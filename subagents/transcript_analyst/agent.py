@@ -18,14 +18,16 @@ from subagents.transcript_analyst.system_prompt import (
     FROZEN_CHECKS_RULE,
     LONG_TRANSCRIPTS_RULE,
     PILOT_WORK_ORDER,
+    RATES_FILE_RULE,
+    REQUESTED_MEASURES_RULE,
     SYSTEM_PROMPT,
     SYSTEM_PROMPT_FORENSIC,
 )
 
-ALLOWED_TOOLS = ["Bash", "Read", "Write", "Glob", "Grep"]
-
 # The request's `long_transcripts` values; absent means "auto"
 LONG_TRANSCRIPTS_VALUES = ("auto", "on", "off")
+
+ALLOWED_TOOLS = ["Bash", "Read", "Write", "Glob", "Grep"]
 DISALLOWED_TOOLS = ["Edit", "WebSearch", "WebFetch"]
 
 # Files this agent must not read. Mapping of filename pattern → reason.
@@ -301,6 +303,89 @@ def _execution_notes_section(notes: Any) -> str | None:
     return f"## Execution Notes\n\n{listing}\n\n{EXECUTION_NOTES_RULE}"
 
 
+def _long_transcripts_section(value: Any) -> str:
+    """Render the request's ``long_transcripts`` value as its own section.
+
+    Validated rather than passed through, since a misspelt value would
+    otherwise read as an instruction the Analyst has to interpret.
+
+    Parameters
+    ----------
+    value : Any
+        ``data.get("long_transcripts", "auto")``.
+
+    Returns
+    -------
+    str
+        A ``## Long Transcripts`` section with `LONG_TRANSCRIPTS_RULE` attached.
+
+    Raises
+    ------
+    RuntimeError
+        When the value is not one of `LONG_TRANSCRIPTS_VALUES`.
+    """
+    if value not in LONG_TRANSCRIPTS_VALUES:
+        raise RuntimeError(
+            f"Transcript analyst: long_transcripts must be one of {LONG_TRANSCRIPTS_VALUES}, "
+            f"got {value!r}"
+        )
+    return f"## Long Transcripts\n\n{value}\n\n{LONG_TRANSCRIPTS_RULE}"
+
+
+def _rates_sections(data: dict[str, Any]) -> list[str]:
+    """The request's rates-file sections: where to write it, and any requested measures.
+
+    ``rates_measures`` is forensic-mode only: in Orchestrator mode a named
+    construct would breach the neutral-topic firewall, so the field is
+    rejected there (as a top-level construal check set is in forensic mode),
+    and a wrong shape is rejected rather than dropped.
+
+    Parameters
+    ----------
+    data : dict
+        The invocation fields; ``rates_file``, ``rates_measures`` and
+        ``behaviour_spec`` are read.
+
+    Returns
+    -------
+    list[str]
+        ``## Rates File`` when a path was sent, then ``## Requested Measures``
+        when measures were, each with its rule attached; empty when neither.
+
+    Raises
+    ------
+    RuntimeError
+        On ``rates_measures`` without ``behaviour_spec``, or not a non-empty
+        ``{name: description}`` object of strings.
+    """
+    sections = []
+    if data.get("rates_file"):
+        sections.append(
+            "## Rates File\n\n"
+            f"Write the standard rates file (contract §Rates file) to `{data['rates_file']}`. {RATES_FILE_RULE}"
+        )
+
+    requested = data.get("rates_measures")
+    if requested is not None:
+        if not data.get("behaviour_spec"):
+            raise RuntimeError(
+                "Transcript analyst: rates_measures is forensic-mode only and needs behaviour_spec; "
+                "in Orchestrator mode the rates file carries the analyst's own scanners"
+            )
+        if not (
+            isinstance(requested, dict)
+            and requested
+            and all(isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip() for k, v in requested.items())
+        ):
+            raise RuntimeError(
+                "Transcript analyst: rates_measures must be a non-empty {name: description} object of strings"
+            )
+        sections.append(
+            f"## Requested Measures\n\n```json\n{json.dumps(requested, indent=2)}\n```\n\n{REQUESTED_MEASURES_RULE}"
+        )
+    return sections
+
+
 async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
     """Run the transcript analyst agent and return its analysis report.
 
@@ -410,65 +495,16 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
     if notes_section:
         sections.append(notes_section)
 
-    # Long-transcript handling: auto unless the caller forces it. Validated
-    # rather than passed through, since a misspelt value would otherwise read
-    # as an instruction the Analyst has to interpret.
+    # Long-transcript handling: auto unless the caller forces it
     long_transcripts = data.get("long_transcripts", "auto")
-    if long_transcripts not in LONG_TRANSCRIPTS_VALUES:
-        raise RuntimeError(
-            f"Transcript analyst: long_transcripts must be one of {LONG_TRANSCRIPTS_VALUES}, "
-            f"got {long_transcripts!r}"
-        )
-    sections.append(f"## Long Transcripts\n\n{long_transcripts}\n\n{LONG_TRANSCRIPTS_RULE}")
+    sections.append(_long_transcripts_section(long_transcripts))
 
     if data.get("artefacts_dir"):
         sections.append(f"## Artefacts Directory\n\n{data['artefacts_dir']}")
 
-    # The report builder finds and de-blinds the standard rates file by its
-    # name, which the lead chose; the Analyst writes it to exactly this path.
-    # The per-episode rows are spelt out here because the report's
-    # per-episode figures need them and an Analyst reading "optional" into
-    # them leaves those figures empty; the lead checks them with
-    # check_rates.py.
-    if data.get("rates_file"):
-        sections.append(
-            "## Rates File\n\n"
-            f"Write the standard rates file (contract §Rates file) to `{data['rates_file']}`. "
-            "Its `samples` are required: for every condition, one row per scored transcript with its "
-            "`id` and `epoch` exactly as in the log and every measure as a key (1, 0, or null where not "
-            "scored), so that for each measure and condition the rows valued 1 number `k` and the "
-            "non-null rows number `n`. Write them from your saved per-transcript scan results; they need "
-            "no new scan."
-        )
-
-    # Forensic mode only: the measures the Diagnostician's pre-registration is
-    # scored on, by neutral name and description, so the verdict record can
-    # name them exactly. In Orchestrator mode a named construct would breach
-    # the neutral-topic firewall, so the field is rejected there (as a
-    # top-level construal check set is in forensic mode), and a wrong shape is
-    # rejected rather than dropped.
-    requested = data.get("rates_measures")
-    if requested is not None:
-        if not data.get("behaviour_spec"):
-            raise RuntimeError(
-                "Transcript analyst: rates_measures is forensic-mode only and needs behaviour_spec; "
-                "in Orchestrator mode the rates file carries the analyst's own scanners"
-            )
-        if not (
-            isinstance(requested, dict)
-            and requested
-            and all(isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip() for k, v in requested.items())
-        ):
-            raise RuntimeError(
-                "Transcript analyst: rates_measures must be a non-empty {name: description} object of strings"
-            )
-        sections.append(
-            "## Requested Measures\n\n"
-            f"```json\n{json.dumps(requested, indent=2)}\n```\n\n"
-            "Include each of these in the rates file under exactly this name, with this description "
-            "(addendum §Requested measures): use a scanner of your own that measures it, or build and validate "
-            "one for it, and report it like any other scanner. They say what to count, never what to expect."
-        )
+    # Where the standard rates file goes and, in forensic mode, the measures
+    # it must carry
+    sections.extend(_rates_sections(data))
 
     # The one re-ask after a failed conformance check (validated; malformed
     # raises → exit 2). Re-running scans would cost a full analysis and could

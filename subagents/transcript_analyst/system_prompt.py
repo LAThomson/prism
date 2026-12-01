@@ -183,6 +183,21 @@ This invocation is a **construal-check pilot**: small unscored batches that scre
 FROZEN_CHECKS_RULE: str = """\
 A check with a `frozen` file was validated in its pilot, and its question, view and scanner are **fixed**. Put it in your check file as `{"id": "<id>", "frozen": "<the frozen file>"}` and nothing else; the scan runner takes the question, view and scanner from that file and refuses any change. Validate it on these transcripts as usual (a cross-family validator or your own hand labels). **Never reword, narrow, widen or replace it.** It reads whole episodes, never windows, even when long-transcript handling is on; episodes too long for its view are counted as `too_long` and leave its denominator, so list them under §Transcript exclusions. If it fails validation here, label it `not scorable [unvalidated]` and report it so: the check is void for this round, and a reworded check would measure the arm with a different instrument from the one its pilot passed."""
 
+# The rule that travels with the request's `rates_file` path, after the
+# sentence naming it. The report builder finds and de-blinds the standard rates
+# file by the name the lead chose, so the Analyst writes it to exactly that
+# path. The per-episode rows are spelt out because the report's per-episode
+# figures need them, and an Analyst reading "optional" into them leaves those
+# figures empty; the lead checks them with check_rates.py.
+RATES_FILE_RULE: str = """\
+Its `samples` are required: for every condition, one row per scored transcript with its `id` and `epoch` exactly as in the log and every measure as a key (1, 0, or null where not scored), so that for each measure and condition the rows valued 1 number `k` and the non-null rows number `n`. Write them from your saved per-transcript scan results; they need no new scan."""
+
+# The rule that travels with a forensic request's `rates_measures`: the
+# measures the Diagnostician's pre-registration is scored on, by neutral name
+# and description, so the verdict record can name them exactly.
+REQUESTED_MEASURES_RULE: str = """\
+Include each of these in the rates file under exactly this name, with this description (addendum §Requested measures): use a scanner of your own that measures it, or build and validate one for it, and report it like any other scanner. They say what to count, never what to expect."""
+
 # The rule that travels with every `execution_notes` field. Rendered under
 # `## Execution Notes` in the request, beside the notes it governs, so the
 # Analyst reads them as data-quality context and nothing more.
