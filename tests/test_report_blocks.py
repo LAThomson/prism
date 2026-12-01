@@ -718,13 +718,13 @@ def test_run_facts_cost_breakdown_includes_analyst_scans(tmp_path):
 
 
 @pytest.mark.parametrize("calls, shown", [(12, True), (0, False)])
-def test_belief_probe_spend_has_its_own_line_when_the_probe_ran(tmp_path, calls, shown):
+def test_uptake_check_spend_has_its_own_line_when_the_check_ran(tmp_path, calls, shown):
     run = _run(tmp_path)
-    run.spend.update(total_cost_usd=2.0, analyst_calls={"total_cost_usd": 0.25}, probe_calls={"total_cost_usd": 0.5 if calls else 0.0, "calls": calls})
+    run.spend.update(total_cost_usd=2.0, analyst_calls={"total_cost_usd": 0.25}, uptake_calls={"total_cost_usd": 0.5 if calls else 0.0, "calls": calls})
     facts = fill("<run-facts/>", run).html
     table = fill("<cost-table/>", run).html
-    assert ("Belief probe: $0.50" in facts) is shown
-    assert ("<td>Belief probe</td><td>$0.50</td>" in table) is shown
+    assert ("Uptake check: $0.50" in facts) is shown
+    assert ("<td>Uptake check</td><td>$0.50</td>" in table) is shown
 
 
 def test_report_build_spend_is_set_aside_and_shown_beside_the_total(tmp_path):

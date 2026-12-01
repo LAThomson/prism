@@ -421,7 +421,7 @@ def write_fixture_log(
 def write_agent_log(path: str, *, samples: list[list[dict]], model_args: dict | None = None) -> str:
     """Write an .eval log whose samples carry agent and simulator model events.
 
-    The belief probe replays these events, so each one is written the way
+    The uptake check replays these events, so each one is written the way
     Inspect records a real call: its full input, the tools offered, the tool
     choice and the generation config.
 
@@ -491,9 +491,9 @@ def write_agent_log(path: str, *, samples: list[list[dict]], model_args: dict | 
             )
         )
     spec = EvalSpec(
-        run_id="probe-run",
+        run_id="uptake-run",
         created=now,
-        task="probe_task",
+        task="uptake_task",
         task_id="t1",
         task_version=0,
         dataset=EvalDataset(name=None, samples=len(samples), sample_ids=[s.id for s in eval_samples]),

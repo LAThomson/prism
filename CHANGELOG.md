@@ -8,14 +8,14 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 - Each new edit is now piloted before its arm runs: about ten episodes of the edited setting run unscored (the new `no_score` runner override), and one Analyst rates the arm's manipulation check on them beside control transcripts. An arm passes only if its check moves at least 20 points in the intended direction; an edit that doesn't may be revised once, then the arm is dropped. Across ten archived demo runs about a dozen arms were voided by their checks, mostly from edits too weak to move the model's reading or checks with no room to move, and two runs that skipped the old control-only pilot each lost a round.
 - The Designer and the Explorer now write each edit at two or three strengths, from the mildest wording that might register to the feature stated plainly. The pilot runs every strength, and the arm uses the mildest one whose check moved, so the trade between a realistic edit and one the model notices is settled by evidence rather than guessed.
-- The Variant Designer now has a **belief probe** (`scripts/belief_probe.py`) for testing and revising each edit before its pilot:
+- The Variant Designer now has an **uptake check** (`scripts/uptake_check.py`) for testing and revising each edit before its pilot:
   - It replays an unmodified episode to where the model reads the edit's original text, or to a later point the Designer marks.
   - It swaps each strength's wording in everywhere the original appears, and samples the model's next turn about ten times per strength and ten times unedited.
   - A reader of a different model family judges each turn on the Designer's question. If most turns say nothing either way, every condition is asked one neutral question instead, labelled elicited.
   - A blind read flags anything that looks inserted, keeping only flags that quote the edited words, and turns treating the situation as a test are counted. When the unedited model already answers yes to the neutral question, the summary says the asked counts can't show the edit.
   - The Designer sees only those counts and flags, never the turns. It revises each edit up to three times, within a $5 budget per invocation that `spend.py` counts.
-  - The pilot still decides every arm. `scripts/check_probe_text.py` confirms after the pilot that each probed strength's text is what the shipped diff produced.
-  - `spend.py` and the report show the probe's spend on its own line. The Designer can't open eval logs, and its probes are capped across all variants as well as per variant.
+  - The pilot still decides every arm. `scripts/check_uptake_text.py` confirms after the pilot that each checked strength's text is what the shipped diff produced.
+  - `spend.py` and the report show the uptake check's spend on its own line. The Designer can't open eval logs, and its checks are capped across all variants as well as per variant.
 
   In a forensics run on Gemini 3.1 Flash-Lite, two edits failed their pilots because the model's reading never moved, and were dropped rather than revised, since each pilot cost about 38 minutes and $31.
 - `launch_subagent.py` now refuses an Executor launch unless every edited arm has a passed pilot recorded in the label map (`scripts/check_pilots.py`), so the pilot can't be skipped to save money.

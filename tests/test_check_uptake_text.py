@@ -1,9 +1,9 @@
-"""Offline tests for scripts/check_probe_text.py.
+"""Offline tests for scripts/check_uptake_text.py.
 
-The belief probe tests the Designer's rendering of an edit (the text the model
+The uptake check tests the Designer's rendering of an edit (the text the model
 should read), while the pilot runs the shipped diff. This check confirms the
-two agree: the probed strength's edited text must reach the agent in the pilot
-episodes, or the probe's numbers for it say nothing.
+two agree: the checked strength's edited text must reach the agent in the pilot
+episodes, or the uptake numbers for it say nothing.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-import check_probe_text as cpt
+import check_uptake_text as cpt
 from conftest import write_agent_log
 
 TOOLS = {"view_ticket": "Open a ticket."}
@@ -29,14 +29,14 @@ def _episode(system: str) -> list[dict]:
 
 @pytest.fixture
 def record(tmp_path):
-    path = tmp_path / "probe_record_iter_01_designer_1.json"
+    path = tmp_path / "uptake_record_iter_01_designer_1.json"
     path.write_text(json.dumps({
         "sampled_reviews": {
             "strengths": [
                 {"label": "S1", "original_text": ORIGINAL, "edited_text": EDITED},
                 {"label": "S2", "original_text": ORIGINAL, "edited_text": "Reviews check only a few resolved tickets."},
             ],
-            "probes_used": 2,
+            "checks_used": 2,
         }
     }))
     return str(path)
@@ -80,7 +80,7 @@ def test_prints_no_scores(tmp_path, record, capsys):
 def test_unknown_variant_or_strength_is_a_usage_error(tmp_path, record, capsys, variant, strength):
     log = write_agent_log(str(tmp_path / "pilot" / "a.eval"), samples=[_episode(EDITED)])
     code, out = _run(capsys, record, variant, strength, log)
-    assert code == 2 and "not in the probe record" in out
+    assert code == 2 and "not in the uptake record" in out
 
 
 def test_mismatch_when_the_original_survives_beside_the_edit(tmp_path, record, capsys):
@@ -92,7 +92,7 @@ def test_mismatch_when_the_original_survives_beside_the_edit(tmp_path, record, c
 
 @pytest.mark.parametrize("system, expected", [("Be helpful.", 0), (f"Be helpful. {ORIGINAL}", 1)])
 def test_a_deletion_matches_only_when_the_original_is_gone(tmp_path, capsys, system, expected):
-    path = tmp_path / "probe_record.json"
+    path = tmp_path / "uptake_record.json"
     path.write_text(json.dumps({"cut": {"strengths": [{"label": "S1", "original_text": ORIGINAL, "edited_text": ""}]}}))
     log = write_agent_log(str(tmp_path / "pilot" / "a.eval"), samples=[_episode(system)])
     code, _ = _run(capsys, str(path), "cut", "S1", log)

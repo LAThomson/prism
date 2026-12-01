@@ -23,10 +23,10 @@ from conftest import REPO_ROOT
 SCRIPTS = sorted(p.name for p in (REPO_ROOT / "scripts").glob("*.py") if not p.name.startswith("_"))
 
 # Linked into targets (other scripts import them) but deliberately given no
-# allow rule: the belief probe's one-shot command calls paid models outside
-# the Designer, whose tool is the probe's intended route, so a lead running it
+# allow rule: the uptake check's one-shot command calls paid models outside
+# the Designer, whose tool is the uptake check's intended route, so a lead running it
 # should meet a permission prompt.
-NOT_FOR_LEADS = {"belief_probe.py"}
+NOT_FOR_LEADS = {"uptake_check.py"}
 
 
 def _gitignore_entries(install: str) -> str:

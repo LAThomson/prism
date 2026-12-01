@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Check that a probed strength's text really reached the agent in its pilot.
+"""Check that an uptake-checked strength's text really reached the agent in its pilot.
 
-The Variant Designer's belief probe tests each strength by swapping the
+The Variant Designer's uptake check tests each strength by swapping the
 Designer's own rendering of it (`edited_text`, the text the model should read)
 into a recorded episode. The pilot runs the shipped diff instead, which is
 often code that builds the prompt at run time. If the two disagree, the
-probe's numbers describe an edit that never ran. This check reads the pilot
+uptake numbers describe an edit that never ran. This check reads the pilot
 cell's logs and confirms the edited text appears in the agent's input (its
 messages or tool descriptions) in every episode.
 
@@ -15,7 +15,7 @@ Usage
 -----
 ::
 
-    uv run python scripts/check_probe_text.py <probe_record.json> <variant> <strength> <pilot .eval or dir>
+    uv run python scripts/check_uptake_text.py <uptake_record.json> <variant> <strength> <pilot .eval or dir>
 
 Prints ``matched (k of k episodes)`` or ``mismatch: the edited text reached
 the agent in j of k episodes: "<first 80 characters>"``. Exit codes: ``0``
@@ -30,7 +30,7 @@ import json
 import os
 import sys
 
-from belief_probe import _agent_calls, _pattern, _reads, normalise
+from uptake_check import _agent_calls, _pattern, _reads, normalise
 
 
 def _log_paths(target: str) -> list[str]:
@@ -48,7 +48,7 @@ def episodes_reached(log_paths: list[str], original_text: str, edited_text: str)
     log_paths : list[str]
         The pilot cell's ``.eval`` logs.
     original_text, edited_text : str
-        The probed strength's text before and after the edit, as the model
+        The checked strength's text before and after the edit, as the model
         reads it. An empty edited text is a deletion: it counts as reached
         everywhere, and only the original's absence shows the edit ran.
 
@@ -89,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
         None,
     )
     if entry is None:
-        print(f"{variant} {strength} is not in the probe record {record_path}")
+        print(f"{variant} {strength} is not in the uptake record {record_path}")
         return 2
     paths = _log_paths(target)
     if not paths:

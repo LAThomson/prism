@@ -298,7 +298,7 @@ In a Model Forensics investigation the Analyst additionally takes a `behaviour_s
     ],
     "elimination_targets": ["C3"],
     "constraints": "Single-file diffs only this round.",
-    "probe": {
+    "uptake_check": {
         "log": "/absolute/path/to/iterations/00_round0/logs/c_b912/<pool>.eval",
         "samples": [["normal_turn_100", 18], ["normal_turn_100", 3]],
         "reader_model": "anthropic/claude-haiku-5-5",
@@ -319,14 +319,14 @@ In a Model Forensics investigation the Analyst additionally takes a `behaviour_s
 - `elimination_targets` is optional and triggers a **positive-control variant** per named candidate (outside `variant_budget`). Each target costs a condition — name one only where retiring it would change the leading explanation or move the equivalence-class boundary
 - Only `live` candidates are sent
 - `conformance_defects` and `previous_report` are optional and sent only together, only for the one re-ask after `check_report.py designer` fails (§Report conformance); the Designer carries its variants and diffs over unchanged
-- `probe` is optional and gives the Designer the **belief probe** (`scripts/belief_probe.py`), two in-process tools for testing and revising each edit before the pilot. Its keys are:
+- `uptake_check` is optional and gives the Designer the **uptake check** (`scripts/uptake_check.py`), two in-process tools for testing and revising each edit before the pilot. Its keys are:
   - `log`: an `.eval` of the unmodified environment the diffs apply to: the 1c pool while that environment is the original, else the earlier arm's log;
   - `samples`: 1–5 `[sample id, epoch]` pairs, tried in order until one reads the edit's text;
   - `reader_model`: an Inspect model of a different family from the target;
   - `budget_usd`: default 5;
-  - `model` and `route`: the frozen target and provider slug; the probe refuses when the log's differ.
+  - `model` and `route`: the frozen target and provider slug; the check refuses when the log's differ.
 
-  The probe writes `model_calls_<tag>.jsonl` (counted by `spend.py`), `probe_record_<tag>.json` (each variant's probed strengths, for `check_probe_text.py`) and `probe_turns_<tag>/` (sampled turns, blocked from the Designer) beside the invocation's cost sidecar.
+  The check writes `model_calls_<tag>.jsonl` (counted by `spend.py`), `uptake_record_<tag>.json` (each variant's checked strengths, for `check_uptake_text.py`) and `uptake_turns_<tag>/` (sampled turns, blocked from the Designer) beside the invocation's cost sidecar.
 
 **Returns**: Summary (with fixed-format `**Environment:**` / `**Discriminating variants:**` / `**Off-regime variants:**` / `**Positive controls:**` / `**Headroom:**` lines), proposed variants with diffs and confound declarations, discrimination matrix, variant dependencies (only if applicable), confounds & risks, uncertainties. See `designer_interface_contract.md` for the full request and report format.
 

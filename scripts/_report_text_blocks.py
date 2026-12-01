@@ -480,10 +480,10 @@ def render_run_facts(block: Block, run: RunData) -> str:
             ("Evals", (spend.get("evals") or {}).get("total_cost_usd")),
             ("Analyst scans", (spend.get("analyst_calls") or {}).get("total_cost_usd")),
         ]
-        # The Designer's belief probe, only when it ran
-        probe = spend.get("probe_calls") or {}
-        if probe.get("calls"):
-            parts.append(("Belief probe", probe.get("total_cost_usd")))
+        # The Designer's uptake check, only when it ran
+        uptake = spend.get("uptake_calls") or {}
+        if uptake.get("calls"):
+            parts.append(("Uptake check", uptake.get("total_cost_usd")))
         rows = "".join(f"<li>{k}: ${v:.2f}</li>" for k, v in parts if v is not None)
         # Building this page is not part of the run; its spend is shown
         # beside the total, never in it (see build_report.set_aside_report_build).
@@ -827,14 +827,14 @@ def render_cost_table(block: Block, run: RunData) -> str:
         ("Lead (at API prices)", "lead"),
         ("Evals", "evals"),
         ("Analyst scans", "analyst_calls"),
-        ("Belief probe", "probe_calls"),
+        ("Uptake check", "uptake_calls"),
     ]
     rows = "".join(
         f"<tr><td>{label}</td><td>${spend[key]['total_cost_usd']:.2f}</td></tr>"
         for label, key in parts
-        # A part without a total is skipped, not a crash; so is a probe that never ran.
+        # A part without a total is skipped, not a crash; so is an uptake check that never ran.
         if isinstance(spend.get(key), dict) and spend[key].get("total_cost_usd") is not None
-        and (key != "probe_calls" or spend[key].get("calls"))
+        and (key != "uptake_calls" or spend[key].get("calls"))
     )
     rows += f"<tr><td>Total</td><td>${spend['total_cost_usd']:.2f}</td></tr>"
     return f'<table class="cost-table"><tbody>{rows}</tbody></table>'

@@ -1384,8 +1384,8 @@ async def run_agent(
             directly (the analyst's scanners and validators); see
             `_model_calls_env`.
         mcp_servers: In-process tool servers (`create_sdk_mcp_server`) to
-            offer the agent, keyed by server name, e.g. the Designer's belief
-            probe. Their tool names (``mcp__<server>__<tool>``) must also be
+            offer the agent, keyed by server name, e.g. the Designer's uptake
+            check. Their tool names (``mcp__<server>__<tool>``) must also be
             in `allowed_tools`.
 
     Returns:

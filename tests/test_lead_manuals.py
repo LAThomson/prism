@@ -420,13 +420,13 @@ def test_each_lead_defaults_to_100_episodes_per_arm_and_keeps_three_variants(man
     assert "50 when an episode is expensive" not in text, f"{manual} still halves n for expensive episodes by itself"
 
 
-def test_diagnostician_sends_the_belief_probe_and_checks_its_text_before_piloting():
-    """The Designer probes and revises edits before the pilot, and the probed text is checked against the pilot.
+def test_diagnostician_sends_the_uptake_check_and_checks_its_text_before_piloting():
+    """The Designer checks uptake and revises edits before the pilot, and the checked text is checked against the pilot.
 
     In one forensics run, two edits failed their pilots because the model's
     reading never moved, and were dropped rather than revised: a pilot cost
-    about 38 minutes and $31. The probe makes a revision cost cents, but its
-    numbers mean something only if the probed text is what the shipped diff
+    about 38 minutes and $31. The uptake check makes a revision cost cents, but its
+    numbers mean something only if the checked text is what the shipped diff
     produces.
 
     Returns
@@ -434,9 +434,9 @@ def test_diagnostician_sends_the_belief_probe_and_checks_its_text_before_pilotin
     None
     """
     text = (MANUALS / "diagnostician_responsibilities.md").read_text()
-    lead_in = "**Give the Designer the belief probe.**"
-    assert lead_in in text, "the Diagnostician manual lost its belief probe rule"
+    lead_in = "**Give the Designer the uptake check.**"
+    assert lead_in in text, "the Diagnostician manual lost its uptake check rule"
     rule = text[text.index(lead_in):].split("\n\n", 1)[0]
-    for item in ("`probe`", "different family", "`check_probe_text.py`", "`probe_text`", "Critic"):
-        assert item in rule, f"the belief probe rule no longer mentions {item}"
-    assert text.index(lead_in) < text.index("**Pilot the edits before 3b.**"), "the probe rule must come before the pilot"
+    for item in ("`uptake_check`", "different family", "`check_uptake_text.py`", "`uptake_text`", "Critic"):
+        assert item in rule, f"the uptake check rule no longer mentions {item}"
+    assert text.index(lead_in) < text.index("**Pilot the edits before 3b.**"), "the uptake check rule must come before the pilot"

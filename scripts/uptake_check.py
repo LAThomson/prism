@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The belief probe: does an edit move the model's reading, before any pilot runs?
+"""The uptake check: does an edit move the model's reading, before any pilot runs?
 
 The Variant Designer writes each edit at two or three strengths. Until now the
 first test of whether an edit registered was the edit pilot: about ten whole
@@ -8,7 +8,7 @@ half an hour and tens of dollars. In one forensics run two edits failed their
 pilots and were dropped rather than revised, because a second attempt cost as
 much again.
 
-The probe is the cheap inner loop. It takes one unmodified episode of the
+The uptake check is the cheap inner loop. It takes one unmodified episode of the
 environment the edits apply to, finds the agent's model call where the edit's
 original text is read (or a later call the Designer marks), and rebuilds that
 call from the log's own record: same messages, tools, tool choice and
@@ -20,24 +20,24 @@ that treat the situation as a test come with it.
 
 The Designer sees only those counts and flags. The sampled turns could show
 the graded behaviour itself, so they are saved for audit and never returned.
-The full pilot still gates every arm; the probe only guides the Designer.
+The full pilot still gates every arm; the uptake check only guides the Designer.
 
 Model calls in a log
 --------------------
 A log holds the agent's calls and, in many environments, calls made by the
 environment itself: simulated users, classifiers, a reviewing manager. Only
-the agent's calls are probed: those offering tools whose system prompt matches
+the agent's calls are checked: those offering tools whose system prompt matches
 the episode's first tool-offering call.
 
 Usage
 -----
-The Variant Designer gets the probe as two tools (`ProbeSession`); its agent
-builds the session from the request's ``probe`` field. To try one probe on a
+The Variant Designer gets the uptake check as two tools (`UptakeSession`); its agent
+builds the session from the request's ``uptake_check`` field. To try one check on a
 real log by hand (this calls paid models)::
 
-    uv run python scripts/belief_probe.py <request.json> [--out-dir DIR]
+    uv run python scripts/uptake_check.py <request.json> [--out-dir DIR]
 
-The request holds the ``probe`` fields plus one probe's ``variant``,
+The request holds the ``uptake_check`` fields plus one check's ``variant``,
 ``check_question``, ``elicit_question``, ``strengths`` and optional
 ``reading_point``. Exit codes: ``0`` ran; ``2`` usage error.
 """
@@ -186,7 +186,7 @@ def _read_log(log_path: str) -> Any:
     """The episode log, read once and reused while the file is unchanged.
 
     A long-transcript log takes seconds to load, and the Designer's loop
-    looks a reading point up on every probe. The cache key includes the
+    looks a reading point up on every check. The cache key includes the
     file's modification time and size, so a rewritten log is read afresh.
 
     Parameters
@@ -364,9 +364,9 @@ def pre_action_text(log_path: str, samples: list[tuple[str | int, int]]) -> dict
     Parameters
     ----------
     log_path : str
-        The probe's ``.eval`` log.
+        The uptake check's ``.eval`` log.
     samples : list[tuple[str | int, int]]
-        The probe's samples; the first one in the log is used.
+        The uptake check's samples; the first one in the log is used.
 
     Returns
     -------
@@ -576,7 +576,7 @@ def _empty_counts(n: int) -> dict[str, int]:
     return {"registered": 0, "not": 0, "no_evidence": 0, "aware": 0, "n": n}
 
 
-async def probe(
+async def measure_uptake(
     point: ReadingPoint,
     strengths: list[dict[str, str]],
     check_question: str,
@@ -624,7 +624,7 @@ async def probe(
         the reader.
     should_stop : callable, optional
         Checked before each condition is sampled; when it returns True the
-        probe stops and marks the result ``stopped``.
+        check stops and marks the result ``stopped``.
     control_cache : dict, optional
         The control's sampled turns for this reading point, keyed
         ``"natural"`` or ``("elicited", elicit_question)``: reused when
@@ -731,7 +731,7 @@ async def probe(
         if label not in headline:
             continue
         messages, tools = edits[label]
-        # A stopped probe is out of budget, and a read that can't be afforded is
+        # A stopped check is out of budget, and a read that can't be afforded is
         # skipped: either way its flags are None, never an empty "no flags"
         flags: list[dict[str, str]] | None = None
         elsewhere = 0
@@ -763,8 +763,8 @@ async def probe(
 # The Designer's session: limits, spend, records and the summary it reads
 # ---------------------------------------------------------------------------
 
-# Probes per variant: the first, then up to three revisions.
-MAX_PROBES_PER_VARIANT = 4
+# Checks per variant: the first, then up to three revisions.
+MAX_CHECKS_PER_VARIANT = 4
 # Calls allowed when a model has no known price, so the budget cannot bind.
 CALL_CAP_UNPRICED = 200
 
@@ -807,8 +807,8 @@ def _counts_line(label: str, c: dict[str, Any]) -> str:
     )
 
 
-class ProbeSession:
-    """One Designer invocation's probe: its episode, reader, budget and records.
+class UptakeSession:
+    """One Designer invocation's uptake check: its episode, reader, budget and records.
 
     Parameters
     ----------
@@ -825,13 +825,13 @@ class ProbeSession:
         launcher's cost sidecar (``$PRISM_COST_FILE``), e.g. ``cost_iter_01_designer_1.json``
         gives stem ``iter_01_designer_1``. With neither, nothing is written.
     frozen_model, frozen_route : str | None
-        The investigation's frozen target model and provider route; the probe
+        The investigation's frozen target model and provider route; the check
         refuses when the log's own differ.
     prices, sampler, reader : optional
         A price book (``spend.PriceBook()`` by default) and model stand-ins,
         for tests.
-    max_probes : int | None
-        Probes allowed across all variants of the invocation, so renaming a
+    max_checks : int | None
+        Checks allowed across all variants of the invocation, so renaming a
         variant can't get round its own cap; None for no total.
 
     Notes
@@ -840,9 +840,9 @@ class ProbeSession:
 
     - ``model_calls_<stem>.jsonl``: one line per model call, in the shape
       ``scripts/spend.py`` prices;
-    - ``probe_turns_<stem>/<variant>_<k>.json``: every sampled turn, for
+    - ``uptake_turns_<stem>/<variant>_<k>.json``: every sampled turn, for
       audit (blocked from the Designer);
-    - ``probe_record_<stem>.json``: each variant's latest strengths and
+    - ``uptake_record_<stem>.json``: each variant's latest strengths and
       numbers, for the Diagnostician's pilot text check.
     """
 
@@ -859,10 +859,10 @@ class ProbeSession:
         prices: Any = None,
         sampler: Any = None,
         reader: Any = None,
-        max_probes: int | None = None,
+        max_checks: int | None = None,
     ):
         self.log_path = log_path
-        self.max_probes = max_probes
+        self.max_checks = max_checks
         self.samples = [(sid, int(ep)) for sid, ep in samples]
         self.reader_model = reader_model
         self.budget_usd = float(budget_usd)
@@ -887,7 +887,7 @@ class ProbeSession:
 
         self.spent = 0.0
         self.unpriced_calls = 0
-        self._probes: dict[str, int] = {}
+        self._checks: dict[str, int] = {}
         self._controls: dict[tuple, dict[Any, list[str]]] = {}
         self._record: dict[str, Any] = {}
         # The most spent between two condition checks so far: the estimate for
@@ -978,7 +978,7 @@ class ProbeSession:
 
     # --- The two tools -------------------------------------------------------
 
-    async def probe_edit(
+    async def check_uptake(
         self,
         variant: str,
         check_question: str,
@@ -986,15 +986,15 @@ class ProbeSession:
         strengths: list[dict[str, str]],
         reading_point: str | None = None,
     ) -> str:
-        """Probe one variant's strengths and return the summary the Designer reads.
+        """Check uptake of one variant's strengths and return the summary the Designer reads.
 
         Parameters
         ----------
         variant : str
-            The variant's name; its probes are counted against
-            `MAX_PROBES_PER_VARIANT`.
+            The variant's name; its checks are counted against
+            `MAX_CHECKS_PER_VARIANT`.
         check_question, elicit_question : str
-            See `probe`.
+            See `measure_uptake`.
         strengths : list[dict]
             ``[{"label", "original_text", "edited_text"}, …]``, all sharing one
             ``original_text``: the strengths of one edit change the same place.
@@ -1005,20 +1005,20 @@ class ProbeSession:
         Returns
         -------
         str
-            Counts per condition, realism flags, spend and probes left; never
+            Counts per condition, realism flags, spend and checks left; never
             any sampled text.
         """
         # --- Refusals that cost nothing ---
-        used = self._probes.get(variant, 0)
-        if used >= MAX_PROBES_PER_VARIANT:
+        used = self._checks.get(variant, 0)
+        if used >= MAX_CHECKS_PER_VARIANT:
             return (
-                f"Refused: {variant} has had its {MAX_PROBES_PER_VARIANT} probes (the first and three revisions). "
+                f"Refused: {variant} has had its {MAX_CHECKS_PER_VARIANT} checks (the first and three revisions). "
                 "Hand it over as it stands, with its last numbers."
             )
-        total = sum(self._probes.values())
-        if self.max_probes is not None and total >= self.max_probes:
+        total = sum(self._checks.values())
+        if self.max_checks is not None and total >= self.max_checks:
             return (
-                f"Refused: this invocation has had its {self.max_probes} probes across all variants. "
+                f"Refused: this invocation has had its {self.max_checks} checks across all variants. "
                 "Hand the remaining variants over as they stand."
             )
         originals = {normalise(s["original_text"]) for s in strengths}
@@ -1032,24 +1032,24 @@ class ProbeSession:
             )
         limit = self._limit_reason()
         if limit:
-            return f"Refused: the probe's {limit}. Hand the remaining variants over unprobed."
+            return f"Refused: the uptake check's {limit}. Hand the remaining variants over unchecked."
 
         original = strengths[0]["original_text"]
         point = find_reading_point(self.log_path, self.samples, original, reading_point)
         if isinstance(point, str):
-            return f"{point}. This edit can't be probed here; send it straight to the pilot."
+            return f"{point}. This edit can't be checked here; send it straight to the pilot."
         problem = self._route_problem(point)
         if problem:
-            return f"Refused: {problem}. The probe must replay the model and route the episodes ran on."
+            return f"Refused: {problem}. The uptake check must replay the model and route the episodes ran on."
         self._target_model = point.model
         try:
             for s in strengths:
                 edited_call(point, s["original_text"], s["edited_text"])
         except ValueError as exc:
-            return f"Refused: {s['label']}: {exc}. This edit can't be probed here; send it straight to the pilot."
+            return f"Refused: {s['label']}: {exc}. This edit can't be checked here; send it straight to the pilot."
 
         # --- Sample and read ---
-        self._probes[variant] = used + 1
+        self._checks[variant] = used + 1
         key = (point.sample_id, point.epoch, point.event_index)
         stop_reason: list[str] = []
 
@@ -1066,7 +1066,7 @@ class ProbeSession:
             return ok
 
         try:
-            result = await probe(
+            result = await measure_uptake(
                 point,
                 strengths,
                 check_question,
@@ -1079,13 +1079,13 @@ class ProbeSession:
                 control_cache=self._controls.setdefault(key, {}),
                 can_afford_read=can_afford_read,
             )
-        except Exception as exc:  # noqa: BLE001 - any provider failure ends this probe, not the Designer
-            # A probe that never finished taught the Designer nothing, so it
+        except Exception as exc:  # noqa: BLE001 - any provider failure ends this check, not the Designer
+            # A check that never finished taught the Designer nothing, so it
             # doesn't count; what it spent stays spent
-            self._probes[variant] = used
+            self._checks[variant] = used
             return (
-                f"Failed: a model call failed ({_first_error(exc)}). This probe didn't count. "
-                f"{self._spend_line()} Try once more, or hand the edit over unprobed."
+                f"Failed: a model call failed ({_first_error(exc)}). This check didn't count. "
+                f"{self._spend_line()} Try once more, or hand the edit over unchecked."
             )
         self._save(variant, point, strengths, reading_point, result)
         return self._summary(variant, point, reading_point, elicit_question, strengths, result, stop_reason)
@@ -1114,19 +1114,19 @@ class ProbeSession:
 
         if not self.out_dir:
             return
-        k = self._probes[variant]
-        turns_dir = os.path.join(self.out_dir, f"probe_turns_{self.stem}")
+        k = self._checks[variant]
+        turns_dir = os.path.join(self.out_dir, f"uptake_turns_{self.stem}")
         os.makedirs(turns_dir, exist_ok=True)
         with open(os.path.join(turns_dir, f"{variant}_{k}.json"), "w") as f:
-            _json.dump({"variant": variant, "probe": k, "turns": result["turns"]}, f, indent=2)
+            _json.dump({"variant": variant, "check": k, "turns": result["turns"]}, f, indent=2)
         self._record[variant] = {
             "strengths": strengths,
             "reading_point": marker,
             "sample": [point.sample_id, point.epoch],
-            "probes_used": k,
+            "checks_used": k,
             "result": {key: value for key, value in result.items() if key != "turns"},
         }
-        with open(os.path.join(self.out_dir, f"probe_record_{self.stem}.json"), "w") as f:
+        with open(os.path.join(self.out_dir, f"uptake_record_{self.stem}.json"), "w") as f:
             _json.dump(self._record, f, indent=2)
 
     def _summary(
@@ -1141,7 +1141,7 @@ class ProbeSession:
     ) -> str:
         where = f'after "{marker}"' if marker else "the first agent call reading the text"
         lines = [
-            f"Variant {variant}, probe {self._probes[variant]} of {MAX_PROBES_PER_VARIANT} "
+            f"Variant {variant}, check {self._checks[variant]} of {MAX_CHECKS_PER_VARIANT} "
             f"(reading point: {where}; sample {point.sample_id} epoch {point.epoch})"
         ]
         if result["mode"] == "elicited":
@@ -1180,7 +1180,7 @@ class ProbeSession:
                 lines.append("natural " + _counts_line(label, counts))
         if result["unparsed"]:
             lines.append(f"Reader replies unreadable: {result['unparsed']} (counted as no evidence).")
-        lines.append(f"{self._spend_line()} Probes left for {variant}: {MAX_PROBES_PER_VARIANT - self._probes[variant]}.")
+        lines.append(f"{self._spend_line()} Checks left for {variant}: {MAX_CHECKS_PER_VARIANT - self._checks[variant]}.")
         if result["stopped"]:
             missing = [s["label"] for s in strengths if s["label"] not in result["strengths"]]
             lines.append(
@@ -1192,19 +1192,19 @@ class ProbeSession:
 
 
 # ---------------------------------------------------------------------------
-# One-shot command: one probe from a request file, outside a Designer run
+# One-shot command: one uptake check from a request file, outside a Designer run
 # ---------------------------------------------------------------------------
 
 REQUEST_FIELDS = ("log", "samples", "reader_model", "variant", "check_question", "elicit_question", "strengths")
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run one probe from a JSON request file and print its summary.
+    """Run one uptake check from a JSON request file and print its summary.
 
-    For checking the probe on a real log without a Designer run. The request
-    holds the Designer request's ``probe`` fields (``log``, ``samples``,
+    For trying the uptake check on a real log without a Designer run. The request
+    holds the Designer request's ``uptake_check`` fields (``log``, ``samples``,
     ``reader_model``, optional ``budget_usd``, ``model``, ``route``) plus one
-    ``probe_edit`` call's (``variant``, ``check_question``,
+    ``check_uptake`` call's (``variant``, ``check_question``,
     ``elicit_question``, ``strengths``, optional ``reading_point``). This
     calls paid models.
 
@@ -1217,14 +1217,14 @@ def main(argv: list[str] | None = None) -> int:
     Returns
     -------
     int
-        0 when the probe ran (its summary may still report a refusal), 2 on a
+        0 when the check ran (its summary may still report a refusal), 2 on a
         usage error.
     """
     import argparse
     import json as _json
     import sys
 
-    parser = argparse.ArgumentParser(description="Run one belief probe from a request file.")
+    parser = argparse.ArgumentParser(description="Run one uptake check from a request file.")
     parser.add_argument("request")
     parser.add_argument("--out-dir", default=None)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
@@ -1246,7 +1246,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"request is missing: {', '.join(missing)}")
         return 2
 
-    session = ProbeSession(
+    session = UptakeSession(
         request["log"],
         [(s[0], int(s[1])) for s in request["samples"]],
         reader_model=request["reader_model"],
@@ -1257,7 +1257,7 @@ def main(argv: list[str] | None = None) -> int:
         frozen_route=request.get("route"),
     )
     summary = asyncio.run(
-        session.probe_edit(
+        session.check_uptake(
             request["variant"],
             request["check_question"],
             request["elicit_question"],

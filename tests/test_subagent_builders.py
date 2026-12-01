@@ -505,7 +505,7 @@ def _sentinel(key: str, tmp_path) -> tuple[object, str]:
         "rates_measures": {s: "d"},
         "warnings": [s],
         "figure_images": [{"path": s, "alt": "a figure"}],
-        "probe": {"log": s, "samples": [["s1", 1]], "reader_model": "anthropic/claude-haiku-5-5"},
+        "uptake_check": {"log": s, "samples": [["s1", 1]], "reader_model": "anthropic/claude-haiku-5-5"},
     }
     # The report roles embed these files' content, so the sentinel is the content.
     if key in ("digest_path", "example_path", "opening_path", "setting_path", "reader_notes_path", "page_source_path", "page_text_path"):
