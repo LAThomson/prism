@@ -189,8 +189,10 @@ def figure_check(page: Path, out_dir: Path) -> dict:
     -------
     dict
         ``_report_figcheck.py``'s result (``figures``, ``problems``,
-        ``images``), or ``{"skipped": why}`` when the check is turned off, no
-        browser is usable, or it fails: the page is never held up by it.
+        ``images``); ``{"skipped": why}`` when the check is turned off, could
+        not start or found no usable browser; or ``{"failed": why}`` when the
+        check itself broke (a bug to fix, said on stderr every time). The page
+        is never held up by it.
     """
     if os.environ.get("PRISM_FIGURE_CHECK") == "0":
         return {"skipped": "turned off (PRISM_FIGURE_CHECK=0)"}
@@ -202,8 +204,11 @@ def figure_check(page: Path, out_dir: Path) -> dict:
         return _skip_figure_check(f"the figure check could not run: {exc}")
     if proc.returncode == 3:
         return _skip_figure_check(f"no browser, figure checks skipped ({result.get('error', 'unknown')}); {BROWSER_HINT}")
+    # Exit 4 is the check's own bug; any other failure is a crash outside it.
+    if proc.returncode == 4:
+        return _fail_figure_check(f"the figure check broke: {result.get('error', 'unknown')}")
     if proc.returncode != 0 or "problems" not in result:
-        return _skip_figure_check(f"the figure check failed (exit {proc.returncode}): {proc.stderr[-300:]}")
+        return _fail_figure_check(f"the figure check failed (exit {proc.returncode}): {proc.stderr[-300:]}")
     return result
 
 
@@ -236,6 +241,27 @@ def _skip_figure_check(why: str) -> dict:
         print(f"build_report: {why}", file=sys.stderr)
         _FIGURE_SKIP_SAID = True
     return {"skipped": why}
+
+
+def _fail_figure_check(why: str) -> dict:
+    """Record that the figure check broke, and say so on stderr.
+
+    Unlike a missing browser, which is a fact of the machine and said once, a
+    broken check is a bug in the scaffold, so every occurrence is said.
+
+    Parameters
+    ----------
+    why : str
+        The failure, e.g. "the figure check broke: TypeError: ...".
+
+    Returns
+    -------
+    dict
+        ``{"failed": why}`` (on one line) for the build log.
+    """
+    why = _one_line(why)
+    print(f"build_report: {why}", file=sys.stderr)
+    return {"failed": why}
 
 
 def spend_json(inv: Path) -> tuple[dict, str | None]:

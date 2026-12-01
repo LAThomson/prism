@@ -16,7 +16,10 @@ cards, where the browser lays out nothing), then:
 It prints one JSON object: ``{"figures": n, "problems": [...], "images":
 [{"path": ..., "alt": ...}]}``. Exit 3 means no usable browser (Playwright
 missing, no browser binary, or no system libraries for it); the builder then
-skips the figure checks and says so in its log.
+skips the figure checks and says so in its log. Exit 4 means the check itself
+broke (a bug here, in ``_figure_geometry.py`` or in its page scripts); it
+prints ``{"error": ...}`` and the builder logs a failed check, not a missing
+browser.
 """
 
 from __future__ import annotations
@@ -27,6 +30,12 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from _figure_geometry import _JS, problems  # noqa: E402
+
+
+
+class NoBrowser(Exception):
+    """Playwright, or the browser it drives, cannot be started on this machine."""
+
 
 DESKTOP_WIDTH = 900
 PHONE_WIDTH = 480
@@ -100,8 +109,16 @@ def _open(pw, url: str, width: int, dark: bool):
     -------
     tuple
         (browser, page); the caller closes the browser.
+
+    Raises
+    ------
+    NoBrowser
+        The browser binary, or the system libraries it needs, are missing.
     """
-    browser = pw.chromium.launch()
+    try:
+        browser = pw.chromium.launch()
+    except Exception as exc:  # noqa: BLE001 - Playwright raises its own Error for every launch failure
+        raise NoBrowser(_first_line(exc)) from exc
     page = browser.new_page(viewport={"width": width, "height": 900}, color_scheme="dark" if dark else "light")
     page.goto(url, wait_until="networkidle")
     page.evaluate("document.fonts.ready")
@@ -125,8 +142,19 @@ def check(page_path: str, out_dir: str) -> dict:
         ``figures`` (how many), ``problems`` (one line each, prefixed with the
         width and theme they showed at) and ``images`` (``path`` and ``alt``
         per figure, in page order).
+
+    Raises
+    ------
+    NoBrowser
+        Playwright is not installed or cannot start a browser. Any other
+        exception is a bug in the check itself.
     """
-    from playwright.sync_api import sync_playwright
+    # Playwright is an optional extra, imported here so that its absence can
+    # be told apart from a bug in the check.
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise NoBrowser(_first_line(exc)) from exc
 
     url = pathlib.Path(page_path).resolve().as_uri()
     out = pathlib.Path(out_dir)
@@ -158,16 +186,43 @@ def check(page_path: str, out_dir: str) -> dict:
     return {"figures": len(figs), "problems": found, "images": images}
 
 
+def _first_line(exc: BaseException) -> str:
+    """An exception as one short line, e.g. ``"Error: Executable doesn't exist"``.
+
+    Parameters
+    ----------
+    exc : BaseException
+        The exception.
+
+    Returns
+    -------
+    str
+        Its type name and the first line of its message.
+    """
+    text = str(exc).splitlines()[0] if str(exc) else ""
+    return f"{type(exc).__name__}: {text}"
+
+
 def main() -> None:
-    """Check the page named on the command line and print the result as JSON."""
+    """Check the page named on the command line and print the result as JSON.
+
+    Returns
+    -------
+    None
+        Exits 3 when no browser is usable and 4 when the check itself broke,
+        printing ``{"error": ...}`` either way.
+    """
     if len(sys.argv) != 3:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         sys.exit(2)
     try:
         result = check(sys.argv[1], sys.argv[2])
-    except Exception as exc:  # noqa: BLE001 - no Playwright, no browser binary, or no system libraries
-        print(json.dumps({"error": f"{type(exc).__name__}: {str(exc).splitlines()[0] if str(exc) else ''}"}))
+    except NoBrowser as exc:
+        print(json.dumps({"error": str(exc)}))
         sys.exit(3)
+    except Exception as exc:  # noqa: BLE001 - a bug in the check: report it as one, never as a missing browser
+        print(json.dumps({"error": _first_line(exc)}))
+        sys.exit(4)
     print(json.dumps(result))
 
 

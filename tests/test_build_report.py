@@ -217,9 +217,44 @@ def test_figure_check_skips_without_a_browser(tmp_path, monkeypatch, capsys):
     build_report.figure_check(tmp_path / "REPORT.html", tmp_path / "figs2")
     err = capsys.readouterr().err
     assert err.count("build_report: no browser, figure checks skipped") == 1
-    # A crash is skipped too, never raised: the page is not held up.
+    # A crash is logged as a failure, never raised: the page is not held up.
     monkeypatch.setattr(build_report.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "boom"))
-    assert "failed (exit 1)" in build_report.figure_check(tmp_path / "d.html", tmp_path / "f")["skipped"]
+    assert "failed (exit 1)" in build_report.figure_check(tmp_path / "d.html", tmp_path / "f")["failed"]
+
+
+def test_a_broken_figure_check_is_a_failure_not_a_missing_browser(tmp_path, monkeypatch, capsys):
+    import subprocess
+
+    import _report_figcheck
+
+    # The checker: a bug in check() exits 4, a missing Playwright exits 3.
+    def run_main(raising):
+        def fake_check(page, out):
+            raise raising
+
+        monkeypatch.setattr(_report_figcheck, "check", fake_check)
+        monkeypatch.setattr(sys, "argv", ["_report_figcheck.py", "p.html", "out"])
+        with pytest.raises(SystemExit) as stop:
+            _report_figcheck.main()
+        return stop.value.code, json.loads(capsys.readouterr().out)
+
+    assert run_main(TypeError("bad operand")) == (4, {"error": "TypeError: bad operand"})
+    assert run_main(_report_figcheck.NoBrowser("ModuleNotFoundError: no playwright")) == (
+        3, {"error": "ModuleNotFoundError: no playwright"})  # fmt: skip
+    # check() itself turns a missing Playwright into NoBrowser.
+    monkeypatch.setitem(sys.modules, "playwright", None)
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
+    with pytest.raises(_report_figcheck.NoBrowser):
+        _report_figcheck.check(str(tmp_path / "p.html"), str(tmp_path / "out"))
+
+    # The builder logs exit 4 as a failure, said every time, not as a skip.
+    monkeypatch.setenv("PRISM_FIGURE_CHECK", "1")
+    monkeypatch.setattr(build_report, "_FIGURE_SKIP_SAID", True)
+    broke = subprocess.CompletedProcess([], 4, stdout='{"error": "TypeError: bad operand"}\n', stderr="")
+    monkeypatch.setattr(build_report.subprocess, "run", lambda cmd, **kw: broke)
+    got = build_report.figure_check(tmp_path / "draft.html", tmp_path / "figs")
+    assert got == {"failed": "the figure check broke: TypeError: bad operand"}
+    assert "build_report: the figure check broke" in capsys.readouterr().err
 
 
 def test_figure_check_in_a_real_browser(tmp_path):
