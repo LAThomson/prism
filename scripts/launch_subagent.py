@@ -384,7 +384,7 @@ def launch(
     os.makedirs(role_dir, exist_ok=True)
     # Start `wait-any`'s record before this receipt exists, so that on first
     # use only earlier ends count as already shown, never this invocation's
-    load_reported(investigation)
+    seed_reported(investigation)
 
     n = reserve_index(role_dir, tag, role, requests_dir)
     stem = f"{tag}_{role}_{n}"
@@ -775,13 +775,43 @@ def _counts_for_wait_any(receipt: dict[str, Any]) -> bool:
     return receipt.get("role") not in BUILDER_ROLES
 
 
-def load_reported(investigation: str) -> set[str]:
-    """Receipt paths whose end has already been shown to the lead.
+def seed_reported(investigation: str) -> None:
+    """Start the record of shown ends, if the investigation has none yet.
 
-    On first use (no record yet) every invocation that has already ended is
-    counted as shown, so an investigation resumed from before this record
-    existed does not replay its whole history; `launch` calls this before
-    writing its own receipt, so in a new investigation the record starts empty.
+    Every invocation that has already ended is counted as shown, so an
+    investigation resumed from before this record existed does not replay its
+    whole history. `launch` calls this before writing its own receipt, so in a
+    new investigation the record starts empty; `wait_any` and `mark_reported`
+    call it too, for an old investigation resumed without a fresh launch.
+    Seeding once, before watching, matters: an end that lands while
+    `wait_any` waits must be new to the record, not swept into its seed.
+
+    Parameters
+    ----------
+    investigation : str
+        The ``investigations/<name>`` directory.
+
+    Returns
+    -------
+    None
+        Writes ``reported_path(investigation)`` when it does not exist; a
+        no-op otherwise (a damaged record is left for `mark_reported` to
+        overwrite).
+    """
+    path = reported_path(investigation)
+    if os.path.exists(path):
+        return
+    seeded = {
+        r["receipt"]
+        for r in list_receipts(investigation)
+        if _counts_for_wait_any(r) and r.get("receipt") and exit_code_for(r) != EXIT_RUNNING
+    }
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    _write_json_atomic(path, sorted(seeded))
+
+
+def load_reported(investigation: str) -> set[str]:
+    """Receipt paths whose end has already been shown to the lead (read-only).
 
     Parameters
     ----------
@@ -791,25 +821,15 @@ def load_reported(investigation: str) -> set[str]:
     Returns
     -------
     set[str]
-        Receipt paths.
+        Receipt paths from the record `seed_reported` started; empty when
+        there is no record yet or it is damaged (re-showing an old end is
+        harmless, losing one is not).
     """
-    path = reported_path(investigation)
     try:
-        with open(path) as f:
+        with open(reported_path(investigation)) as f:
             return set(json.load(f))
-    except FileNotFoundError:
-        pass
     except (OSError, json.JSONDecodeError, TypeError):
-        # A damaged record: re-showing an old end is harmless, losing one is not
         return set()
-    seeded = {
-        r["receipt"]
-        for r in list_receipts(investigation)
-        if _counts_for_wait_any(r) and r.get("receipt") and exit_code_for(r) != EXIT_RUNNING
-    }
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    _write_json_atomic(path, sorted(seeded))
-    return seeded
 
 
 def mark_reported(receipt_path: str, investigation: str) -> None:
@@ -826,6 +846,7 @@ def mark_reported(receipt_path: str, investigation: str) -> None:
     investigation : str
         The investigation it belongs to.
     """
+    seed_reported(investigation)
     reported = load_reported(investigation)
     if receipt_path in reported:
         return
@@ -918,6 +939,7 @@ def wait_any(
         running.
     """
     deadline = time.monotonic() + timeout
+    seed_reported(investigation)
     while True:
         reported = load_reported(investigation)
         watched = [r for r in list_receipts(investigation) if _counts_for_wait_any(r) and r.get("receipt")]

@@ -328,7 +328,8 @@ def test_wait_any_returns_each_end_once_earliest_first(tmp_path, alive_pids):
     a = _receipt(inv, "iter1", 1, request={"t": 1}, state="running", started="2026-10-01T10:00:00+00:00", pid=101)
     b = _receipt(inv, "iter1", 2, request={"t": 2}, state="running", started="2026-10-01T10:01:00+00:00", pid=102)
     alive_pids.update({101, 102})
-    assert ls.load_reported(str(inv)) == set()  # what `launch` seeds: nothing had ended
+    ls.seed_reported(str(inv))  # as `launch` does: nothing had ended yet
+    assert ls.load_reported(str(inv)) == set()
 
     _finish(b, finished="2026-10-01T11:00:00+00:00")
     _finish(a, finished="2026-10-01T11:05:00+00:00")
@@ -344,7 +345,7 @@ def test_wait_any_times_out_listing_what_is_still_running(tmp_path, alive_pids, 
     inv = tmp_path / "inv"
     _receipt(inv, "iter1", 1, request={"t": 1}, state="running", started="2026-10-01T10:00:00+00:00", pid=101)
     alive_pids.add(101)
-    ls.load_reported(str(inv))
+    ls.seed_reported(str(inv))
 
     assert ls.main(["wait-any", str(inv), "--timeout", "0.2", "--interval", "0.1"]) == ls.EXIT_RUNNING
     out = capsys.readouterr().out
@@ -356,7 +357,7 @@ def test_wait_any_times_out_listing_what_is_still_running(tmp_path, alive_pids, 
 def test_wait_any_skips_ends_already_shown_by_wait_or_status(tmp_path, alive_pids, capsys):
     inv = tmp_path / "inv"
     a = _receipt(inv, "iter1", 1, request={"t": 1}, state="running", started="2026-10-01T10:00:00+00:00", pid=101)
-    ls.load_reported(str(inv))
+    ls.seed_reported(str(inv))
     _finish(a, finished="2026-10-01T11:00:00+00:00")
 
     assert ls.main(["status", a["receipt"]]) == 0
@@ -374,9 +375,19 @@ def test_wait_any_does_not_replay_history_on_first_use(tmp_path, alive_pids):
     assert ls.wait_any(str(inv), timeout=0) == (None, [])
 
 
+def test_loading_the_record_never_writes_it(tmp_path, alive_pids):
+    inv = tmp_path / "inv"
+    old = _receipt(inv, "iter1", 1, request={"t": 1}, state="running", started="2026-10-01T10:00:00+00:00")
+    _finish(old, finished="2026-10-01T11:00:00+00:00")
+    assert ls.load_reported(str(inv)) == set()
+    assert not Path(ls.reported_path(str(inv))).exists()
+    ls.seed_reported(str(inv))
+    assert ls.load_reported(str(inv)) == {old["receipt"]}
+
+
 def test_wait_any_ignores_the_page_builders_sub_agents(tmp_path, alive_pids):
     inv = tmp_path / "inv"
-    ls.load_reported(str(inv))
+    ls.seed_reported(str(inv))
     r = _receipt(inv, "report", 1, request={"page": "p"}, state="running", started="2026-10-01T10:00:00+00:00")
     write_json(Path(r["receipt"]), {**_finish(r, finished="2026-10-01T11:00:00+00:00"), "role": "report_writer"})
     assert ls.wait_any(str(inv), timeout=0) == (None, [])
@@ -385,7 +396,7 @@ def test_wait_any_ignores_the_page_builders_sub_agents(tmp_path, alive_pids):
 def test_wait_any_reports_a_dead_invocation_with_exit_4(tmp_path, alive_pids, capsys):
     """A sub-agent that died without recording an exit is an end, shown once, exit 4."""
     inv = tmp_path / "inv"
-    ls.load_reported(str(inv))
+    ls.seed_reported(str(inv))
     _receipt(inv, "iter1", 1, request={"t": 1}, state="running", started="2026-10-01T10:00:00+00:00", pid=101)
     assert ls.main(["wait-any", str(inv), "--timeout", "0", "--json"]) == ls.EXIT_DEAD
     assert json.loads(capsys.readouterr().out)["ended"]["n"] == 1
@@ -394,7 +405,7 @@ def test_wait_any_reports_a_dead_invocation_with_exit_4(tmp_path, alive_pids, ca
 
 def test_wait_any_prints_status_summary_and_spend(tmp_path, alive_pids, monkeypatch):
     inv = tmp_path / "inv"
-    ls.load_reported(str(inv))
+    ls.seed_reported(str(inv))
     a = _receipt(inv, "iter1", 1, request={"t": 1}, state="running", started="2026-10-01T10:00:00+00:00")
     _receipt(inv, "iter1", 2, request={"t": 2}, state="running", started="2026-10-01T10:01:00+00:00", pid=102)
     alive_pids.add(102)
