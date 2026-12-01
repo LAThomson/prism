@@ -98,7 +98,7 @@ def reask_section(
     agent_name: str,
     conformance_defects: Any,
     previous_report: Any,
-    rebuild_note: str,
+    rebuild_note: str = "",
     framing: str | None = None,
 ) -> str | None:
     """Render the one-re-ask section, or None on a first attempt.
@@ -127,7 +127,8 @@ def reask_section(
         `data.get("previous_report")` — expected absolute path or None.
     rebuild_note : str
         The role's rule for re-deriving a genuinely missing section, e.g. the
-        Analyst's "from your saved artefacts; never re-run a scan".
+        Analyst's "from your saved artefacts; never re-run a scan". Optional:
+        a role with its own ``framing`` has no use for it.
     framing : str | None
         Optional role-specific replacement for the default instruction (the
         "restructure into the contract's headings" text); ``rebuild_note`` is
@@ -164,6 +165,7 @@ def reask_section(
 
     # --- Render ---------------------------------------------------------------
     defects = "\n".join(f"- {d}" for d in conformance_defects)
+    rebuild = f"{rebuild_note} " if rebuild_note else ""
     if framing is not None:
         # A role whose defects are not heading defects (the Report Writer's
         # are builder errors in specific blocks) supplies its own instruction.
@@ -182,9 +184,45 @@ def reask_section(
         "section headings — verbatim, at level 3, in order, once each, nothing before "
         "the first. Carry the previous report's content across under the right "
         "headings without re-doing the work behind it; re-derive content only for a "
-        f"section (or item) the defects show was genuinely missing. {rebuild_note} "
+        f"section (or item) the defects show was genuinely missing. {rebuild}"
         "Emit the whole report, not a patch, a diff, or an apology."
     )
+
+
+def read_embedded(path: str, field: str, agent_name: str, optional: bool = False) -> str:
+    """Read a file whose whole text goes into a sub-agent's prompt.
+
+    Parameters
+    ----------
+    path : str
+        Path from the request (or a scaffold document's path).
+    field : str
+        The request field it came from, named in the error, e.g. ``"digest_path"``.
+    agent_name : str
+        The sub-agent, named in the error, e.g. ``"Report reader"``.
+    optional : bool
+        True for a file a run may lack (the Writer's ``FINDINGS-REPORT.md``):
+        a missing or unreadable file then gives ``""``, so the prompt is still
+        built.
+
+    Returns
+    -------
+    str
+        The file's text, or ``""`` for a missing optional file.
+
+    Raises
+    ------
+    RuntimeError
+        If a required file cannot be read, so the CLI exits 2 before any spend.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError as exc:
+        if optional:
+            return ""
+        raise RuntimeError(f"{agent_name}: cannot read {field} ({path}): {exc}") from exc
+
 
 # Model every sub-agent runs on unless the invocation overrides it via the
 # `subagent_model` input field. Kept as a single default so the override is the
@@ -701,6 +739,23 @@ REPORT_FILES: dict[str, str] = {
 # directory called `requests/`, which would also catch the `requests` package
 # or an eval environment's own folder.
 INVESTIGATION_REQUESTS = "investigations/*/requests/"
+
+# What the three report roles (Writer, Reader, Line Editor) must not read, on
+# top of ALWAYS_RESTRICTED. Their prompts carry the digest, the de-blinded view
+# of the label map and verdicts. They may read the findings report, the log
+# and the dumped transcripts: those are the page's source material. The
+# Reader and Line Editor get exactly the Writer's list: as its cold checks,
+# they must not see anything the Writer could not.
+REPORT_ROLE_RESTRICTED: dict[str, str] = {
+    ".claude/docs/investigator/": (
+        "Lead-agent material. The report describes the run for a reader; it "
+        "does not take on the lead's framework or its vocabulary."
+    ),
+    INVESTIGATION_REQUESTS: (
+        "The launcher's persisted requests carry the lead's hypotheses and "
+        "drafts. The page reports what the run found, not what it expected."
+    ),
+}
 
 # Upper bound on the directory walk behind a Grep over a directory, so a search
 # rooted at a huge tree costs a bounded few milliseconds. Past the cap the walk

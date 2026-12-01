@@ -3,17 +3,16 @@
 from typing import Any
 
 from subagents.report_reader.system_prompt import SYSTEM_PROMPT
-from subagents.report_writer.agent import RESTRICTED_FILES as WRITER_RESTRICTED_FILES
-from subagents.report_writer.agent import read_embedded
-from subagents.runner import contract_section, run_agent
+from subagents.runner import REPORT_ROLE_RESTRICTED, contract_section, read_embedded, run_agent
 
+AGENT_NAME = "Report reader"
 ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
 DISALLOWED_TOOLS = ["Edit", "Write", "Bash", "WebSearch", "WebFetch"]
 
 # The same denials as the Writer: no lead manuals, no persisted requests (the
 # runner adds the label map and verdicts). The Reader is the Writer's cold
 # check, so it must not see anything the Writer could not.
-RESTRICTED_FILES: dict[str, str] = dict(WRITER_RESTRICTED_FILES)
+RESTRICTED_FILES: dict[str, str] = dict(REPORT_ROLE_RESTRICTED)
 
 
 async def run_report_reader(cwd: str | None = None, **data: Any) -> str:
@@ -38,7 +37,7 @@ async def run_report_reader(cwd: str | None = None, **data: Any) -> str:
     str
         The Reader's markdown review, per `report_reader_interface_contract.md`.
     """
-    digest = read_embedded(data["digest_path"], "digest_path")
+    digest = read_embedded(data["digest_path"], "digest_path", AGENT_NAME)
 
     # An empty list is a real answer ("nothing unmatched"), so it is stated
     # rather than left as a blank section.
@@ -48,7 +47,7 @@ async def run_report_reader(cwd: str | None = None, **data: Any) -> str:
     # The page as plain text, embedded: the HTML file is mostly CSS and SVG,
     # and reading it took seven reads.
     if data.get("page_text_path"):
-        text = read_embedded(data["page_text_path"], "page_text_path")
+        text = read_embedded(data["page_text_path"], "page_text_path", AGENT_NAME)
         page = f"""\
 ## Page
 
@@ -129,7 +128,7 @@ warning against the run's files.
         system_prompt=SYSTEM_PROMPT,
         allowed_tools=ALLOWED_TOOLS,
         disallowed_tools=DISALLOWED_TOOLS,
-        agent_name="Report reader",
+        agent_name=AGENT_NAME,
         cwd=cwd,
         restricted_files=RESTRICTED_FILES,
         memory_file=None,

@@ -3,17 +3,16 @@
 from typing import Any
 
 from subagents.report_line_editor.system_prompt import SYSTEM_PROMPT
-from subagents.report_writer.agent import RESTRICTED_FILES as WRITER_RESTRICTED_FILES
-from subagents.report_writer.agent import read_embedded
-from subagents.runner import contract_section, run_agent
+from subagents.runner import REPORT_ROLE_RESTRICTED, contract_section, read_embedded, run_agent
 
+AGENT_NAME = "Report line editor"
 ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
 DISALLOWED_TOOLS = ["Edit", "Write", "Bash", "WebSearch", "WebFetch"]
 
 # The same denials as the Writer (no lead manuals, no persisted requests; the
 # runner adds the label map and verdicts). The editor needs none of the run's
 # files: it judges the opening as a newcomer who has seen nothing else.
-RESTRICTED_FILES: dict[str, str] = dict(WRITER_RESTRICTED_FILES)
+RESTRICTED_FILES: dict[str, str] = dict(REPORT_ROLE_RESTRICTED)
 
 
 async def run_report_line_editor(cwd: str | None = None, **data: Any) -> str:
@@ -37,7 +36,7 @@ async def run_report_line_editor(cwd: str | None = None, **data: Any) -> str:
         The editor's reply, per `report_line_editor_interface_contract.md`:
         an ``### Edits`` heading over a fenced JSON list.
     """
-    opening = read_embedded(data["opening_path"], "opening_path")
+    opening = read_embedded(data["opening_path"], "opening_path", AGENT_NAME)
 
     # An empty list is a real answer, so it is stated rather than left blank.
     warnings = data["warnings"]
@@ -80,7 +79,7 @@ bring it within size.
         system_prompt=SYSTEM_PROMPT,
         allowed_tools=ALLOWED_TOOLS,
         disallowed_tools=DISALLOWED_TOOLS,
-        agent_name="Report line editor",
+        agent_name=AGENT_NAME,
         cwd=cwd,
         restricted_files=RESTRICTED_FILES,
         memory_file=None,

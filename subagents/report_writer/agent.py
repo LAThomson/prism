@@ -5,7 +5,16 @@ import os
 from typing import Any
 
 from subagents.report_writer.system_prompt import SYSTEM_PROMPT
-from subagents.runner import INVESTIGATION_REQUESTS, contract_section, reask_section, run_agent, scaffold_doc
+from subagents.runner import (
+    REPORT_ROLE_RESTRICTED,
+    contract_section,
+    read_embedded,
+    reask_section,
+    run_agent,
+    scaffold_doc,
+)
+
+AGENT_NAME = "Report writer"
 
 # The figure menu and how to use it, embedded in every prompt: a Writer told
 # to read it only "before adding a chart" never learns what the menu offers,
@@ -20,21 +29,11 @@ STYLE_GUIDE = ".claude/docs/references/report_style.md"
 ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
 DISALLOWED_TOOLS = ["Edit", "Write", "Bash", "WebSearch", "WebFetch"]
 
-# Files this agent must not read. The runner adds the condition label map and
-# the verdict records for every role; the digest in the prompt is the
-# de-blinded view of both, which is the only way the Writer learns which
-# condition is which. The Writer may read the findings report, the log and the
-# dumped transcripts: they are its source material.
-RESTRICTED_FILES: dict[str, str] = {
-    ".claude/docs/investigator/": (
-        "Lead-agent material. The Writer describes the run for a reader; it "
-        "does not take on the lead's framework or its vocabulary."
-    ),
-    INVESTIGATION_REQUESTS: (
-        "The launcher's persisted requests carry the lead's hypotheses and "
-        "drafts. The page reports what the run found, not what it expected."
-    ),
-}
+# Files this agent must not read: the report roles' shared list (no lead
+# manuals, no persisted requests); the runner adds the label map and verdicts.
+# The digest in the prompt is the only way the Writer learns which condition
+# is which.
+RESTRICTED_FILES: dict[str, str] = dict(REPORT_ROLE_RESTRICTED)
 
 
 # The Writer's re-ask is not a heading fix: the defects are the builder's
@@ -118,53 +117,6 @@ def _run_shape(digest: str) -> tuple[str, list[str]]:
     return facts.get("run_type", "forensics"), list(facts.get("models") or [])
 
 
-def _optional_file(path: str) -> str:
-    """A file's text, or an empty string when it is missing or unreadable.
-
-    Parameters
-    ----------
-    path : str
-        The file.
-
-    Returns
-    -------
-    str
-        The text, or ``""``: a run without the file still gets a prompt.
-    """
-    try:
-        with open(path, encoding="utf-8") as f:
-            return f.read()
-    except OSError:
-        return ""
-
-
-def read_embedded(path: str, field: str) -> str:
-    """Read a file whose content goes into the prompt.
-
-    Parameters
-    ----------
-    path : str
-        Path from the request.
-    field : str
-        The request field it came from, named in the error.
-
-    Returns
-    -------
-    str
-        The file's text.
-
-    Raises
-    ------
-    RuntimeError
-        If the file cannot be read, so the CLI exits 2 before any spend.
-    """
-    try:
-        with open(path, encoding="utf-8") as f:
-            return f.read()
-    except OSError as exc:
-        raise RuntimeError(f"Report writer: cannot read {field} ({path}): {exc}") from exc
-
-
 async def run_report_writer(cwd: str | None = None, **data: Any) -> str:
     """Run the report writer agent and return its page source.
 
@@ -191,14 +143,16 @@ async def run_report_writer(cwd: str | None = None, **data: Any) -> str:
     # The digest and the worked example go into the prompt itself, not behind a
     # path: the digest is the Writer's only de-blinded view of the run, and the
     # example is the markup it copies the shape of.
-    digest = read_embedded(data["digest_path"], "digest_path")
-    example = read_embedded(data["example_path"], "example_path")
-    guide = read_embedded(scaffold_doc(FIGURE_GUIDE), "figure guide")
-    style = read_embedded(scaffold_doc(STYLE_GUIDE), "style rules")
+    digest = read_embedded(data["digest_path"], "digest_path", AGENT_NAME)
+    example = read_embedded(data["example_path"], "example_path", AGENT_NAME)
+    guide = read_embedded(scaffold_doc(FIGURE_GUIDE), "figure guide", AGENT_NAME)
+    style = read_embedded(scaffold_doc(STYLE_GUIDE), "style rules", AGENT_NAME)
     # Every Writer opened these first, a turn per file, each turn re-reading
     # the whole conversation; in the request they cost one read.
-    findings = _optional_file(os.path.join(data["investigation_path"], "FINDINGS-REPORT.md"))
-    setting = read_embedded(data["setting_path"], "setting_path") if data.get("setting_path") else ""
+    findings = read_embedded(
+        os.path.join(data["investigation_path"], "FINDINGS-REPORT.md"), "FINDINGS-REPORT.md", AGENT_NAME, optional=True
+    )
+    setting = read_embedded(data["setting_path"], "setting_path", AGENT_NAME) if data.get("setting_path") else ""
 
     prompt = f"""\
 ## Investigation
@@ -275,7 +229,7 @@ The standard for every sentence on the page.
     # reader's notes.
     notes = data.get("reader_notes_path")
     if notes:
-        notes_text = read_embedded(notes, "reader_notes_path")
+        notes_text = read_embedded(notes, "reader_notes_path", AGENT_NAME)
         prompt += f"""
 ## Revision pass
 
@@ -289,7 +243,7 @@ point alone if it is wrong, and do not re-write the page for its own sake.
 {notes_text}
 """
         if data.get("page_source_path"):
-            own = read_embedded(data["page_source_path"], "page_source_path")
+            own = read_embedded(data["page_source_path"], "page_source_path", AGENT_NAME)
             prompt += f"""
 ### Your first page's source
 
@@ -304,11 +258,7 @@ The page the notes are about, exactly as you wrote it. Start from this.
     # source` heading, unclosed blocks, a bad id); up to two per writing pass.
     # A malformed re-ask raises.
     reask = reask_section(
-        "Report writer",
-        data.get("conformance_defects"),
-        data.get("previous_report"),
-        "",
-        framing=REASK_FRAMING,
+        AGENT_NAME, data.get("conformance_defects"), data.get("previous_report"), framing=REASK_FRAMING
     )
     if reask:
         prompt += f"\n{reask}\n"
@@ -320,7 +270,7 @@ The page the notes are about, exactly as you wrote it. Start from this.
         system_prompt=SYSTEM_PROMPT,
         allowed_tools=ALLOWED_TOOLS,
         disallowed_tools=DISALLOWED_TOOLS,
-        agent_name="Report writer",
+        agent_name=AGENT_NAME,
         cwd=cwd,
         restricted_files=RESTRICTED_FILES,
         memory_file=None,

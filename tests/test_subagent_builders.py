@@ -602,11 +602,16 @@ def test_writer_revision_pass_names_the_reader_notes(tmp_path, monkeypatch):
     assert "Revision pass" in got["prompt"] and str(notes) in got["prompt"]
 
 
-def test_writer_missing_digest_is_an_agent_error(tmp_path, monkeypatch):
-    _, run_fn, data, _ = _requests(tmp_path)["report_writer"]
-    _capture(monkeypatch, report_writer)
-    with pytest.raises(RuntimeError, match="digest_path"):
-        asyncio.run(run_fn(cwd=None, **{**data, "digest_path": str(tmp_path / "nope.json")}))
+@pytest.mark.parametrize(
+    ("role", "field", "name"),
+    [("report_writer", "digest_path", "Report writer"), ("report_reader", "digest_path", "Report reader"),
+     ("report_line_editor", "opening_path", "Report line editor")],
+)  # fmt: skip
+def test_report_role_missing_file_is_an_agent_error_naming_that_role(role, field, name, tmp_path, monkeypatch):
+    module, run_fn, data, _ = _requests(tmp_path)[role]
+    _capture(monkeypatch, module)
+    with pytest.raises(RuntimeError, match=f"^{name}: cannot read {field}"):
+        asyncio.run(run_fn(cwd=None, **{**data, field: str(tmp_path / "nope.json")}))
 
 
 def test_reader_gets_builder_warnings(tmp_path, monkeypatch):
