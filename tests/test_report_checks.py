@@ -84,6 +84,19 @@ def test_other_bare_number_unmatched_is_warning(tmp_path):
     assert not any("38" in w or "2026" in w for w in r.warnings)
 
 
+def test_bare_decimal_matches_only_to_its_own_precision(tmp_path):
+    # For a score out of one, "within 0.05" would match almost any decimal:
+    # a three-decimal number must round from a figure the run has.
+    from report_fixture import add_scores
+
+    inv = make_investigation(tmp_path)
+    add_scores(inv, {"c_aaaa": (0.38, 0.05, 40), "c_bbbb": (0.37, 0.05, 40), "c_cccc": (0.45, 0.06, 38)})
+    run = load_run(inv)
+    r = _checked("<p>The score was 0.450 against 0.412.</p>", run)
+    assert not any("0.450" in w for w in r.warnings)
+    assert any("0.412" in w for w in r.warnings)
+
+
 def test_figures_the_setting_states_may_be_typed(tmp_path, monkeypatch):
     # The eval's pass mark and the model's name describe the setting, not a
     # result: typing them bare is neither an error nor a warning.

@@ -24,6 +24,8 @@ Every figure is drawn by the build script from the run's own numbers, in the pag
 | how episodes ended (answer YES / NO / other) | `kind="breakdown"` | per-episode answers or a score field with ≤ 5 values |
 | how a per-episode number is spread (accuracy, turns, tokens) | `kind="dist"` | per-episode numbers |
 
+An average (a measure the digest lists under `averages`, such as the eval's own score) works in `<round-chart>`, `bars`, `effects`, `lines`, `breakdown` and `dist`, drawn in its own units. `profile`, `scatter` and `split` plot rates only and refuse it.
+
 The digest says what each condition has. `rates` lists its measures. `per_episode` gives its episode count, its most common final `answers`, its numeric `fields` (each with a median and the number of distinct values), and the `measure_rows` that have per-episode values.
 
 ## Names, captions and alt text

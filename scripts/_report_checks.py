@@ -527,7 +527,13 @@ def check(source: str, filled: FillResult, run: RunData) -> FillResult:
         value = float(token.replace(",", ""))
         if value <= 10 and value == int(value):
             continue
-        if not any(abs(value - k) <= 0.051 for k in known):
+        # Match to the token's own precision: "0.383" must round from a known
+        # figure, not merely sit within 0.05 of one (for a score out of one
+        # that would match almost anything). Whole numbers and one decimal
+        # (rates, as the page writes them) keep the looser 0.051.
+        decimals = len(token.partition(".")[2])
+        tol = 0.051 if decimals <= 1 else 0.5 * 10.0**-decimals + 1e-9
+        if not any(abs(value - k) <= tol for k in known):
             warnings.append(f"the number {token} is typed in the prose and matches no figure in the run")
 
     # --- a unit typed after a value block that already prints it ("22.2 points points")
