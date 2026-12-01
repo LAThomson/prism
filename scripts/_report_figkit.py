@@ -433,9 +433,11 @@ class MeasureFmt:
     def axis(self, values: list[float], target: int = 5, zero: bool = False) -> tuple[float, float, list[float]]:
         """An axis domain and its ticks for the values a figure draws.
 
-        A rate runs 0-100. An average with bounds runs over its bounds;
-        without, over a padded range covering every value given (marks,
-        interval ends, band edges), widened to nice tick values.
+        A rate runs 0-100. An average zooms to where its values sit: a
+        padded range covering every value given (marks, interval ends, band
+        edges), widened to nice tick values but never past its bounds, so
+        scores of 0.34-0.45 out of one get an axis of about 0.3-0.5 rather
+        than a squashed 0-1.
 
         Parameters
         ----------
@@ -444,24 +446,24 @@ class MeasureFmt:
         target : int
             Roughly how many ticks.
         zero : bool
-            Start an unbounded average's axis at zero (or end it there, when
-            every value is negative), as bars measured from zero need.
+            Start the axis at zero (or end it there, when every value is
+            negative), as bars measured from zero need.
 
         Returns
         -------
         tuple[float, float, list[float]]
-            ``(low, high, ticks)``, e.g. ``(0, 1, [0, 0.2, …, 1])`` for a score
-            out of one, ``(0.3, 0.5, [0.3, 0.35, …])`` for an unbounded one.
+            ``(low, high, ticks)``, e.g. ``(0.3, 0.5, [0.3, 0.35, …, 0.5])``
+            for scores near 0.4, ``(0.8, 1, [0.8, 0.85, …, 1])`` for scores
+            near the ceiling of one.
         """
-        lim = self.limits
-        if lim is not None:
-            lo, hi = lim
-            ticks = [t for t in nice_ticks(lo, hi, target) if lo - 1e-9 <= t <= hi + 1e-9]
-            return lo, hi, ticks
-        vals = [v for v in values if math.isfinite(v)] or [0.0]
-        if zero:
+        if self.is_rate:
+            return 0.0, 100.0, nice_ticks(0.0, 100.0, target)
+        bounds = self.bounds
+        vals = [self.clip(v) for v in values if math.isfinite(v)] or [self.clip(0.0)]
+        if zero and (bounds is None or bounds[0] <= 0 <= bounds[1]):
             vals.append(0.0)
         lo, hi = min(vals), max(vals)
+
         # A little air either side; a single value gets room of its own.
         span = hi - lo or max(abs(hi) * 0.1, 10.0 ** -self.decimals * 5)
         ticks = nice_ticks(lo - 0.08 * span, hi + 0.08 * span, target)
@@ -470,7 +472,19 @@ class MeasureFmt:
             ticks = [t for t in ticks if t >= 0]
         elif zero and hi <= 0:
             ticks = [t for t in ticks if t <= 0]
-        return ticks[0], ticks[-1], ticks
+        if bounds is None:
+            return ticks[0], ticks[-1], ticks
+
+        # Never past the floor or ceiling: drop ticks beyond them, and end the
+        # axis at a bound itself when no tick inside it reaches the values
+        # (bounds 0-7 with ticks every 2 and a value of 6.9 end at 7, not 6).
+        b_lo, b_hi = bounds
+        ticks = [t for t in ticks if b_lo - 1e-9 <= t <= b_hi + 1e-9]
+        if not ticks:
+            return b_lo, b_hi, [b_lo, b_hi]
+        low = ticks[0] if ticks[0] <= lo + 1e-12 else b_lo
+        high = ticks[-1] if ticks[-1] >= hi - 1e-12 else b_hi
+        return low, high, ticks
 
 
 def few_ticks(ticks: list[float], most: int = 5) -> list[float]:

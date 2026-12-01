@@ -42,9 +42,22 @@ def test_precision_follows_the_pooled_episode_sd(tmp_path):
     assert RATE_FMT.show(52.0) == "52%" and RATE_FMT.diff(-3.5) == "−3.5"
 
 
-def test_axis_uses_bounds_else_pads_to_nice_ticks():
+def test_axis_zooms_to_the_values_within_bounds():
     bounded = MeasureFmt("mean", bounds=(0.0, 1.0), decimals=3)
-    assert bounded.axis([0.4, 0.45]) == (0.0, 1.0, [0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+    # Scores of 0.34-0.45 zoom in rather than squash onto 0-1.
+    lo, hi, ticks = bounded.axis([0.34, 0.41, 0.45])
+    assert 0.25 <= lo <= 0.34 and 0.45 <= hi <= 0.55 and ticks[0] == lo and ticks[-1] == hi
+    # Near the ceiling the axis stops at it; near the floor, likewise.
+    lo, hi, ticks = bounded.axis([0.9, 0.99, 1.0])
+    assert hi == 1.0 and ticks[-1] == 1.0 and lo < 0.9
+    assert bounded.axis([0.0, 0.05])[0] == 0.0
+    # Values past a bound (an interval end, a band edge) are clipped, not drawn past it.
+    assert bounded.axis([0.95, 1.08])[1] == 1.0
+    # A bound off the tick grid still ends the axis when no tick reaches the values.
+    lo, hi, ticks = MeasureFmt("mean", bounds=(0.0, 7.0), decimals=1).axis([0.0, 6.9])
+    assert (lo, hi) == (0.0, 7.0) and all(t <= 7.0 for t in ticks)
+    # Bars from zero keep zero on a bounded axis too.
+    assert bounded.axis([0.34, 0.45], zero=True)[0] == 0.0
     free = MeasureFmt("mean", decimals=1)
     lo, hi, ticks = free.axis([11.2, 12.8, 14.1])
     assert lo <= 11.2 and hi >= 14.1 and ticks[0] == lo and ticks[-1] == hi and len(ticks) >= 4
@@ -70,8 +83,8 @@ def test_claim_on_an_average_plots_it_in_its_own_units(tmp_path):
     assert not out.errors, out.errors
     svgs = _svgs(out.html)
     assert ">0.370<" in svgs and ">0.450<" in svgs and "%" not in svgs
-    # The full plot's axis is the score's bounds, and the band is drawn.
-    assert ">0<" in svgs and ">1<" in svgs and 'class="band"' in svgs
+    # The plot's axis zooms to the values rather than spanning the score's 0-1 bounds, and the band is drawn.
+    assert ">0<" not in svgs and ">1<" not in svgs and 'class="band"' in svgs
     assert re.search(r"Control 0\.370, edited 0\.450, noise band ±0\.\d{3}", out.html)
 
 
@@ -135,7 +148,9 @@ def test_round_chart_of_an_average(tmp_path):
     assert not out.errors, out.errors
     svg = _svgs(out.html)
     assert ">0.450<" in svg and re.search(r"95% interval 0\.4\d\d to 0\.4\d\d", svg)
-    assert ">0.2<" in svg and ">1<" in svg and "%" not in svg.replace("95% interval", "")
+    # Scores near 0.4 get an axis zoomed to them, not the full 0-1.
+    assert ">0.2<" not in svg and ">1<" not in svg and "%" not in svg.replace("95% interval", "")
+    assert re.search(r">0\.[345]\d?<", svg)
 
 
 def test_effects_of_an_average(tmp_path):
