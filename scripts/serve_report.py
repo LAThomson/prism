@@ -212,6 +212,35 @@ def page_facts(page: Path) -> dict[str, str]:
     }
 
 
+def run_kind(inv: Path) -> str | None:
+    """Which pipeline produced a run, from its folder layout.
+
+    The same rule the report builder uses (``_report_data.round_folders``),
+    kept here so the hub never imports the builder's numerical stack.
+
+    Parameters
+    ----------
+    inv : Path
+        The investigation folder.
+
+    Returns
+    -------
+    str | None
+        ``"mf"`` (model forensics: rounds under ``iterations/``), ``"soe"``
+        (science of evals: top-level ``iter_NN/`` rounds), or None when the
+        layout shows neither.
+    """
+    if (inv / "iterations").is_dir():
+        return "mf"
+    if any(p.is_dir() and re.fullmatch(r"iter_\d+", p.name) for p in inv.glob("iter_*")):
+        return "soe"
+    return None
+
+
+# Each kind's name on the index, in the colours of the architecture diagrams
+RUN_KINDS = {"soe": "Science of evals", "mf": "Model forensics"}
+
+
 def _index_html(reg: dict[str, str]) -> str:
     """The hub's front page: every listed run with a page, newest first.
 
@@ -236,8 +265,11 @@ def _index_html(reg: dict[str, str]) -> str:
     for mtime, slug, inv, f in rows:
         built = datetime.fromtimestamp(mtime).strftime("%-d %b %Y")
         meta = " · ".join(x for x in (f["model"], f["dates"] and f"run {f['dates']}", f["cost"]) if x)
+        kind = run_kind(inv)
+        # The stripe gives the kind at a glance; the title attribute names it on hover
+        attrs = f' class="{kind}" title="{RUN_KINDS[kind]}"' if kind else ""
         items.append(
-            f'<li><a href="/{urllib.parse.quote(slug)}/">{html.escape(f["title"] or inv.name)}</a>'
+            f'<li{attrs}><a href="/{urllib.parse.quote(slug)}/">{html.escape(f["title"] or inv.name)}</a>'
             f'<span class="meta">{html.escape(meta)}</span>'
             f'<span class="where">{html.escape(f"{inv.parent.parent.name}/investigations/{inv.name}")} · page built {built}</span></li>'
         )
@@ -246,20 +278,29 @@ def _index_html(reg: dict[str, str]) -> str:
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Prism reports</title>
 <style>
-:root {{ --paper: #fafbfc; --card: #ffffff; --ink: #1a1e26; --ink-3: #7a8191; --rule: #e1e4ea; --accent: #2563c9; color-scheme: light; }}
-@media (prefers-color-scheme: dark) {{ :root {{ --paper: #14171c; --card: #1b1f26; --ink: #e9ecf1; --ink-3: #848c9a; --rule: #2c323c; --accent: #6aa3f0; color-scheme: dark; }} }}
+:root {{ --paper: #fafbfc; --card: #ffffff; --ink: #1a1e26; --ink-3: #7a8191; --rule: #e1e4ea; --accent: #2563c9;
+  --soe: #c4ad80; --mf: #8297cf; color-scheme: light; }}
+@media (prefers-color-scheme: dark) {{ :root {{ --paper: #14171c; --card: #1b1f26; --ink: #e9ecf1; --ink-3: #848c9a; --rule: #2c323c; --accent: #6aa3f0;
+  --soe: #b39c6e; --mf: #7489c4; color-scheme: dark; }} }}
 body {{ margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }}
 main {{ max-width: 900px; margin: 0 auto; padding: 28px 16px 64px; }}
 h1 {{ font-size: 1.5rem; margin: 0 0 4px; }}
 .sub {{ color: var(--ink-3); font-size: 0.9rem; margin: 0 0 20px; }}
 .runs {{ list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }}
 .runs li {{ background: var(--card); border: 1px solid var(--rule); border-radius: 8px; padding: 12px 16px; display: grid; gap: 2px; }}
+/* A stripe down the left in the run's colour: sand for science of evals, blue for model forensics */
+.runs li.soe {{ border-left: 6px solid var(--soe); }}
+.runs li.mf {{ border-left: 6px solid var(--mf); }}
+.legend {{ display: inline-flex; gap: 14px; margin-left: 6px; }}
+.legend span::before {{ content: ""; display: inline-block; width: 5px; height: 0.9em; margin-right: 5px; vertical-align: -0.1em; border-radius: 1px; }}
+.legend .soe::before {{ background: var(--soe); }}
+.legend .mf::before {{ background: var(--mf); }}
 .runs a {{ color: var(--ink); font-weight: 600; text-decoration: none; }}
 .runs a:hover {{ color: var(--accent); text-decoration: underline; }}
 .meta {{ font-size: 0.88rem; }}
 .where, .empty {{ font-size: 0.8rem; color: var(--ink-3); overflow-wrap: anywhere; }}
 </style></head>
-<body><main><h1>Prism reports</h1><p class="sub">Every run that has served its report page on this machine, newest first.</p>{body}</main></body></html>
+<body><main><h1>Prism reports</h1><p class="sub">Every run that has served its report page on this machine, newest first.<span class="legend"><span class="soe">Science of evals</span><span class="mf">Model forensics</span></span></p>{body}</main></body></html>
 """
 
 

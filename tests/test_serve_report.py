@@ -187,6 +187,21 @@ def test_hub_serves_the_index_and_each_runs_page_and_nothing_else(tmp_path):
         server.server_close()
 
 
+def test_index_marks_each_run_as_science_of_evals_or_model_forensics(tmp_path):
+    """A stripe class per run from its folder layout; a layout that shows neither gets none."""
+    mf = _inv(tmp_path, name="mf_run", title="MF run")  # rounds under iterations/
+    soe = _inv(tmp_path, name="soe_run", title="SoE run")
+    (soe / "iterations").rename(soe / "iter_01")  # a science-of-evals round
+    odd = _inv(tmp_path, name="odd_run", title="Odd run")
+    (odd / "iterations").rename(odd / "rounds")
+
+    assert [serve_report.run_kind(p) for p in (mf, soe, odd)] == ["mf", "soe", None]
+    index = serve_report._index_html({p.name: str(p) for p in (mf, soe, odd)})
+    assert '<li class="mf" title="Model forensics"><a href="/mf_run/">MF run</a>' in index
+    assert '<li class="soe" title="Science of evals"><a href="/soe_run/">SoE run</a>' in index
+    assert '<li><a href="/odd_run/">Odd run</a>' in index
+
+
 def test_report_page_links_back_to_the_hub_only_when_the_hub_serves_it():
     """The page's back link starts hidden; the script shows it once the hub's record (log_prefix) arrives.
 
