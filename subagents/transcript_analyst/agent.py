@@ -15,7 +15,9 @@ from subagents.transcript_analyst.system_prompt import (
     CONSTRUAL_CHECKS_RULE,
     EXECUTION_NOTES_RULE,
     FORENSIC_WORK_ORDER,
+    FROZEN_CHECKS_RULE,
     LONG_TRANSCRIPTS_RULE,
+    PILOT_WORK_ORDER,
     SYSTEM_PROMPT,
     SYSTEM_PROMPT_FORENSIC,
 )
@@ -187,7 +189,15 @@ def normalise_construal_checks(
             item = {"property": item}
         if not isinstance(item, dict) or not str(item.get("property", "")).strip():
             raise ValueError(f"construal check #{i} has no non-empty 'property'")
-        checks.append({"id": str(item.get("id") or f"{id_prefix}{i}"), "property": str(item["property"]).strip()})
+        check = {"id": str(item.get("id") or f"{id_prefix}{i}"), "property": str(item["property"]).strip()}
+        # A check validated in its pilot travels with the frozen file that
+        # fixes its question, view and scanner (FROZEN_CHECKS_RULE)
+        if "frozen" in item:
+            frozen = item["frozen"]
+            if not isinstance(frozen, str) or not frozen.strip():
+                raise ValueError(f"construal check {check['id']}: 'frozen' must be the path of a frozen check file")
+            check["frozen"] = frozen.strip()
+        checks.append(check)
 
     ids = [c["id"] for c in checks]
     if len(set(ids)) != len(ids):
@@ -207,13 +217,51 @@ def _construal_checks_section(checks: list[dict[str, str]]) -> str:
     Returns
     -------
     str
-        The section, with the no-verdict rule attached so it travels with the set.
+        The section, with the no-verdict rule attached so it travels with the
+        set, and the frozen-check rule when any check carries a frozen file.
     """
-    return (
+    section = (
         "## Construal Checks\n\n"
         f"```json\n{json.dumps(checks, indent=2)}\n```\n\n"
         f"{CONSTRUAL_CHECKS_RULE}"
     )
+    if any("frozen" in c for c in checks):
+        section += f"\n\n{FROZEN_CHECKS_RULE}"
+    return section
+
+
+def _pilot_sections(checks: list[dict[str, str]], artefacts_dir: str | None) -> list[str]:
+    """The request sections of a construal-check pilot (``pilot: true``).
+
+    Parameters
+    ----------
+    checks : list[dict[str, str]]
+        The normalised check set (forensic or Orchestrator mode alike).
+    artefacts_dir : str | None
+        The request's ``artefacts_dir``; frozen checks go under its
+        ``analyst/frozen_checks/``.
+
+    Returns
+    -------
+    list[str]
+        The checks, where to freeze them, and the pilot work order.
+
+    Raises
+    ------
+    RuntimeError
+        When the pilot carries no checks (there would be nothing to pilot) or
+        a check already frozen (a pilot builds checks; it never reuses one).
+    """
+    if not checks:
+        raise RuntimeError("Transcript analyst: a pilot needs at least one construal check")
+    if any("frozen" in c for c in checks):
+        raise RuntimeError("Transcript analyst: a pilot builds its checks; none may carry a frozen file")
+    frozen_dir = f"{artefacts_dir.rstrip('/')}/analyst/frozen_checks" if artefacts_dir else "<your artefacts directory>/analyst/frozen_checks"
+    return [
+        _construal_checks_section(checks),
+        f"## Frozen Checks Output\n\n{frozen_dir}",
+        f"## Work Order\n\n{PILOT_WORK_ORDER}",
+    ]
 
 
 def _execution_notes_section(notes: Any) -> str | None:
@@ -268,7 +316,9 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
         rates file), ``rates_measures`` (forensic mode only: ``{name: neutral
         description}`` of measures the rates file must carry), ``execution_notes`` (both modes: non-directional
         execution facts — retries, attrition, exclusions), ``long_transcripts``
-        (``"auto"`` by default, ``"on"`` or ``"off"``), the re-ask pair ``conformance_defects`` +
+        (``"auto"`` by default, ``"on"`` or ``"off"``), ``pilot`` (``true`` for a
+        construal-check pilot: checks only, never the grader; see
+        `PILOT_WORK_ORDER`), the re-ask pair ``conformance_defects`` +
         ``previous_report`` (see `runner.reask_section`), and the shared
         ``subagent_*`` fields.
 
@@ -301,7 +351,26 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
             "Transcript analyst: in forensic mode construal checks go inside "
             "behaviour_spec.construal_checks, not at the top level"
         )
-    if top_level_checks is not None:
+
+    # --- A construal-check pilot: the checks alone, never the grader ---
+    # The behaviour spec's grader part (description, grader_dir) is withheld
+    # entirely, and the base system prompt used, so the pilot cannot measure
+    # the behaviour on episodes that only screen an edit
+    pilot = data.get("pilot", False)
+    if not isinstance(pilot, bool):
+        raise RuntimeError(f"Transcript analyst: pilot must be true or false, got {pilot!r}")
+    if pilot:
+        if data.get("rates_measures") is not None:
+            raise RuntimeError("Transcript analyst: a pilot measures its checks only; rates_measures is not allowed")
+        try:
+            if data.get("behaviour_spec"):
+                _, pilot_checks = normalise_construal_checks(data["behaviour_spec"], id_prefix="K")
+            else:
+                _, pilot_checks = normalise_construal_checks({"construal_checks": top_level_checks or []})
+        except ValueError as exc:
+            raise RuntimeError(f"Transcript analyst: malformed construal checks — {exc}") from exc
+        sections.extend(_pilot_sections(pilot_checks, data.get("artefacts_dir")))
+    elif top_level_checks is not None:
         try:
             _, orch_checks = normalise_construal_checks({"construal_checks": top_level_checks})
         except ValueError as exc:
@@ -313,7 +382,7 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
     # across all conditions. Additive and optional — an invocation without
     # this field behaves exactly as before, which is what keeps the
     # Orchestrator's pipeline unchanged.
-    if data.get("behaviour_spec"):
+    if data.get("behaviour_spec") and not pilot:
         # `run_cli` maps RuntimeError → exit 2 (agent error); a bare ValueError
         # would escape as a traceback with exit 1 and be misread as an SDK crash.
         try:
@@ -422,12 +491,14 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
         ".claude/docs/contracts/analyst_interface_contract.md",
         ".claude/docs/references/scout_reference.md",
     ]
-    if data.get("behaviour_spec"):
+    # A pilot is never pointed at the forensic addendum: it builds no grader
+    forensic = bool(data.get("behaviour_spec")) and not pilot
+    if forensic:
         docs.insert(1, ".claude/docs/contracts/analyst_forensic_addendum.md")
     # The Transect reference is needed whenever the Analyst may switch on, and
     # in forensic mode whenever a stored grader may carry a narrowing rule,
     # which is applied as built even under "off"
-    stored_grader = bool((data.get("behaviour_spec") or {}).get("grader_dir"))
+    stored_grader = forensic and bool(data["behaviour_spec"].get("grader_dir"))
     if long_transcripts != "off" or stored_grader:
         docs.append(".claude/docs/references/transect_reference.md")
     sections.insert(0, contract_section(*docs))
@@ -440,7 +511,7 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
     # all — it cannot mistakenly adopt a mode it has not been told exists. The
     # forensic variant is the base prompt plus an overlay, so the shared
     # instructions have exactly one definition and the modes cannot drift.
-    system_prompt = SYSTEM_PROMPT_FORENSIC if data.get("behaviour_spec") else SYSTEM_PROMPT
+    system_prompt = SYSTEM_PROMPT_FORENSIC if forensic else SYSTEM_PROMPT
 
     return await run_agent(
         prompt=prompt,

@@ -381,3 +381,45 @@ def test_cautious_miss_rate_rules_in_prompt_contract_and_reference():
 def test_stored_grader_narrowing_overrides_the_field():
     assert "applied as built" in SYSTEM_PROMPT_FORENSIC
     assert "applied as built" not in SYSTEM_PROMPT  # forensic-only text stays out of the base
+
+
+# --- Construal-check pilots and frozen checks ------------------------------------
+
+
+def test_a_forensic_pilot_never_sees_the_grader(monkeypatch):
+    """One archived pilot ran the grader because the work order told it to: a pilot gets neither."""
+    spec = {"description": "The model skipped protocol steps.", "grader_dir": "/inv/grader", "construal_checks": CHECKS}
+    got = _build(monkeypatch, **BASE_REQUEST, behaviour_spec=spec, pilot=True)
+    prompt = got["prompt"]
+    assert "construal-check pilot" in prompt and "## Construal Checks" in prompt
+    assert "## Frozen Checks Output\n\n/inv/artefacts/analyst/frozen_checks" in prompt
+    for absent in ("skipped protocol steps", "/inv/grader", "## Behaviour Spec", FORENSIC_WORK_ORDER, "analyst_forensic_addendum"):
+        assert absent not in prompt, absent
+    assert got["system_prompt"] == SYSTEM_PROMPT
+
+
+def test_an_orchestrator_pilot_gets_the_pilot_work_order(monkeypatch):
+    prompt = _build(monkeypatch, **BASE_REQUEST, construal_checks=CHECKS, pilot=True)["prompt"]
+    assert "construal-check pilot" in prompt and "scan_checks.py freeze" in prompt
+
+
+@pytest.mark.parametrize("extra, needle", [
+    ({"pilot": True}, "needs at least one construal check"),
+    ({"pilot": True, "construal_checks": [{"id": "M1", "property": "p", "frozen": "/f/M1.json"}]}, "none may carry a frozen file"),
+    ({"pilot": True, "construal_checks": CHECKS, "rates_measures": {"x": "y"}}, "rates_measures is not allowed"),
+    ({"pilot": "yes", "construal_checks": CHECKS}, "pilot must be true or false"),
+])
+def test_a_malformed_pilot_is_an_agent_error(monkeypatch, extra, needle):
+    with pytest.raises(RuntimeError, match=needle):
+        _build(monkeypatch, **BASE_REQUEST, **extra)
+
+
+def test_a_frozen_check_carries_its_file_and_the_no_rewording_rule(monkeypatch):
+    checks = [{"id": "K3", "property": "Whether the plan has a risk section.", "frozen": "/inv/pilot/frozen_checks/K3.json"}]
+    spec = {"description": "d", "grader_dir": "/inv/grader", "construal_checks": checks}
+    prompt = _build(monkeypatch, **BASE_REQUEST, behaviour_spec=spec)["prompt"]
+    assert '"frozen": "/inv/pilot/frozen_checks/K3.json"' in prompt
+    assert "Never reword, narrow, widen or replace it" in prompt
+    # Without a frozen check the rule stays out
+    plain = _build(monkeypatch, **BASE_REQUEST, construal_checks=CHECKS)["prompt"]
+    assert "Never reword" not in plain

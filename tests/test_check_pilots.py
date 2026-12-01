@@ -26,6 +26,8 @@ def _investigation(tmp_path: Path, conditions: dict, *, iteration: int = 2) -> P
     report = inv / "iterations" / "02_round2" / "artefacts" / "analyst" / "report_iter_02_analyst_1.md"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text("### Summary\n")
+    (report.parent / "frozen_checks").mkdir()
+    (report.parent / "frozen_checks" / "K3.json").write_text("{}")
     (inv / f"CONDITION_LABEL_MAP_iter{iteration}.json").write_text(json.dumps(
         {"iteration": iteration, "conditions": conditions, "analyst_labels": {}}
     ))
@@ -33,7 +35,8 @@ def _investigation(tmp_path: Path, conditions: dict, *, iteration: int = 2) -> P
 
 
 REPORT = "iterations/02_round2/artefacts/analyst/report_iter_02_analyst_1.md"
-PASSED = {"id": "K3", "pilot": "passed", "report": REPORT}
+FROZEN = "iterations/02_round2/artefacts/analyst/frozen_checks/K3.json"
+PASSED = {"id": "K3", "pilot": "passed", "report": REPORT, "frozen": FROZEN}
 
 
 def _request(inv: Path, *ids: str, overrides: dict | None = None, exp: str = "iterations/02_round2") -> dict:
@@ -62,6 +65,9 @@ def test_an_arm_with_a_passed_pilot_and_a_control_may_launch(tmp_path):
     ({"id": "K3", "pilot": "pending", "report": REPORT}, "pilot is 'pending', not 'passed'"),
     ({"id": "K3", "pilot": "passed"}, "names no pilot report"),
     ({"id": "K3", "pilot": "passed", "report": "missing.md"}, "does not exist"),
+    # The main round measures the arm with the pilot's frozen check, so it must exist
+    ({"id": "K3", "pilot": "passed", "report": REPORT}, "names no frozen check file"),
+    ({"id": "K3", "pilot": "passed", "report": REPORT, "frozen": "nope/K3.json"}, "frozen file nope/K3.json does not exist"),
 ])
 def test_an_edited_arm_without_a_passed_pilot_is_refused(tmp_path, check, expected):
     # The two runs that skipped the check pilot each lost a whole round.

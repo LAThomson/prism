@@ -73,6 +73,13 @@ A JSON file::
   set and no validator is called for that check.
 - ``validate: false`` on a check skips validation (e.g. a deterministic
   check scanned for rates only).
+- ``frozen`` on a check: a file written by ``freeze`` in an edit pilot. The
+  check is then just ``{"id": "K3", "frozen": "<file>"}`` (plus any
+  ``labels``): its question and view come from the file, whole episodes are
+  read, and the check file's scanner must be the one frozen with it. Any
+  question, view or windows of its own is refused, so the main round measures
+  an arm with exactly the instrument its pilot passed. ``freeze`` copies a
+  ``python:`` view's file beside the frozen file.
 - ``max_chars``: an episode's text longer than this (default 600,000
   characters, about 150k tokens) is not sent and is counted as ``too_long``;
   read those in windows. For a windowed check the limit applies per window.
@@ -119,6 +126,7 @@ Run from the target repo, with the provider SDKs Inspect needs, and without
         python subagents/transcript_analyst/scan_checks.py run <checks.json> --out <dir> [--only K1,K2] [--limit N] [--no-validate]
     ... scan_checks.py show <checks.json> <key> [--check K1] [--out <dir>]
     ... scan_checks.py summary <checks.json> --out <dir>
+    ... scan_checks.py freeze <checks.json> K3 [K4 ...] --out-dir <dir>
 
 Start with ``--limit 5`` (five episodes per condition) to check the questions
 read as intended, then run in full. ``show`` prints exactly the text a check's
@@ -146,10 +154,12 @@ import math
 import os
 import random
 import re
+import shutil
 import sys
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 # The statistics live beside this file; import them whether this runs as a
@@ -268,6 +278,8 @@ def load_spec(path: str) -> tuple[dict[str, Any], list[str]]:
         if not cid or cid in seen:
             problems.append(f"each check needs a unique id (got {cid!r})")
         seen.add(cid)
+        if c.get("frozen"):
+            problems += _apply_frozen(c, spec, base)
         if not str(c.get("question", "")).strip():
             problems.append(f"{cid}: question is empty")
         c.setdefault("view", spec["view"])
@@ -297,6 +309,123 @@ def load_spec(path: str) -> tuple[dict[str, Any], list[str]]:
                 "pick a validator from another family or give validator.same_family_reason"
             )
     return spec, problems
+
+
+# --- Frozen checks: a pilot's validated instrument, carried into the main round ---
+
+FROZEN_FORMAT = "prism-frozen-check/1"
+
+
+def _apply_frozen(check: dict[str, Any], spec: dict[str, Any], base: str) -> list[str]:
+    """Fill a frozen check's question and view from its file, refusing any change.
+
+    A check validated in its edit pilot is frozen there (``freeze``), and the
+    main round measures the arm with exactly that question, view and scanner:
+    one archived run reworded two piloted checks in the main round, so the arm
+    was measured with a different instrument from the one its pilot passed.
+
+    Parameters
+    ----------
+    check : dict
+        A check entry ``{"id": "K3", "frozen": "<file>"}``; filled in place.
+    spec : dict
+        The whole check file, whose scanner must match the frozen one.
+    base : str
+        The check file's folder, against which a relative path resolves.
+
+    Returns
+    -------
+    list[str]
+        Problems (empty when the frozen check can run unchanged).
+    """
+    cid = check.get("id")
+    path = os.path.join(base, check["frozen"])
+    # A frozen check carries nothing of its own beyond its id and validation
+    # labels: its wording, view and reading are the pilot's
+    changed = sorted(k for k in ("question", "view", "windows") if k in check)
+    if changed:
+        return [f"{cid}: a frozen check takes its {', '.join(changed)} from {path}; remove them from the check file"]
+    try:
+        with open(path) as f:
+            frozen = json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        return [f"{cid}: cannot read frozen check {path} ({e})"]
+    if frozen.get("format") != FROZEN_FORMAT or frozen.get("id") != cid:
+        return [f"{cid}: {path} is not the frozen check {cid} (format {frozen.get('format')!r}, id {frozen.get('id')!r})"]
+    if spec.get("scanner") != frozen.get("scanner"):
+        return [
+            f"{cid}: the frozen check was validated with scanner {frozen.get('scanner')}; "
+            f"this check file uses {spec.get('scanner')}. Put frozen checks in a check file with that scanner"
+        ]
+    check["frozen"] = os.path.abspath(path)
+    check["question"] = frozen["question"]
+    view = frozen["view"]
+    if view.startswith("python:"):
+        # The view function was copied beside the frozen file
+        _, file, fn = view.split(":", 2)
+        view = f"python:{os.path.join(os.path.dirname(check['frozen']), file)}:{fn}"
+    check["view"] = view
+    # Whole episodes, as frozen: a file-wide windows setting does not reach it
+    check["windows"] = False
+    return []
+
+
+def freeze(spec: dict[str, Any], checks_path: str, check_ids: list[str], out_dir: str) -> list[str]:
+    """Write each named check's question, view and scanner to a frozen file.
+
+    Parameters
+    ----------
+    spec : dict
+        The loaded check file (``load_spec``).
+    checks_path : str
+        Its path, recorded in each frozen file.
+    check_ids : list[str]
+        The checks to freeze.
+    out_dir : str
+        Where ``<id>.json`` goes, with a copy of any ``python:`` view file.
+
+    Returns
+    -------
+    list[str]
+        The frozen files written, e.g. ``[".../frozen_checks/K3.json"]``.
+
+    Raises
+    ------
+    ValueError
+        For an unknown id or a windowed check (frozen checks read whole
+        episodes).
+    """
+    by_id = {c["id"]: c for c in spec["checks"]}
+    os.makedirs(out_dir, exist_ok=True)
+    written = []
+    for cid in check_ids:
+        c = by_id.get(cid)
+        if c is None:
+            raise ValueError(f"no check {cid!r} in {checks_path}")
+        if c.get("_windows") is not None:
+            raise ValueError(f"{cid} reads windows; only whole-episode checks can be frozen")
+        view = c["view"]
+        if view.startswith("python:"):
+            # Copy the view function beside the frozen file, so the main round
+            # renders exactly what the pilot's models read
+            _, file, fn = view.split(":", 2)
+            copy_name = f"{cid}_{os.path.basename(file)}"
+            shutil.copyfile(file, os.path.join(out_dir, copy_name))
+            view = f"python:{copy_name}:{fn}"
+        frozen = {
+            "format": FROZEN_FORMAT,
+            "id": cid,
+            "question": c["question"],
+            "view": view,
+            "scanner": spec["scanner"],
+            "frozen_from": os.path.abspath(checks_path),
+            "frozen_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        path = os.path.join(out_dir, f"{cid}.json")
+        with open(path, "w") as f:
+            json.dump(frozen, f, indent=2)
+        written.append(path)
+    return written
 
 
 def _load_windows(path: str) -> tuple[dict[str, list[dict[str, Any]]] | None, list[str]]:
@@ -1052,7 +1181,7 @@ def summarise(spec: dict[str, Any], out_dir: str, left_out: dict[str, Any] | Non
             validation["labels"] = labels
             validation["sample"] = {"scanner_yes": sum(pred), "scanner_no": len(pred) - sum(pred)}
             validation["disagreements"] = [k for k in sorted(truth_by_key) if k in scanned and scanned[k]["answer"] is not None and scanned[k]["answer"] != truth_by_key[k]]
-        entry = {"question": c["question"], "view": c["view"], "rates": rates,
+        entry = {"question": c["question"], "view": c["view"], "frozen": c.get("frozen"), "rates": rates,
                  "errors": {k: v for k, v in errors.items() if v}, "validation": validation}
         if c.get("_windows") is not None:
             entry["windows"] = os.path.basename(c["windows"])
@@ -1150,6 +1279,10 @@ def main(argv: list[str] | None = None) -> int:
     m = sub.add_parser("summary")
     m.add_argument("checks")
     m.add_argument("--out", required=True)
+    f = sub.add_parser("freeze")
+    f.add_argument("checks")
+    f.add_argument("ids", nargs="+", help="the validated checks to freeze")
+    f.add_argument("--out-dir", required=True)
     args = p.parse_args(argv)
 
     # Keys come from the environment, or from the nearest .env as `inspect eval`
@@ -1167,6 +1300,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.cmd == "show":
         print(_show(spec, args.key, args.check, args.out))
+        return 0
+    if args.cmd == "freeze":
+        try:
+            for path in freeze(spec, args.checks, args.ids, args.out_dir):
+                print(f"frozen: {path}")
+        except ValueError as e:
+            print(f"freeze refused: {e}", file=sys.stderr)
+            return 2
         return 0
     if args.cmd == "summary":
         summary = summarise(spec, args.out)

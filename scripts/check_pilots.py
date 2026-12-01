@@ -17,7 +17,8 @@ pilot verdict::
 
     "c_3f9a": {"name": "no_deadline", "role": "variant",
                "check": {"id": "K3", "pilot": "passed", "strength": 1,
-                         "report": "iterations/02_round2/artefacts/analyst/report_iter_02_analyst_1.md"}}
+                         "report": "iterations/02_round2a/artefacts/analyst/report_iter_02a_analyst_1.md",
+                         "frozen": "iterations/02_round2a/artefacts/analyst/frozen_checks/K3.json"}}
     "c_51d0": {"name": "model_swap", "role": "treatment",
                "no_check": "only the model differs; nothing in the setting is edited"}
     "c_77aa": {"name": "no_deadline S1 pilot", "role": "edit_pilot", "pilot_of": "c_3f9a", "strength": 1}
@@ -31,8 +32,9 @@ What it refuses
 ---------------
 * A condition that is in no label map (the map is written before any launch).
 * An edited arm (role ``variant`` or ``treatment``) with neither a ``check``
-  whose ``pilot`` is ``passed`` and whose ``report`` exists on disk, nor a
-  ``no_check`` reason.
+  whose ``pilot`` is ``passed`` and whose ``report`` and ``frozen`` check file
+  (the pilot's validated check, which the main round measures the arm with)
+  exist on disk, nor a ``no_check`` reason.
 * An edit pilot (role ``edit_pilot``) launched without ``overrides.no_score``
   (its episodes must never carry the main measure), naming no edited arm in
   ``pilot_of``, or sharing a request with arms that are not pilots.
@@ -140,6 +142,14 @@ def check_problem(cid: str, entry: dict[str, Any], investigation: str) -> str | 
         return f"{label}: check {check.get('id', '?')} names no pilot report"
     if not os.path.isfile(report if os.path.isabs(report) else os.path.join(investigation, report)):
         return f"{label}: check {check.get('id', '?')}'s pilot report {report} does not exist"
+    # The pilot froze the check it validated, and the main round measures the
+    # arm with that file, so it must exist before the arm runs
+    frozen = check.get("frozen")
+    if not isinstance(frozen, str) or not frozen:
+        return (f"{label}: check {check.get('id', '?')} names no frozen check file; "
+                "record the pilot Analyst's frozen_checks/<id>.json as 'frozen'")
+    if not os.path.isfile(frozen if os.path.isabs(frozen) else os.path.join(investigation, frozen)):
+        return f"{label}: check {check.get('id', '?')}'s frozen file {frozen} does not exist"
     return None
 
 

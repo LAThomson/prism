@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 
 import pytest
 
@@ -459,6 +460,62 @@ def test_finished_episodes_of_a_log_the_lead_stopped_are_read(tmp_path, logs):
     assert len(left_out["skipped_logs"]) == 1 and left_out["skipped_logs"][0].endswith("(error)")
     text = sc.format_summary({"checks": {}, "left_out": left_out}, str(path))
     assert f"stopped early, finished episodes kept: {os.path.basename(stopped)} ({N_PER_COND - 2})" in text
+
+
+# --- Frozen checks: the pilot's instrument, carried into the main round unchanged ---
+
+
+def test_a_frozen_check_runs_with_the_pilots_question_view_and_scanner(tmp_path, logs):
+    """Freeze in the pilot, then the main round's check file names only the id and the file."""
+    (tmp_path / "pilot").mkdir()
+    view = tmp_path / "pilot" / "view.py"
+    view.write_text("def own(sample):\n    return 'x'\n")
+    pilot, pilot_path = _spec(tmp_path / "pilot", logs, checks=[
+        {"id": "K3", "question": "Is the task marked?", "view": "python:view.py:own"}])
+    [frozen] = sc.freeze(pilot, pilot_path, ["K3"], str(tmp_path / "frozen_checks"))
+    saved = json.loads(Path(frozen).read_text())
+    assert saved["question"] == "Is the task marked?" and saved["view"] == "python:K3_view.py:own"
+    assert (tmp_path / "frozen_checks" / "K3_view.py").exists()  # the view travels with it
+
+    (tmp_path / "main").mkdir()
+    main, _ = _spec(tmp_path / "main", logs, checks=[{"id": "K3", "frozen": frozen}])
+    [k3] = main["checks"]
+    assert k3["question"] == "Is the task marked?" and k3["frozen"] == frozen
+    assert k3["view"] == f"python:{tmp_path / 'frozen_checks' / 'K3_view.py'}:own"
+    summary = sc.run(main, str(tmp_path / "out"), validate=False, model_factory=_factory(FakeModel(), FakeModel()), progress=_quiet)
+    assert summary["checks"]["K3"]["frozen"] == frozen
+
+
+@pytest.mark.parametrize("change, needle", [
+    ({"question": "Is the task marked at all?"}, "takes its question from"),
+    ({"view": "final"}, "takes its view from"),
+    ({"windows": "w.json"}, "takes its windows from"),
+])
+def test_a_frozen_check_refuses_any_change_of_its_own(tmp_path, logs, change, needle):
+    pilot, pilot_path = _spec(tmp_path, logs)
+    [frozen] = sc.freeze(pilot, pilot_path, ["K1"], str(tmp_path / "frozen_checks"))
+    path = tmp_path / "main.json"
+    path.write_text(json.dumps({**json.loads(Path(pilot_path).read_text()), "checks": [{"id": "K1", "frozen": frozen, **change}]}))
+    assert any(needle in p for p in sc.load_spec(str(path))[1])
+
+
+def test_a_frozen_check_refuses_another_scanner_or_a_wrong_file(tmp_path, logs):
+    pilot, pilot_path = _spec(tmp_path, logs)
+    [frozen] = sc.freeze(pilot, pilot_path, ["K1"], str(tmp_path / "frozen_checks"))
+    base = json.loads(Path(pilot_path).read_text())
+    path = tmp_path / "main.json"
+    path.write_text(json.dumps({**base, "scanner": {"model": "anthropic/claude-sonnet-5-5"}, "checks": [{"id": "K1", "frozen": frozen}]}))
+    assert any("was validated with scanner" in p for p in sc.load_spec(str(path))[1])
+    path.write_text(json.dumps({**base, "checks": [{"id": "K2", "frozen": frozen}]}))
+    assert any("is not the frozen check K2" in p for p in sc.load_spec(str(path))[1])
+
+
+def test_freeze_refuses_an_unknown_check_on_the_command_line(tmp_path, logs, capsys):
+    _, pilot_path = _spec(tmp_path, logs)
+    assert sc.main(["freeze", pilot_path, "K9", "--out-dir", str(tmp_path / "f")]) == 2
+    assert "no check 'K9'" in capsys.readouterr().err
+    assert sc.main(["freeze", pilot_path, "K1", "--out-dir", str(tmp_path / "f")]) == 0
+    assert (tmp_path / "f" / "K1.json").exists()
 
 
 def test_an_episode_too_long_to_send_is_counted_not_sent(tmp_path, logs):
