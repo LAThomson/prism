@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from _report_blocks import _list, _need, chart_conds, cond_about, figure_html, shown_names
 from _report_data import ReportDataError
 from _report_figkit import (
     FIG_W, LEGEND_ROW, LEGEND_SIZE, Key, Linear, cut, esc, figure, hit, label, legend, num, pct, text_w,
@@ -294,9 +295,9 @@ def render(block, run) -> str:
     str
         The figure with its caption.
     """
-    from _report_blocks import _list, _need, chart_conds, cond_about, figure_html, shown_names
-    from _report_episodes import episodes
-    from _report_episodes import available_fields, field_list, field_source, field_title, field_values
+    # Looked up when drawn, not at the top: the tests stand in fake episodes
+    # for _report_episodes.episodes.
+    from _report_episodes import available_fields, episodes, field_list, field_source, field_title, field_values
 
     title, alt, by = _need(block, "title", "alt", "by")
     cids = chart_conds(block, run, 1, MAX_ROWS)

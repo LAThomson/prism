@@ -25,7 +25,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from inspect_ai.log import read_eval_log
+
+from _report_block_kit import _label
 from _report_data import ReportDataError, RunData
+from _report_logs import answer_graded, final_answer
 
 # Fields every episode has, measured from the transcript itself.
 TRANSCRIPT_FIELDS = {
@@ -73,14 +77,35 @@ _EPISODE_CACHE: dict[tuple[str, str], list[Episode]] = {}
 
 
 def _samples(path: Path) -> list[Any]:
-    """Every sample in one eval log, read afresh (not cached; see `_EPISODE_CACHE`)."""
-    from inspect_ai.log import read_eval_log
+    """Every sample in one eval log, read afresh (not cached; see `_EPISODE_CACHE`).
 
+    Parameters
+    ----------
+    path : Path
+        An ``.eval`` log.
+
+    Returns
+    -------
+    list
+        Its ``EvalSample`` objects, in log order (empty for a log without samples).
+    """
     return list(read_eval_log(str(path)).samples or [])
 
 
 def _numeric(v: Any) -> float | None:
-    """A score value as a number, or None for text, booleans as 1/0."""
+    """A score value as a number, or None for text, booleans as 1/0.
+
+    Parameters
+    ----------
+    v : Any
+        A score value from a sample.
+
+    Returns
+    -------
+    float or None
+        ``1.0`` / ``0.0`` for a boolean, the value for a finite int or float,
+        else None (text, NaN, infinities, None).
+    """
     if isinstance(v, bool):
         return 1.0 if v else 0.0
     if isinstance(v, (int, float)) and math.isfinite(v):
@@ -142,8 +167,6 @@ def episodes(run: RunData, cid: str) -> list[Episode]:
     ReportDataError
         If the condition is unknown or has no logs.
     """
-    from _report_logs import answer_graded, final_answer
-
     if cid not in run.conditions:
         raise ReportDataError(f"unknown condition '{cid}'")
     key = (str(run.inv), cid)
@@ -351,8 +374,6 @@ def field_title(field: str, source: str = "log") -> str:
         "Per-episode" and the field's words, e.g. "Per-episode accuracy",
         marked as the scorer's when a graded measure shares the name.
     """
-    from _report_blocks import _label
-
     if field in TRANSCRIPT_FIELDS:
         text = TRANSCRIPT_FIELDS[field]
         return text[:1].upper() + text[1:]

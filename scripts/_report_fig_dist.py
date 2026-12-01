@@ -19,13 +19,16 @@ The per-episode values come from ``_report_episodes`` (``field_values``,
 from __future__ import annotations
 
 import math
+import random
 
+from _report_blocks import _need, chart_conds, cond_about, figure_html, role_of, shown_names
 from _report_data import ReportDataError
-from _report_episodes import field_source, field_title, field_values
+from _report_episodes import TRANSCRIPT_FIELDS, field_source, field_title, field_values
 from _report_figkit import (
     FIG_W, LEGEND_ROW, Key, Linear, cut, esc, figure, hit, legend, nice_ticks, num, pct, text_w,
     tick_text, tipped, x_axis,
 )  # fmt: skip
+
 
 def _unit(field: str, values: list[float], average: bool = False) -> dict:
     """How a field's values are written on the axis and in tips.
@@ -48,8 +51,6 @@ def _unit(field: str, values: list[float], average: bool = False) -> dict:
         transcript count is a number with its noun after it ("5 turns",
         "12,345 tokens"); any other field puts its name first ("score 7").
     """
-    from _report_episodes import TRANSCRIPT_FIELDS
-
     if field in TRANSCRIPT_FIELDS:
         return {"pct": False, "noun": field, "after": True}
     words = " ".join(field.replace("_", " ").split())
@@ -79,9 +80,7 @@ def render(block, run) -> str:
     str
         The figure with its caption.
     """
-    from _report_blocks import _need, chart_conds, cond_about, figure_html, role_of, shown_names
-
-    title, alt, field = _need(block, "title", "alt", "value")
+    title, alt, field =_need(block, "title", "alt", "value")
     cids = chart_conds(block, run, 1, MAX_ROWS)
     scale = block.attrs.get("scale", "linear")
     if scale not in ("linear", "log"):
@@ -561,9 +560,13 @@ def _skewed(rng, n: int, centre: float, tail: float) -> list[float]:
 
 
 def gallery_cases() -> list[tuple[str, str, str]]:
-    """Stress cases for the figure gallery: (name, what it stresses, svg)."""
-    import random
+    """Stress cases for the figure gallery.
 
+    Returns
+    -------
+    list[tuple[str, str, str]]
+        (name, what it stresses, svg) per case.
+    """
     rng = random.Random(7)
     acc = {"pct": True, "noun": "accuracy", "after": False}
     turns = {"pct": False, "noun": "turns", "after": True}

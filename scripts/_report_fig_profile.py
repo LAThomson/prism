@@ -13,11 +13,16 @@ uncertainty.
 
 from __future__ import annotations
 
+from _report_blocks import (
+    _list, _need, chart_conds, chart_measure, cond_about, figure_html, measure_desc,
+    measure_label, noise_for, role_of, shown_names,
+)  # fmt: skip
 from _report_data import Mean, ReportDataError
 from _report_figkit import (
     FIG_W, LEGEND_ROW, RATE_FMT, Key, Linear, MeasureFmt, cut, diff_ci, esc, few_ticks, figure, hit, hwhisker,
     label, legend, marker, mean_diff_ci, measure_fmt, num, pct, role_key, signed, text_w, tipped, wilson, wrap,
 )  # fmt: skip
+
 
 def render(block, run) -> str:
     """Fill a ``<chart kind="profile">`` block from the run's rates.
@@ -38,10 +43,6 @@ def render(block, run) -> str:
     str
         The figure with its caption.
     """
-    from _report_blocks import (
-        _list, _need, chart_conds, chart_measure, cond_about, figure_html, measure_desc,
-        measure_label, noise_for, role_of, shown_names,
-    )  # fmt: skip
 
     title, alt = _need(block, "title", "alt")
     cids = chart_conds(block, run, 2, MAX_ROWS)

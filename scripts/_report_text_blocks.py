@@ -11,7 +11,10 @@ import difflib
 import html
 import re
 import textwrap
+from datetime import datetime
 from pathlib import Path
+
+from inspect_ai.log import read_eval_log
 
 import _report_block_kit as _kit
 from _report_block_kit import (
@@ -390,8 +393,6 @@ def _log_headers(run: RunData) -> list:
     list
         ``EvalLog`` headers; unreadable logs are skipped.
     """
-    from inspect_ai.log import read_eval_log
-
     headers = []
     for cond in run.conditions.values():
         for path in cond.log_paths:
@@ -415,8 +416,6 @@ def _date_range(stamps: list[str]) -> str:
     str
         Earliest to latest date; "" when there are none.
     """
-    from datetime import datetime
-
     days = sorted(datetime.fromisoformat(t) for t in stamps if t)
     if not days:
         return ""

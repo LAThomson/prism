@@ -20,7 +20,10 @@ weaker evidence.
 
 from __future__ import annotations
 
-from _report_data import ReportDataError
+from _report_blocks import (
+    _condition, _need, chart_measure, cond_about, figure_html, measure_label, role_of, shown_names,
+)  # fmt: skip
+from _report_data import Mean, ReportDataError
 from _report_figkit import (
     FIG_W, LEGEND_ROW, LEGEND_TIPS, RATE_FMT, Key, Linear, MeasureFmt, cut, esc, figure, hit, label, legend,
     marker, measure_fmt, nice_ticks, num, pct, role_key, text_w, tipped, vwhisker, wilson, wrap, y_axis,
@@ -73,9 +76,6 @@ def render(block, run) -> str:
         A grid of the wrong shape, unknown conditions, or a cell with no
         rate on the measure.
     """
-    from _report_blocks import (
-        _condition, _need, chart_measure, cond_about, figure_html, measure_label, role_of, shown_names,
-    )  # fmt: skip
 
     title, alt, grid_attr = _need(block, "title", "alt", "grid")
     measure = block.attrs.get("measure") or run.primary_measure
@@ -592,8 +592,13 @@ def gallery_cases() -> list[tuple[str, str, str]]:
 
 
 def _reviews_series() -> list[dict]:
-    """Two series on an unbounded average (reviews per episode), for the gallery."""
-    from _report_data import Mean
+    """Two series on an unbounded average (reviews per episode), for the gallery.
+
+    Returns
+    -------
+    list[dict]
+        Two series' cells, each ``{"mean", "kind", "about", "cond"}``.
+    """
 
     def cell(m, sd, n, kind="pass", cond=""):
         return {"mean": Mean(m, sd, n), "kind": kind, "about": None, "cond": cond}
