@@ -403,7 +403,7 @@ In a Model Forensics investigation the Analyst additionally takes a `behaviour_s
 - `figure_images` is optional, sent when the builder found a browser: `[{"path": ..., "alt": ...}]`, a picture of each figure, which the Reader opens and reports on under Figures
 - `warnings` is every warning the builder's checks raised on the draft: figures in the prose that matched nothing in the run, a claim referred to by number, prose stating a final answer an excerpt's log contradicts; empty when there are none
 
-**Returns**: Length, factual errors, overclaims, private language and undefined terms, buried or missing results, other questions a reader would ask, and (only if applicable) checks of transcribed figures. See `report_reader_interface_contract.md`.
+**Returns**: Length, factual errors, overclaims, private language and undefined terms, buried or missing results, other questions a reader would ask, and (only if applicable) figures. See `report_reader_interface_contract.md`.
 
 ## Report Line Editor
 
