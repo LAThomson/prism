@@ -82,7 +82,10 @@ A JSON file::
   read, and the check file's scanner must be the one frozen with it. Any
   question, view, windows or share ``aggregate`` of its own is refused, so
   the main round measures an arm with exactly the instrument its pilot
-  passed. ``freeze`` copies a ``python:`` view's file beside the frozen file.
+  passed. ``freeze`` copies a ``python:`` view's file beside the frozen file,
+  and refuses a windowed check: to pilot a check on episodes too long to
+  read whole, give it a view that reads less (``assistant``, ``final``, or a
+  ``python:`` view rendering a defined span) rather than windows.
 - ``max_chars``: an episode's text longer than this (default 600,000
   characters, about 150k tokens) is not sent and is counted as ``too_long``;
   read those in windows. For a windowed check the limit applies per window.
