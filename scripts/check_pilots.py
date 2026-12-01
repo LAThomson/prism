@@ -32,7 +32,8 @@ What it refuses
 ---------------
 * A condition that is in no label map (the map is written before any launch).
 * An edited arm (role ``variant`` or ``treatment``) with neither a ``check``
-  whose ``pilot`` is ``passed`` and whose ``report`` and ``frozen`` check file
+  whose ``pilot`` is ``passed`` or ``provisional`` (``pilot_verdict.py``) and
+  whose ``report`` and ``frozen`` check file
   (the pilot's validated check, which the main round measures the arm with)
   exist on disk, nor a ``no_check`` reason.
 * An edit pilot (role ``edit_pilot``) launched without ``overrides.no_score``
@@ -135,8 +136,10 @@ def check_problem(cid: str, entry: dict[str, Any], investigation: str) -> str | 
     if not isinstance(check, dict):
         return (f"{label}: no manipulation check recorded; add a 'check' with its pilot verdict, "
                 "or a 'no_check' reason if the arm's reading need not shift")
-    if check.get("pilot") != "passed":
-        return f"{label}: check {check.get('id', '?')}'s pilot is {check.get('pilot')!r}, not 'passed'"
+    # A provisional pass (thin validation, `pilot_verdict.py`) still runs: the
+    # main round re-validates the frozen check, and a failure there voids it
+    if check.get("pilot") not in ("passed", "provisional"):
+        return f"{label}: check {check.get('id', '?')}'s pilot is {check.get('pilot')!r}, not 'passed' or 'provisional'"
     report = check.get("report")
     if not isinstance(report, str) or not report:
         return f"{label}: check {check.get('id', '?')} names no pilot report"

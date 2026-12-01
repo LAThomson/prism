@@ -60,9 +60,15 @@ def test_an_arm_with_a_passed_pilot_and_a_control_may_launch(tmp_path):
     assert cp.pilot_problems(str(inv), _request(inv, "c_3f9a", "c_8b21")) == []
 
 
+def test_a_provisional_pass_may_launch(tmp_path):
+    # Thin validation flags the pass; the main round re-validates the frozen check
+    inv = _investigation(tmp_path, {"c_3f9a": {"name": "no_deadline", "role": "variant", "check": {**PASSED, "pilot": "provisional"}}})
+    assert cp.pilot_problems(str(inv), _request(inv, "c_3f9a")) == []
+
+
 @pytest.mark.parametrize("check, expected", [
     (None, "no manipulation check recorded"),
-    ({"id": "K3", "pilot": "pending", "report": REPORT}, "pilot is 'pending', not 'passed'"),
+    ({"id": "K3", "pilot": "pending", "report": REPORT}, "pilot is 'pending', not 'passed' or 'provisional'"),
     ({"id": "K3", "pilot": "passed"}, "names no pilot report"),
     ({"id": "K3", "pilot": "passed", "report": "missing.md"}, "does not exist"),
     # The main round measures the arm with the pilot's frozen check, so it must exist
