@@ -507,8 +507,7 @@ _SPANS: dict[str, Callable[[Any], tuple[str, str]]] = {
 # Inspect's own test for a log file (`inspect_ai.log._file.is_log_file`): any
 # `.eval`, but a `.json` only when its name starts with a full timestamp, since
 # a log folder can hold other JSON (Inspect's `logs.json` manifest, a viewer's
-# `listing.json`). Scout lists logs the same way, so every Analyst step sees
-# the same set.
+# `listing.json`). Scout picks logs by the same rule.
 _JSON_LOG_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}[:-]\d{2}[:-]\d{2}.*\.json$")
 
 
@@ -532,21 +531,50 @@ def is_inspect_log_name(name: str) -> bool:
 def inspect_log_files(log_path: str) -> list[str]:
     """The Inspect log files in one folder, or the one file given.
 
+    Scout reads a folder's subfolders too, so a folder with logs below it
+    would give Scout more episodes than this reader. A condition folder whose
+    subfolders hold logs is refused instead: the Executor nests a condition's
+    logs one folder per model when several models share it, and reading them
+    as one condition would mix models and drop one model's episodes as
+    duplicates of the other's. Naming each subfolder as its own source keeps
+    the scan runner, the grading helpers and Scout on the same episodes.
+
     Parameters
     ----------
     log_path : str
-        A log file (returned as given, whatever its name) or a folder, whose
-        own logs are listed; subfolders are not searched.
+        A log file (returned as given, whatever its name) or a folder of logs.
 
     Returns
     -------
     list[str]
         Paths sorted by name, both formats: ``.eval`` (current Inspect) and
         timestamped ``.json`` (older Inspect, or ``log_format="json"``).
+
+    Raises
+    ------
+    ValueError
+        When a subfolder of ``log_path`` (at any depth) holds a log, naming
+        the subfolders, e.g. ``".../c_4ffd holds Inspect logs in subfolders
+        (anthropic_claude-haiku-5-5/, openai_gpt-6.1/) ..."``.
     """
     if not os.path.isdir(log_path):
         return [log_path]
-    return sorted(os.path.join(log_path, n) for n in os.listdir(log_path) if is_inspect_log_name(n))
+    names = os.listdir(log_path)
+
+    # --- Refuse nested logs, which Scout would read and this reader would not
+    nested = sorted(
+        n + "/" for n in names
+        if os.path.isdir(os.path.join(log_path, n))
+        and any(any(is_inspect_log_name(f) for f in files)
+                for _, _, files in os.walk(os.path.join(log_path, n), followlinks=True))
+    )
+    if nested:
+        raise ValueError(
+            f"{log_path} holds Inspect logs in subfolders ({', '.join(nested)}); Scout would read them "
+            "as part of this condition but this reader would not. Name each subfolder (one per model, "
+            "say) as a source of its own, or move its logs out."
+        )
+    return sorted(os.path.join(log_path, n) for n in names if is_inspect_log_name(n))
 
 
 def _iter_samples(log_path: str) -> Iterable[Any]:

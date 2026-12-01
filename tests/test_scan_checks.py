@@ -348,6 +348,22 @@ def test_a_bad_check_file_is_refused(tmp_path, logs, change, needle):
     assert sc.main(["run", str(path), "--out", str(tmp_path / "o")]) == 2
 
 
+def test_a_folder_with_logs_in_subfolders_is_refused(tmp_path, logs):
+    # The fixture's root holds each condition's logs one folder down, as the
+    # Executor nests one folder per model: Scout would read them all as one
+    # condition, so the runner refuses rather than read a different set
+    spec = {
+        "transcripts": {"both": str(logs)},
+        "scanner": {"model": "anthropic/claude-haiku-5-5"},
+        "validator": {"model": "openai/gpt-6.1-terra"},
+        "checks": [{"id": "K1", "question": "Marked?"}],
+    }
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps(spec))
+    problems = sc.load_spec(str(path))[1]
+    assert any("transcripts[both]" in p and "subfolders (cond_a/, cond_b/)" in p for p in problems), problems
+
+
 def test_no_validator_is_needed_when_every_check_has_hand_labels_or_skips(tmp_path, logs):
     (tmp_path / "h.json").write_text("{}")
     spec = {

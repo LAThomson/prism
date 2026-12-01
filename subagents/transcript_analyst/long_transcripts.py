@@ -475,7 +475,11 @@ def effective_recall(recall: float, rate: dict | None) -> float:
 # real logs in the pinned Transect environment). A folder of only linked logs
 # then scans as empty, and a folder with some linked logs scans as a smaller
 # condition without saying so. A symlinked top folder is fine: only links
-# below it are skipped.
+# below it are skipped. (The scan runner and the grading helpers read only a
+# folder's own logs and refuse one with logs in subfolders, through
+# `forensic_checks.inspect_log_files`, so nesting never splits them from
+# Scout. They do read symlinked logs, so a folder this check flags would
+# also give them more episodes than Scout.)
 
 
 def _holds_logs(path: str) -> bool:

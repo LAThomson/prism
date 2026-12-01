@@ -214,15 +214,28 @@ def test_precision_drift_uses_the_interval_not_the_point():
 def test_inspect_log_files_takes_eval_and_timestamped_json(tmp_path):
     for name in ["a.eval", "2026-01-01T10-00-00_task_abc.json", "logs.json", "notes.txt"]:
         (tmp_path / name).write_text("x")
+    # A subfolder without logs is harmless
     (tmp_path / "sub").mkdir()
-    (tmp_path / "sub" / "b.eval").write_text("x")
+    (tmp_path / "sub" / "notes.txt").write_text("x")
     # Inspect's own rule: any .eval; a .json only with a timestamped name
-    # (logs.json is Inspect's folder manifest). Subfolders are not searched.
+    # (logs.json is Inspect's folder manifest)
     assert inspect_log_files(str(tmp_path)) == [
         str(tmp_path / "2026-01-01T10-00-00_task_abc.json"),
         str(tmp_path / "a.eval"),
     ]
     assert inspect_log_files(str(tmp_path / "logs.json")) == [str(tmp_path / "logs.json")]
+
+
+def test_inspect_log_files_refuses_logs_in_subfolders(tmp_path):
+    # Scout reads subfolders; reading only the top would see fewer episodes,
+    # so nested logs (the Executor's one folder per model) are refused
+    (tmp_path / "a.eval").write_text("x")
+    (tmp_path / "model_b" / "deep").mkdir(parents=True)
+    (tmp_path / "model_b" / "deep" / "b.eval").write_text("x")
+    with pytest.raises(ValueError, match=r"subfolders \(model_b/\)"):
+        inspect_log_files(str(tmp_path))
+    # Each subfolder named on its own reads fine
+    assert inspect_log_files(str(tmp_path / "model_b" / "deep")) == [str(tmp_path / "model_b" / "deep" / "b.eval")]
 
 
 def test_extraction_provenance_reads_json_logs(tmp_path):

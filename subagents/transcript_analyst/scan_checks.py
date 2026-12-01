@@ -53,7 +53,9 @@ A JSON file::
     }
 
 - ``transcripts``: condition label to a log directory or one log file
-  (``.eval``, or a timestamped ``.json`` from older Inspect).
+  (``.eval``, or a timestamped ``.json`` from older Inspect). A directory
+  whose subfolders hold logs (one per model, say) is refused, since Scout
+  would read those too: name each subfolder as a condition of its own.
   Logs whose status is ``success`` are read, and so are ``cancelled`` ones (a
   batch the lead stopped early): their finished episodes count and the summary
   lists them as stopped early. Logs in any other state are skipped. Samples
@@ -296,6 +298,12 @@ def load_spec(path: str) -> tuple[dict[str, Any], list[str]]:
         for cond, src in spec["transcripts"].items():
             if not os.path.exists(src):
                 problems.append(f"transcripts[{cond}]: {src} does not exist")
+                continue
+            # Refused before any call, rather than when the scan reads the logs
+            try:
+                inspect_log_files(src)
+            except ValueError as e:
+                problems.append(f"transcripts[{cond}]: {e}")
     # A validator is needed only when some check is validated by model rather
     # than by the Analyst's own labels
     checks_raw = spec.get("checks") if isinstance(spec.get("checks"), list) else []
