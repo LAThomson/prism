@@ -94,3 +94,55 @@ def test_malformed_uptake_check_is_an_agent_error(monkeypatch, bad):
     _capture(monkeypatch)
     with pytest.raises(RuntimeError, match="Environment explorer: malformed uptake_check"):
         asyncio.run(explorer.run_environment_explorer(cwd=None, **BASE, uptake_check=bad))
+
+
+# --- The rules the Explorer is given ---------------------------------------------
+
+from conftest import REPO_ROOT  # noqa: E402
+
+CONTRACT = (REPO_ROOT / ".claude" / "docs" / "contracts" / "explorer_interface_contract.md").read_text()
+STEP = "**Step 4b: Check uptake and revise each new variant.**"
+
+
+def _loop() -> str:
+    from subagents.environment_explorer.system_prompt import SYSTEM_PROMPT
+
+    return SYSTEM_PROMPT.split(STEP, 1)[1].split("\n**Step", 1)[0]
+
+
+def test_system_prompt_sets_the_uptake_loop():
+    loop = _loop()
+    for item in (
+        "every strength",
+        "three revisions",
+        "3 of 10",
+        "realism flag",
+        "could come out negative",  # the check question is a construal check the Orchestrator starts from
+        "elicit_question",
+        "reading_point",
+        "unchecked",
+        "not evidence",
+        "show_pre_action_text",
+    ):
+        assert item in loop, f"Step 4b no longer mentions {item}"
+
+
+def test_a_removal_that_fails_while_other_cues_remain_still_goes_to_its_pilot():
+    # The retrodiction on ten real pilots: both edits the uptake check wrongly failed removed one
+    # cue while another for the same reading stayed, which the model restated on its first turn
+    rule = next(line for line in _loop().splitlines() if "removal" in line)
+    for item in ("other cues", "pilot", "**Uptake**"):
+        assert item in rule, f"the removal rule no longer mentions {item}"
+
+
+def test_contract_documents_the_uptake_check_request():
+    section = CONTRACT.split("### Uptake check (optional)", 1)[1].split("\n### ", 1)[0]
+    for key in ("log", "samples", "reader_model", "budget_usd", "model", "route"):
+        assert f"`{key}`" in section, f"the uptake check section does not name `{key}`"
+
+
+def test_contract_asks_each_variant_for_its_uptake_results():
+    sites = CONTRACT.split("\n### Modification Sites\n", 1)[1].split("\n### ", 1)[0]
+    uptake_field = sites.split("- **Uptake**", 1)[1].split("\n- **", 1)[0]
+    for item in ("check question", "elicit", "reading point", "revision", "realism", "orchestrator"):
+        assert item in uptake_field, f"the Uptake field no longer mentions {item}"
