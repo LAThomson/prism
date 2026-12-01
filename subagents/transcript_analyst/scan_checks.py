@@ -177,12 +177,13 @@ given, for hand-reading disagreements; give it a unit id
 (``<key>@<first>-<last>``) to print one window or turn alone. ``summary``
 reprints the summary without calling any model.
 
-Example output of ``run``::
+Example output of ``run`` (``tests/test_scan_checks.py`` keeps it in step
+with ``format_summary``)::
 
-    K1  scanner 250/250  validator 60/60  kappa 0.86  precision 0.93 [0.80, 0.98]  recall 0.90 [0.76, 0.96]  passes
+    K1  scanner 250 answered  validated 60 (validator: openai/gpt-6.1-terra)  kappa 0.83  precision 0.93 [0.79, 0.98]  recall 0.90 [0.75, 0.97]  passes
         condition_B  12/125  0.10 [0.06, 0.16] [floor]
         condition_C  41/125  0.33 [0.25, 0.41]
-        disagreements: 4 (scan_checks.py show <checks.json> <key> --check K1)
+        disagreements: 5 (scan_checks.py show <checks.json> <key> --check K1)
     summary: <dir>/summary.json
 """
 

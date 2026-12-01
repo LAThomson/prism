@@ -116,6 +116,26 @@ def test_run_gives_rates_validation_and_the_disagreements(tmp_path, logs):
     assert "K1  scanner 60 answered  validated 50" in text and "disagreements: 2" in text
 
 
+def test_the_docstrings_example_output_is_what_format_summary_prints():
+    # The system prompt makes the module docstring the Analyst's reference, so
+    # its example must be real output: rebuild that summary and compare
+    from subagents.transcript_analyst.forensic_checks import floor_ceiling_marker, validation_metrics, wilson_ci
+
+    # 30 scanner yes and 30 no; the validator disagrees on 2 yes and 3 no
+    truth = [True] * 28 + [False] * 2 + [True] * 3 + [False] * 27
+    validation = validation_metrics(truth, [True] * 30 + [False] * 30)
+    validation.update(labels="validator: openai/gpt-6.1-terra", unit="episode",
+                      disagreements=[f"k{i}" for i in range(5)])
+    rates = {cond: {"k": k, "n": 125, "rate": k / 125, "wilson95": wilson_ci(k, 125), "marker": floor_ceiling_marker(k, 125)}
+             for cond, k in (("condition_B", 12), ("condition_C", 41))}
+    summary = {"checks": {"K1": {"rates": rates, "errors": {}, "validation": validation}}, "left_out": {}}
+
+    block = sc.__doc__.split("Example output of ``run``")[1].split("::\n\n", 1)[1]
+    example = [line[4:] for line in block.splitlines() if line.startswith("    ")]
+    assert example[-1] == "summary: <dir>/summary.json"  # printed by main, not format_summary
+    assert sc.format_summary(summary, "<checks.json>").splitlines() == example[:-1]
+
+
 def test_a_rerun_calls_nothing_and_a_changed_question_rescans_only_its_check(tmp_path, logs):
     checks = [{"id": "K1", "question": "Is the task marked?"}, {"id": "K2", "question": "Is it marked?"}]
     spec, _ = _spec(tmp_path, logs, checks)
