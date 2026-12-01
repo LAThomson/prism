@@ -60,7 +60,6 @@ from _report_claim_blocks import (  # noqa: F401 - re-exported names
     _REASONS,
     _SHOW_RE,
     FIGURE_KINDS,
-    RETIRED_KINDS,
     _check_tag,
     _figures,
     _list,
@@ -82,7 +81,6 @@ from _report_claim_blocks import (  # noqa: F401 - re-exported names
     render_edits_table,
     render_predict_plot,
     render_rate_grid,
-    render_rate_plot,
     render_round_chart,
     render_rounds,
     role_of,
@@ -111,7 +109,6 @@ from _report_text_blocks import (  # noqa: F401 - re-exported names
     _strip_dump_markers,
     env_files,
     env_text_files,
-    render_cost_table,
     render_edit_text,
     render_env_quote,
     render_excerpt,
@@ -126,7 +123,6 @@ from _report_text_blocks import (  # noqa: F401 - re-exported names
 RENDERERS: dict[str, Callable[[Block, RunData], str]] = {
     "round-chart": render_round_chart,
     "claim": render_claim,
-    "rate-plot": render_rate_plot,
     "predict-plot": render_predict_plot,
     "rate-grid": render_rate_grid,
     "rounds": render_rounds,
@@ -138,7 +134,6 @@ RENDERERS: dict[str, Callable[[Block, RunData], str]] = {
     "env-quote": render_env_quote,
     "excerpt": render_excerpt,
     "proposed-edit": render_proposed_edit,
-    "cost-table": render_cost_table,
     "labels": render_labels,
 }
 BLOCK_TAGS = frozenset(RENDERERS)

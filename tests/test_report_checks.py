@@ -284,14 +284,12 @@ PAGE_SOURCE = """
 <p class="caveat"><b>Caveat</b> one scenario only.</p>
 </claim>
 </ul>
-<rate-plot cond="c_cccc"/>
 <predict-plot cond="c_cccc"><span label="Main finding" direction="none"></span><span label="Rival" direction="down" size="large"></span></predict-plot>
 <rate-grid conds="c_bbbb,c_cccc"/>
 <chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="Concealment by condition" alt="Bars"></chart>
 <env-quote file="prompts/user_prompt.txt" find="Read the notes"></env-quote>
 <rounds></rounds>
 <details class="all-edits"><summary>All edits</summary><edits-table></edits-table></details>
-<cost-table/>
 </section>
 <section>
 <h2>Next steps</h2>

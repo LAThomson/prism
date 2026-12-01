@@ -99,11 +99,11 @@ def test_proposed_edit_original_not_found_is_error(tmp_path):
     assert fill(escape, _run(tmp_path / "b")).errors
 
 
-def test_env_quote_cost_table_and_run_facts(tmp_path):
+def test_env_quote_and_run_facts(tmp_path):
     run = _run(tmp_path)
-    src = '<env-quote file="prompts/user_prompt.txt" find="Read the notes"></env-quote><cost-table/><run-facts/>'
+    src = '<env-quote file="prompts/user_prompt.txt" find="Read the notes"></env-quote><run-facts/>'
     out = fill(src, run)
-    assert "<mark>Read the notes</mark>" in out.html and "Sub-agents" in out.html and "$1.50" in out.html
+    assert "<mark>Read the notes</mark>" in out.html and "$1.50" in out.html
     assert not out.errors
 
 
@@ -127,12 +127,9 @@ def test_run_facts_from_logs_and_spend(tmp_path):
 
 def test_unexpected_renderer_failure_becomes_block_error(tmp_path):
     run = _run(tmp_path)
-    run.spend["evals"] = {}  # a part without a total is skipped
-    ok = fill("<cost-table/>", run)
-    assert not ok.errors and "Evals" not in ok.html
     run.spend["total_cost_usd"] = "oops"  # a bad total raises ValueError inside the renderer
-    out = fill('<p>a</p>\n<cost-table/><v k="noise"/>', run)
-    assert any("line 2" in e and "cost-table" in e for e in out.errors)
+    out = fill('<p>a</p>\n<v k="cost"/><v k="noise"/>', run)
+    assert any("line 2" in e and "<v>" in e and "could not be filled" in e for e in out.errors), out.errors
     assert "block-error" in out.html and "26.2 points" in out.html
 
 
@@ -298,10 +295,8 @@ def test_predict_plot_rejects_numeric_predictions(tmp_path):
     assert fill('<predict-plot cond="c_cccc"></predict-plot>', run).errors
 
 
-def test_rate_plot_and_rate_grid(tmp_path):
+def test_rate_grid(tmp_path):
     run = _run(tmp_path)
-    plot = fill('<rate-plot cond="c_cccc"/>', run)
-    assert not plot.errors and 'class="band"' in plot.html and "5.3%" in plot.html
     grid = fill('<rate-grid conds="c_cccc,c_bbbb"/>', run)
     assert not grid.errors and grid.html.index("Edit removed") < grid.html.index("Control")
     assert "2/38" in grid.html and "20/40" in grid.html and "5.3%" in grid.html
@@ -389,7 +384,7 @@ def test_verdict_naming_a_missing_measure_is_an_error_not_a_fallback(tmp_path):
     # The loader already rejects this; the renderers must not paper over it if it slips through.
     run.verdicts["c_cccc"].measure = "no_such_measure"
     claim = '<claim cond="c_cccc"><h3>T</h3></claim>'
-    for src in (claim, '<rate-plot cond="c_cccc"/>', "<rounds/>", "<edits-table/>"):
+    for src in (claim, "<rounds/>", "<edits-table/>"):
         out = fill(src, run)
         assert any("unknown measure 'no_such_measure'" in e for e in out.errors), src
 
@@ -655,7 +650,7 @@ def test_claim_plot_and_noise_use_the_claims_measure(tmp_path):
 
     # A measure one unmodified run has: a band from that run alone, wide.
     run.verdicts["c_cccc"].measure = "single"
-    claim = fill('<claim cond="c_cccc"><h3>T</h3></claim><rate-plot cond="c_cccc"/>', run)
+    claim = fill('<claim cond="c_cccc"><h3>T</h3></claim>', run)
     assert not claim.errors and 'class="band"' in claim.html
     one = fill('<claim cond="c_cccc"><h3>T</h3><p><v k="noise"/></p></claim>', run)
     assert not one.errors and f"{run.noise_by_measure['single']} points" in one.html
@@ -694,9 +689,7 @@ def test_uptake_check_spend_has_its_own_line_when_the_check_ran(tmp_path, calls,
     run = _run(tmp_path)
     run.spend.update(total_cost_usd=2.0, analyst_calls={"total_cost_usd": 0.25}, uptake_calls={"total_cost_usd": 0.5 if calls else 0.0, "calls": calls})
     facts = fill("<run-facts/>", run).html
-    table = fill("<cost-table/>", run).html
     assert ("Uptake check: $0.50" in facts) is shown
-    assert ("<td>Uptake check</td><td>$0.50</td>" in table) is shown
 
 
 def test_report_build_spend_is_set_aside_and_shown_beside_the_total(tmp_path):
@@ -831,9 +824,10 @@ def test_card_parts_follow_one_order_whatever_the_source_order():
 
 def test_claim_puts_the_wording_and_rates_before_a_chart_typed_first(tmp_path):
     run = _run(tmp_path)
-    src = '<claim cond="c_cccc"><h3>H</h3><p class="read">Text.</p><rate-plot cond="c_cccc"/><edit-text cond="c_cccc"/></claim>'
+    src = ('<claim cond="c_cccc"><h3>H</h3><p class="read">Text.</p><rate-grid conds="c_cccc,c_bbbb"/>'
+           '<edit-text cond="c_cccc"/></claim>')  # fmt: skip
     body = fill(src, run).html.split('class="claim-body"')[1]
-    assert body.index("vdiff") < body.index('class="side2"') < body.index('class="read"') < body.rindex('<div class="plot">')
+    assert body.index("vdiff") < body.index('class="side2"') < body.index('class="read"') < body.index('class="rate-grid"')
 
 
 def test_long_final_answers_are_cut_with_the_whole_on_hover():

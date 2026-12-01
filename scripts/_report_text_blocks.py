@@ -1,8 +1,7 @@
 """The text blocks of the HTML report.
 
 Renderers for ``<v>``, ``<run-facts>``, ``<edit-text>``, ``<env-quote>`` (with
-the code-quoting helpers), ``<excerpt>``, ``<proposed-edit>`` and
-``<cost-table>``.
+the code-quoting helpers), ``<excerpt>`` and ``<proposed-edit>``.
 """
 
 from __future__ import annotations
@@ -435,8 +434,7 @@ def render_run_facts(block: Block, run: RunData) -> str:
 
     spend = run.spend
     if "total_cost_usd" in spend:
-        # Every part spend.py totals, as the cost table lists them, so the
-        # parts sum to the total shown.
+        # Every part spend.py totals, so the parts sum to the total shown.
         parts = [
             ("Lead", (spend.get("lead") or {}).get("total_cost_usd")),
             ("Helpers", (spend.get("subagents") or {}).get("total_cost_usd")),
@@ -797,39 +795,3 @@ def render_proposed_edit(block: Block, run: RunData) -> str:
         f'<div class="diff vdiff proposed"><span class="s">{html.escape(file)} · proposed, not run</span>'
         f'<span class="v-ctl">{html.escape(find)}</span><span class="v-ed">{block.inner}</span></div>'
     )
-
-
-def render_cost_table(block: Block, run: RunData) -> str:
-    """The spend broken down by part.
-
-    Parameters
-    ----------
-    block : Block
-        ``<cost-table/>``.
-    run : RunData
-        The run; ``spend`` is ``spend.py --json`` output.
-
-    Returns
-    -------
-    str
-        A table of sub-agents, lead, evals, analyst scans and the total.
-    """
-    spend = run.spend
-    if "total_cost_usd" not in spend:
-        raise ReportDataError("the run has no spend data")
-    parts = [
-        ("Sub-agents", "subagents"),
-        ("Lead (at API prices)", "lead"),
-        ("Evals", "evals"),
-        ("Analyst scans", "analyst_calls"),
-        ("Uptake check", "uptake_calls"),
-    ]
-    rows = "".join(
-        f"<tr><td>{label}</td><td>${spend[key]['total_cost_usd']:.2f}</td></tr>"
-        for label, key in parts
-        # A part without a total is skipped, not a crash; so is an uptake check that never ran.
-        if isinstance(spend.get(key), dict) and spend[key].get("total_cost_usd") is not None
-        and (key != "uptake_calls" or spend[key].get("calls"))
-    )
-    rows += f"<tr><td>Total</td><td>${spend['total_cost_usd']:.2f}</td></tr>"
-    return f'<table class="cost-table"><tbody>{rows}</tbody></table>'

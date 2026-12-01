@@ -27,13 +27,6 @@ def test_chart_missing_alt_is_error(tmp_path):
     assert any("alt" in e for e in out.errors)
 
 
-def test_retired_matplotlib_kinds_say_what_to_use_instead(tmp_path):
-    run = _run(tmp_path)
-    for kind, instead in (("heatmap", "profile"), ("hist", "dist"), ("line", "lines")):
-        out = fill(f'<chart kind="{kind}" measure="conceal_among_readers" conds="c_bbbb" title="t" alt="a"/>', run)
-        assert any("no longer offered" in e and f'kind="{instead}"' in e for e in out.errors), out.errors
-
-
 def test_unknown_kind_lists_the_menu(tmp_path):
     out = fill('<chart kind="pie" measure="conceal_among_readers" conds="c_bbbb" title="t" alt="a"/>', _run(tmp_path))
     assert any("unknown chart kind 'pie'" in e and "profile" in e and "bars" in e for e in out.errors)

@@ -590,7 +590,7 @@ def make_digest(run: RunData, transcripts: Path) -> dict:
             entry["per_episode"] = _episode_summary(run, cid)
         conditions.append(entry)
 
-    # --- cost by part, as the cost table shows it
+    # --- cost by part, for the writer to cite
     spend = run.spend
     cost = None
     if "total_cost_usd" in spend:

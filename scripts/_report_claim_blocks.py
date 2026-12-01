@@ -1,6 +1,6 @@
 """The claim, plot and table blocks of the HTML report.
 
-Renderers for ``<claim>``, the rate and predict plots, ``<rate-grid>``,
+Renderers for ``<claim>``, ``<predict-plot>``, ``<rate-grid>``,
 ``<rounds>``, ``<edits-table>``, the figure-menu helpers shared with the
 ``_report_fig_<kind>.py`` modules, ``<chart>`` and ``<round-chart>``.
 """
@@ -206,7 +206,7 @@ def _prescan_labels(spans: list[tuple[int, int, Block]], run: RunData) -> dict[t
 # text from" buttons beside it), the main text, further plots, then the
 # transcript excerpts with any note on them.
 _CARD_HEAD, _CARD_SETUP, _CARD_EDIT, _CARD_TEXT, _CARD_PLOTS, _CARD_QUOTES = range(6)
-_CARD_PLOT_TAGS = {"chart", "rate-plot", "rate-grid", "round-chart", "figure"}
+_CARD_PLOT_TAGS = {"chart", "rate-grid", "round-chart", "figure"}
 
 
 class _TopLevel(HTMLParser):
@@ -471,31 +471,6 @@ def _check_tag(fig: _Figures) -> str:
     title = f' title="{html.escape("; ".join(hints), quote=True)}"' if hints else ""
     tag, label = {"none": ("none", "no check"), "failed": ("failed", "check failed")}.get(fig.check, ("passed", "check passed"))
     return f'<span class="tag {tag}"{title}>{label}</span>'
-
-
-def render_rate_plot(block: Block, run: RunData) -> str:
-    """A standalone control-against-edited dot plot with the noise band.
-
-    Parameters
-    ----------
-    block : Block
-        ``<rate-plot cond="c_xxxx"/>``.
-    run : RunData
-        The run.
-
-    Returns
-    -------
-    str
-        A ``div.plot`` holding the full-size plot (hollow edited dot when the
-        check failed).
-    """
-    (cid,) = _need(block, "cond")
-    fig = _figures(run, cid)
-    if fig is None:
-        raise ReportDataError(f"no rates for {cid} and its control")
-    band = noise_for(run, fig.measure, cid)
-    svg = dot_plot_svg(fig.control, fig.edited, band, hollow=fig.check == "failed", fmt=measure_fmt(run, fig.measure))
-    return f'<div class="plot">{svg}</div>'
 
 
 def render_predict_plot(block: Block, run: RunData) -> str:
@@ -891,13 +866,6 @@ def _list(block: Block, name: str) -> list[str]:
 
 FIGURE_KINDS = ("profile", "effects", "lines", "scatter", "breakdown", "dist", "split")
 
-# Kinds the menu no longer offers, with what to use instead.
-RETIRED_KINDS = {
-    "heatmap": 'kind="profile" (several measures side by side, with intervals)',
-    "hist": 'kind="dist" (per-episode values as dots with their quartiles)',
-    "line": 'kind="lines" (ordered levels or two crossed edits), or a <round-chart> for the whole run',
-}
-
 
 def role_of(run: RunData, cid: str) -> str:
     """A condition's role as the figures draw it.
@@ -1135,8 +1103,7 @@ def render_chart(block: Block, run: RunData) -> str:
         ``<chart kind="…" title="…" alt="…" …/>``. ``bars`` takes ``measure``
         and ``conds`` (horizontal bars with 95% intervals, drawn here); every
         other kind in `FIGURE_KINDS` is drawn by its own module, which
-        documents its attributes. A retired kind (``heatmap``, ``hist``,
-        ``line``) is refused with what to use instead.
+        documents its attributes. Any other kind is refused with the menu.
     run : RunData
         The run.
 
@@ -1147,8 +1114,6 @@ def render_chart(block: Block, run: RunData) -> str:
     """
     kind, title, alt = _need(block, "kind", "title", "alt")
     check_caption(title)
-    if kind in RETIRED_KINDS:
-        raise ReportDataError(f"kind=\"{kind}\" is no longer offered: use {RETIRED_KINDS[kind]}")
     if kind in FIGURE_KINDS:
         # Each menu kind lives in its own module, imported by name when first
         # drawn (the modules import this one, so not at the top).

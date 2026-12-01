@@ -88,10 +88,8 @@ def test_claim_on_an_average_plots_it_in_its_own_units(tmp_path):
     assert re.search(r"Control 0\.370, edited 0\.450, noise band ±0\.\d{3}", out.html)
 
 
-def test_rate_and_predict_plots_on_an_average(tmp_path):
+def test_predict_plot_on_an_average(tmp_path):
     run = _run(tmp_path, claims=True)
-    out = fill('<rate-plot cond="c_cccc"/>', run)
-    assert not out.errors and "%" not in _svgs(out.html) and ">0.450<" in out.html
     pred = fill('<predict-plot cond="c_cccc"><span label="Motive" direction="up"/>'
                 '<span label="Noise" direction="none"/></predict-plot>', run)  # fmt: skip
     assert not pred.errors, pred.errors
