@@ -12,7 +12,10 @@ ended (``breakdown``), or how two measures co-occur within episodes
 - the rates files' optional per-episode rows (``samples``), which carry each
   measure's value per episode as the Transcript Analyst scored it.
 
-Logs are read once per build and cached.
+Each condition's episode records are kept in memory once made (keyed by run
+folder and condition), so every figure on a page after the first reuses them;
+the logs themselves are not cached, and the builder's other readers (the
+digest's sample list, transcript excerpts) read them again.
 """
 
 from __future__ import annotations
@@ -387,6 +390,10 @@ def field_title(field: str, source: str = "log") -> str:
 
 
 def clear_cache() -> None:
-    """Forget cached episodes (tests, and a build of a second run)."""
+    """Forget cached episodes, for a test that changes a run's rows after reading them.
 
+    Returns
+    -------
+    None
+    """
     _EPISODE_CACHE.clear()

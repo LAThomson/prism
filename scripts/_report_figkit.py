@@ -1,8 +1,11 @@
 """Shared drawing kit for the report's hand-drawn figures.
 
-Every figure kind on the menu (``_report_fig_*.py``) is built from these
-pieces, so a fix to text fitting, tips, legends or axes lands in all of them
-at once. Nothing here sets a colour: marks carry class names and the page
+Every figure kind on the ``<chart>`` menu (``_report_fig_*.py``) is built
+from these pieces, so a fix to text fitting, tips, legends or axes lands in
+all of them at once. The round chart and the claim cards' dot plots in
+``_report_svg`` predate the kit and still draw their own marks and axes,
+borrowing only a few of its helpers (tick choice, percent text, measure
+formats). Nothing here sets a colour: marks carry class names and the page
 shell's CSS colours them, in light and dark mode alike.
 
 Layout depends on knowing how wide a piece of text is before the browser
@@ -279,8 +282,8 @@ class MeasureFmt:
 
     A rate is in percent, 0-100; an average is in its own units, written to
     a fixed number of decimals (about a tenth of its pooled episode SD) and
-    never with "%". Callers keep their own rate formatting (it differs by
-    figure) and pass it in, so a rate is drawn exactly as before.
+    never with "%". A rate is written by the kit's ``pct`` and ``signed``
+    unless a caller passes its own formatter to ``show`` or ``diff``.
 
     Parameters
     ----------
@@ -891,9 +894,11 @@ class Key:
     ----------
     swatch : str
         A role from `ROLES`, or ``band``, ``interval``, ``ref`` (a dashed
-        reference line), ``cat1``-``cat5`` (a category fill), ``line1``-
-        ``line3`` (a series line with its marker), ``open`` / ``filled``
-        (hollow and solid neutral dots).
+        reference line), ``cat1``-``cat6`` (a category fill; ``cat6`` is
+        coloured by the breakdown figure only), ``line1``-``line3`` (a series
+        line with its marker), ``open`` / ``filled`` (hollow and solid neutral
+        dots), ``plus`` (rows built on an earlier edit, as the round chart
+        marks them).
     text : str
         The key's label.
     tip : str

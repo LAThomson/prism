@@ -258,7 +258,7 @@ details.all-edits > p { font-size: 0.93rem; color: var(--ink-2); margin-top: 8px
 .round .prob.minor { color: color-mix(in srgb, var(--del-ink) 62%, var(--paper)); }
 .rounds-key { font-family: var(--f-ui); font-size: 0.76rem; color: var(--ink-3); }
 
-/* ---------- Charts: matplotlib SVG with live text ---------- */
+/* ---------- Charts: hand-drawn inline SVG with live text ---------- */
 figure.chart { margin: 0; display: grid; gap: 6px; min-width: 0; }
 figure.chart svg { display: block; width: 100%; height: auto; }
 figure.chart svg text { fill: var(--ink); }
@@ -299,11 +299,10 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 /* Each marker shows its 95% interval on hover; a short note under the chart says so */
 .rc .mk { cursor: help; }
 .rc-hint { margin: 2px 0 0; text-align: right; font-family: var(--f-ui); font-size: 11.5px; color: var(--ink-3); }
-.mname { font-family: var(--f-ui); font-weight: 600; color: var(--ink-2); margin: 0; }
 /* A claim's dot plot per model: a small model name over each plot. */
+.mname { font-family: var(--f-ui); font-size: 0.75rem; font-weight: 600; color: var(--ink-2); margin: 0; }
 .mplot { display: grid; gap: 2px; }
 .mplot + .mplot { margin-top: 8px; }
-.mname { font-size: 0.75rem; }
 .claim-row .plot.mstack { display: grid; gap: 1px; }
 /* Models whose checks differ: each model's plot carries its own tag, in the tag column. */
 .claim-row .plot.mixed { grid-column: 3 / 5; }

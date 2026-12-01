@@ -1,7 +1,8 @@
 """Page source parsing and the block dispatch of the HTML report.
 
 The Reporter writes a page source: HTML prose with custom-element "data
-blocks" (spec section 5.3). ``fill`` replaces each block with markup built from
+blocks" (section 5.3 of ``docs/superpowers/specs/2026-11-23-html-reports-design.md``,
+taught to the Writer by its contract). ``fill`` replaces each block with markup built from
 the run's data, so every figure, quote and final answer is exact. Writer prose
 outside the blocks passes through byte for byte. The renderers live in
 ``_report_block_kit`` (shared pieces and display names), ``_report_text_blocks``

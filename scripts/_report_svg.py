@@ -1,7 +1,9 @@
 """Small hand-drawn SVGs for the HTML report: the dot plot, the prediction diagram, the whole-run chart and the bar chart.
 
-Geometry and class names follow the approved mock-up (tab I); the page shell's
-CSS colours them, so nothing here sets a colour. Every figure comes from the
+Geometry and class names follow the report mock-up that section 5.2 of
+``docs/superpowers/specs/2026-11-23-html-reports-design.md`` describes (its
+"tab I"), as the worked example page shows them; the page shell's CSS colours
+them, so nothing here sets a colour. Every figure comes from the
 run's rates; the prediction diagram draws regions and directions only, never
 an invented number.
 """
@@ -331,10 +333,11 @@ def predict_svg(control: Rate | Mean, noise: float | None, predictions: list[tup
     )
 
 
-# --- the whole-run chart (tab I's results chart) ---------------------------------
+# --- the whole-run chart (the spec's <round-chart>) ----------------------------
 
-# Geometry from the approved mock-up: a figure 640 units wide (shown at the
-# page's full text width, so its text sits near the page's label size), axes
+# Geometry from the approved mock-up (see the module docstring): a figure 640
+# units wide (shown at the page's full text width, so its text sits near the
+# page's label size), axes
 # starting at x=145 (room for row names of about 19 characters, right-aligned
 # 8 units left of the axes) and ending 15 units from the right edge, one row
 # every 16 units, round names at the far left. Longer row names push the

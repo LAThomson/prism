@@ -12,8 +12,8 @@ ways, chosen from the data:
   translucent dots, one per episode, under a box for the middle half, a bold
   tick at the median and whiskers to the 5th and 95th percentiles.
 
-The helpers that read a per-episode field for several conditions
-(`field_values`, `field_title`) are shared with the breakdown figure.
+The per-episode values come from ``_report_episodes`` (``field_values``,
+``field_source``, ``field_title``), which the breakdown figure reads too.
 """
 
 from __future__ import annotations

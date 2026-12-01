@@ -1,12 +1,15 @@
-"""The builder's checks on a filled report page (spec section 5.4).
+"""The builder's checks on a filled report page.
 
+The design is section 5.4 of ``docs/superpowers/specs/2026-11-23-html-reports-design.md``.
 Value blocks make the key figures right by construction, so a key figure typed
 bare in the writer's prose is an error ("95%" as an interval's confidence
-level aside). Other bare numbers are compared loosely
-with the run's own figures and the unmatched ones become warnings for the cold
-reader. A prose final answer that contradicts the log, a numbered claim
-reference, prose longer than the approved mock-up's and any external script
-are the other findings.
+level aside). Other bare numbers are compared loosely with the run's own
+figures and the unmatched ones become warnings for the cold reader. The other
+findings: a doubled unit, a Setting section that quotes nothing, a control not
+named as one, a prose final answer that contradicts the log, a numbered claim
+reference, prose longer than the worked example's
+(``.claude/docs/references/report_example_page.html``) and any external
+script.
 """
 
 from __future__ import annotations
@@ -323,9 +326,12 @@ def _answer_warnings(source: str, run: RunData) -> list[str]:
 
 
 # --- length -------------------------------------------------------------------
-# Word budgets for the writer's own prose, from the approved mock-up (tab I):
-# (what, pattern for each part, most words, the mock-up's own length). Value
-# blocks count as one word; quoted blocks don't count.
+# Word budgets for the writer's own prose: each part's size in the worked
+# example page (.claude/docs/references/report_example_page.html), as the
+# spec's "Length" rule sets it (section 5.2 of
+# docs/superpowers/specs/2026-11-23-html-reports-design.md). Each entry is
+# (what, pattern for each part, most words, the worked example's own length).
+# Value blocks count as one word; quoted blocks don't count.
 _LENGTH_BUDGETS = (
     ("the title", re.compile(r"<h1\b[^>]*>(.*?)</h1\s*>", re.S), 16, "11"),
     ("the summary", re.compile(r'<p class="lede"[^>]*>(.*?)</p\s*>', re.S), 170, "about 150"),
@@ -357,7 +363,7 @@ def _word_count(fragment: str) -> int:
 
 
 def _length_warnings(source: str) -> list[str]:
-    """Warn where the page runs longer than the approved mock-up's lengths.
+    """Warn where the page runs longer than the worked example's lengths.
 
     Parameters
     ----------
@@ -501,11 +507,14 @@ def check(source: str, filled: FillResult, run: RunData) -> FillResult:
     Returns
     -------
     FillResult
-        The same page with the findings added: errors for a bare key figure
-        and for an external script; warnings for a bare number matching
-        nothing in the run (integers up to 10 are too common to flag), a
-        numbered claim reference, and a stated final answer that contradicts
-        the log.
+        The same page with the findings added. Errors: a bare key figure, a
+        unit typed after a value block that already prints it ("22.2 points
+        points"), a Setting section with no ``<env-quote>``, an unmodified
+        control whose name says neither "control" nor "baseline", and an
+        external script. Warnings: a bare number matching nothing in the run
+        (integers up to 10 are too common to flag), a numbered claim
+        reference, a stated final answer that contradicts the log, and each
+        part longer than its length budget (``_LENGTH_BUDGETS``).
     """
     errors, warnings = list(filled.errors), list(filled.warnings)
     prose = _prose_text(source)

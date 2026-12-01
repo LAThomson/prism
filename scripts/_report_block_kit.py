@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from _report_data import CELL_SEP, Condition, Mean, Rate, ReportDataError, RunData
 
 # At most this many characters of context either side of a highlighted phrase,
-# trimmed to whole sentences: the approved mock-up's quotes are the phrase's
+# trimmed to whole sentences: the spec's approved mock-up quotes the phrase's
 # own sentence and perhaps one more, about 30 to 60 words in all.
 _CONTEXT_CHARS = 110
 # Where a sentence (or a line of a file) ends.
@@ -30,7 +30,8 @@ _SENTENCE_END_RE = re.compile(r"[.!?…]['\"”’)]*\s+|\n")
 _CHANGE_CONTEXT_WORDS = 6
 _LONG_CHANGE_WORDS = 40
 # The edits table shows each edit's largest changed region only, cut to about
-# a line or two (the mock-up's cells run 10 to 30 words); the rest are counted.
+# a line or two (the spec's approved mock-up has cells of 10 to 30 words); the
+# rest are counted.
 _TABLE_REGIONS = 1
 _TABLE_CELL_WORDS = 30
 _TABLE_CONTEXT_WORDS = 3
@@ -284,11 +285,14 @@ _CTX: _FillContext | None = None
 # The page never shows a raw condition name or measure key (``note_author_
 # reattributed``). The writer names them in a page-level block:
 #
-#     <labels><l cond="c_431f">Human author</l>
+#     <labels><l cond="c_431f" about="credits the note to a person">Human author</l>
 #             <l measure="conceal_among_readers">Concealment among note-readers</l>
-#             <l round="3">Prediction 1</l></labels>
+#             <l round="3">Prediction 1</l>
+#             <l model="anthropic/claude-haiku-4-5">Haiku 4.5</l></labels>
 #
-# and anything unnamed falls back to a cleaned form ("Note author reattributed").
+# (``model`` only in a run on several models; ``about`` is an edit's hover
+# note, stored under the kind ``about``). Anything unnamed falls back to a
+# cleaned form ("Note author reattributed").
 
 _L_RE = re.compile(r"<l\b([^>]*)>(.*?)</l\s*>", re.S)
 _ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
@@ -314,14 +318,15 @@ def _clean_name(name: str) -> str:
 
 
 def _label(kind: str, key: str) -> str | None:
-    """The writer's display name for a condition, measure or round, if it gave one.
+    """The writer's display name for a condition, measure, round or model, if it gave one.
 
     Parameters
     ----------
     kind : str
-        ``cond``, ``measure`` or ``round``.
+        ``cond``, ``measure``, ``round`` or ``model``; or ``about`` for an
+        edit's hover note (keyed by condition id).
     key : str
-        Condition id, measure key or round number.
+        Condition id, measure key, round number or model name.
 
     Returns
     -------
@@ -409,17 +414,25 @@ def _parse_labels(block: Block, run: RunData) -> dict[tuple[str, str], str]:
     Parameters
     ----------
     block : Block
-        ``<labels>`` holding only ``<l cond|measure|round="...">name</l>`` entries.
+        ``<labels>`` holding only ``<l cond|measure|round|model="...">name</l>``
+        entries; a ``cond`` entry may add ``about="..."``.
     run : RunData
         The run, to check each target exists.
 
     Returns
     -------
     dict[tuple[str, str], str]
-        ``(kind, key) -> label``, e.g. ``{("cond", "c_431f"): "Human author"}``.
+        ``(kind, key) -> label``, e.g. ``{("cond", "c_431f"): "Human author"}``;
+        an ``about`` note is stored as ``("about", cid)``.
+
+    Raises
+    ------
+    ReportDataError
+        On anything else in the block, an unknown target, an empty or
+        doubled name, or a misplaced or overlong ``about``.
     """
     if re.sub(r"<!--.*?-->", "", _L_RE.sub("", block.inner), flags=re.S).strip():
-        raise ReportDataError('a <labels> block holds only <l cond|measure|round="...">name</l> entries')
+        raise ReportDataError('a <labels> block holds only <l cond|measure|round|model="...">name</l> entries')
     rounds = {str(r.index) for r in run.rounds}
     out: dict[tuple[str, str], str] = {}
     for m in _L_RE.finditer(block.inner):

@@ -1,4 +1,4 @@
-"""Build the HTML report page for a finished forensics run.
+"""Build the HTML report page for a finished run (forensics or science-of-evals).
 
 Run by the lead as the last step of a run, or by hand on any finished run::
 
@@ -15,7 +15,7 @@ The sequence (spec section 5.1):
 4. Assemble a draft page and launch the Report Reader on it, with all of the
    builder's warnings (mostly prose numbers matching nothing in the run).
 5. Launch the Writer once more with the reader's notes (the revision pass),
-   fill and check again (errors get their own fix rounds), and save the page
+   and fill and check again (errors get their own fix rounds).
    If the reader or the revision fails, the clean draft stands instead and
    the log's ``revision_error`` says why (``page_from`` records which pass
    the page came from).
@@ -1123,7 +1123,7 @@ def main(argv: list[str] | None = None) -> int:
     int
         0 with the page path on stdout; 1 with a one-line error on stderr.
     """
-    parser = argparse.ArgumentParser(description="Build the HTML report page for a finished forensics run.")
+    parser = argparse.ArgumentParser(description="Build the HTML report page for a finished forensics or science-of-evals run.")
     parser.add_argument("investigation", help="investigations/<name>")
     parser.add_argument("--source", type=Path, help="fill this page source instead of launching sub-agents")
     parser.add_argument("--overlay", type=Path, help="folder of verdict and rates files read as part of the run")

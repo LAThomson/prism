@@ -1,12 +1,14 @@
-"""Load a finished forensics run into one de-blinded ``RunData`` object.
+"""Load a finished run, forensics or science-of-evals, into one de-blinded ``RunData``.
 
 The report builder's later stages (sample lookup, block filling, charts) all
 read from this. It joins five sources:
 
 * ``CONDITION_LABEL_MAP_iter<N>.json`` (top level): real condition ids, names,
   roles, and the per-analyst-call opaque labels (``analyst_labels``).
-* ``iterations/*/``: the rounds; a condition's round is the folder holding its
-  ``c_xxxx/`` environment tree or its ``logs/c_xxxx/`` logs.
+* The round folders: ``iterations/*/`` in a forensics run, top-level
+  ``iter_NN/`` in a science-of-evals (Orchestrator) run (``round_folders``).
+  A condition's round is the folder holding its ``c_xxxx/`` environment tree
+  or its ``logs/c_xxxx/`` logs.
 * ``rates_<scope>.json`` (in any ``artefacts/analyst/``): the analyst's rates
   and per-episode rows keyed by opaque label; ``<scope>`` names the key of
   ``analyst_labels`` that de-blinds them.
@@ -17,7 +19,10 @@ read from this. It joins five sources:
   reason) or ``none`` (an edit run without a construal check). In a run on
   several models, ``models`` may give a model its own check.
 
-Runs from before these records existed load fine with ``has_records=False``.
+A run whose rates name several models splits each condition into one cell per
+model, ``<cid>@<model>`` (``CELL_SEP``), each with its own rates, control and
+noise band. Runs from before these records existed load fine with
+``has_records=False``.
 """
 
 from __future__ import annotations
