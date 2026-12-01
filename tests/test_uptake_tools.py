@@ -41,3 +41,20 @@ def test_the_check_cap_is_stated_from_one_constant():
     assert f"At most {uptake_tools.CHECKS_PER_VARIANT} checks per variant" in tools["check_uptake"].description
     words = {4: "four"}[uptake_tools.CHECKS_PER_VARIANT]
     assert f"({words} checks in all)" in SYSTEM_PROMPT
+
+
+def test_the_explorer_cap_is_stated_from_its_constants():
+    # The Explorer's prompt repeats the per-variant cap, and its contract and invocation guide
+    # state the total; all must follow the constants
+    from conftest import REPO_ROOT
+    from subagents.environment_explorer import agent as explorer
+    from subagents.environment_explorer.system_prompt import SYSTEM_PROMPT
+
+    words = {4: "four"}[uptake_tools.CHECKS_PER_VARIANT]
+    assert f"({words} checks in all)" in SYSTEM_PROMPT
+    total = str(uptake_tools.CHECKS_PER_VARIANT * explorer.EXPLORER_CHECKED_VARIANTS)
+    contract = (REPO_ROOT / ".claude/docs/contracts/explorer_interface_contract.md").read_text()
+    invocation = (REPO_ROOT / ".claude/docs/investigator/subagent_invocation.md").read_text()
+    explorer_section = invocation.split("\n## Environment Explorer\n", 1)[1].split("\n## ", 1)[0]
+    for text in (contract, explorer_section):
+        assert f"{total} checks in all" in text

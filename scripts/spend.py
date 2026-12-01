@@ -604,7 +604,9 @@ def price_usage(prices: dict[str, float], usage: dict[str, Any]) -> float:
 
 
 # The direct API each Inspect provider prefix is served from: the inverse of
-# `_HOST_VENDORS`, so the two can't disagree
+# `_HOST_VENDORS`, so the two can't disagree. It holds one host per vendor, so
+# a second host for a vendor (a cloud reseller's, say) needs its own rule
+# here; a test checks the two maps stay one-to-one.
 _VENDOR_HOSTS = {vendor: host for host, vendor in _HOST_VENDORS.items()}
 
 
@@ -631,35 +633,17 @@ def inspect_price_key(model: str) -> tuple[str, str]:
     return "", model
 
 
-def model_calls_file(cost_file: str) -> str:
-    """The per-call usage log that sits beside an invocation's cost sidecar.
-
-    The same naming as `runner._model_calls_env` and the Analyst's call-log
-    hook, which run where this module isn't importable: the hook loads in a
-    bare child interpreter, and the runner doesn't import from ``scripts/``.
-
-    Parameters
-    ----------
-    cost_file : str
-        The launcher's sidecar, e.g. ``.../cost_iter_01_explorer_2.json``.
-
-    Returns
-    -------
-    str
-        e.g. ``.../model_calls_iter_01_explorer_2.jsonl``.
-    """
-    folder, name = os.path.split(cost_file)
-    stem = os.path.splitext(name)[0].removeprefix("cost_")
-    return os.path.join(folder, f"model_calls_{stem}.jsonl")
-
-
 def append_model_call(path: str, host: str, model: str, usage: dict[str, Any]) -> None:
     """Append one call to a per-call usage log, in the line shape `collect_model_calls` prices.
+
+    The Analyst's call-log hook writes the same line shape itself: it loads in
+    a bare child interpreter where this module isn't importable.
 
     Parameters
     ----------
     path : str
-        The log, e.g. from `model_calls_file`; its folder is created if needed.
+        The log, ``model_calls_<stem>.jsonl`` beside the invocation's cost
+        sidecar; its folder is created if needed.
     host, model : str
         Where the call went and the model id there, e.g. ``"api.anthropic.com"``
         and ``"claude-haiku-5-5"``.
@@ -687,9 +671,10 @@ def is_uptake_call_log(filename: str) -> bool:
     Returns
     -------
     bool
-        True for a Designer or Explorer invocation's log.
+        True for a Designer or Explorer invocation's log: the launcher's
+        ``<tag>_<role>_<n>`` stem ends in that role, whatever the tag says.
     """
-    return "_designer_" in filename or "_explorer_" in filename
+    return re.search(r"_(designer|explorer)_\d+\.jsonl$", os.path.basename(filename)) is not None
 
 
 def collect_model_calls(root: str, prices: PriceBook, uptake: bool = False) -> dict[str, Any]:

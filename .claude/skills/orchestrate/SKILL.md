@@ -39,7 +39,7 @@ The pipeline is not optional and is not a default you may opt out of when the ev
 
 | Agent | Receives | Returns |
 |-------|----------|---------|
-| Environment Explorer | Hypothesis, experiment description, environment path, optional constraints | Structured briefing: environment summary, pipeline model, modification sites with diffs, variant dependencies, risk assessment, open questions. See `explorer_interface_contract.md` |
+| Environment Explorer | Hypothesis, experiment description, environment path, optional constraints, optional uptake check (an unmodified log to test each variant on) | Structured briefing: environment summary, pipeline model, modification sites with diffs (and each variant's uptake results when the check was sent), variant dependencies, risk assessment, open questions. See `explorer_interface_contract.md` |
 | Experiment Executor | Experiment name, experiment dir, conditions, models, model routing, overrides | Execution report: preflight exclusions, matrix, error taxonomy, termination metadata, concurrency decision, zero-sample pairs — never scores. See `executor_interface_contract.md` |
 | Transcript Analyst | **Neutral topic** (never the hypothesis), transcript source (condition→path mapping), construal checks? (de-identified), scanning model?, constraints?, artefacts dir?, execution notes? (non-directional execution facts only) | Scanner definitions, validation metrics (incl. per-condition precision audit), quantified results, construal-check ratings (you derive the verdicts), scan results path, transcript exclusions, excerpts |
 

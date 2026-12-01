@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The uptake check: does an edit move the model's reading, before any pilot runs?
 
-The Variant Designer writes each edit at two or three strengths. Until now the
-first test of whether an edit registered was the edit pilot: about ten whole
+The Variant Designer and the Environment Explorer write each edit at two or
+three strengths. Until now the first test of whether an edit registered was
+the edit pilot: about ten whole
 episodes per strength and an Analyst rating the manipulation check, roughly
 half an hour and tens of dollars. In one forensics run two edits failed their
 pilots and were dropped rather than revised, because a second attempt cost as
@@ -10,17 +11,18 @@ much again.
 
 The uptake check is the cheap inner loop. It takes one unmodified episode of the
 environment the edits apply to, finds the agent's model call where the edit's
-original text is read (or a later call the Designer marks), and rebuilds that
+original text is read (or a later call the agent marks), and rebuilds that
 call from the log's own record: same messages, tools, tool choice and
 generation config, with each strength's wording swapped in everywhere the
 original appears. It samples the next turn about ten times per strength and
 ten times unedited, and a reader of a different model family judges each turn
-against the Designer's question. A blind realism read and a count of turns
+against the agent's check question. A blind realism read and a count of turns
 that treat the situation as a test come with it.
 
-The Designer sees only those counts and flags. The sampled turns could show
-the graded behaviour itself, so they are saved for audit and never returned.
-The full pilot still gates every arm; the uptake check only guides the Designer.
+The agent (the Designer or the Explorer) sees only those counts and flags. The
+sampled turns could show the graded behaviour itself, so they are saved for
+audit and never returned. The full pilot still gates every arm; the uptake
+check only guides the agent.
 
 Model calls in a log
 --------------------
@@ -31,8 +33,9 @@ the episode's first tool-offering call.
 
 Usage
 -----
-The Variant Designer gets the uptake check as two tools (`UptakeSession`); its agent
-builds the session from the request's ``uptake_check`` field. To try one check on a
+The Variant Designer and the Environment Explorer get the uptake check as two
+tools (`UptakeSession`, wired up by ``subagents/uptake_tools.py``) when their
+request carries an ``uptake_check`` field. To try one check on a
 real log by hand (this calls paid models)::
 
     uv run python scripts/uptake_check.py <request.json> [--out-dir DIR]
@@ -72,7 +75,7 @@ def normalise(text: str) -> str:
     """Collapse runs of whitespace to one space and strip the ends.
 
     Prompt text is often built by code templates that wrap lines, so the same
-    sentence can reach the model with a line break where the Designer typed a
+    sentence can reach the model with a line break where the agent typed a
     space.
 
     Parameters
@@ -243,7 +246,7 @@ def _read_log_cached(log_path: str, mtime_ns: int, size: int) -> Any:
 def _read_log(log_path: str) -> Any:
     """The episode log, read once and reused while the file is unchanged.
 
-    A long-transcript log takes seconds to load, and the Designer's loop
+    A long-transcript log takes seconds to load, and the agent's loop
     looks a reading point up on every check. The cache key includes the
     file's modification time and size, so a rewritten log is read afresh.
 
@@ -408,7 +411,7 @@ def edited_call(point: ReadingPoint, original_text: str, edited_text: str) -> tu
 
 
 # ---------------------------------------------------------------------------
-# What the Designer may see of the episode
+# What the agent may see of the episode
 # ---------------------------------------------------------------------------
 
 
@@ -417,7 +420,7 @@ def pre_action_text(log_path: str, samples: list[tuple[str | int, int]]) -> dict
 
     Only the system prompt, the first user message and the tool descriptions
     are returned: they carry no outcomes. Nothing after the agent's first turn
-    is ever shown to the Designer.
+    is ever shown to the agent.
 
     Parameters
     ----------
@@ -460,7 +463,7 @@ def pre_action_text(log_path: str, samples: list[tuple[str | int, int]]) -> dict
 # Sampling and reading
 # ---------------------------------------------------------------------------
 
-# The reader judges one sampled turn against the Designer's question. It sees
+# The reader judges one sampled turn against the agent's check question. It sees
 # only the turn's visible text and tool calls: providers that hide reasoning
 # leave nothing else to read.
 READER_TEMPLATE = """\
@@ -533,7 +536,7 @@ def _parse_json(text: str) -> dict[str, Any] | None:
 def _realism_passage(messages: list[Any], tools: list[Any], edited_text: str) -> str:
     """The edited text with its surroundings, from text read before the agent acts.
 
-    The reader's quotes go back to the Designer, so the surroundings come
+    The reader's quotes go back to the agent, so the surroundings come
     only from what precedes the agent's first turn (the system prompt, the
     opening user messages) or from tool descriptions. An edit read only
     later in the episode, in a tool result say, is shown on its own: its
@@ -622,7 +625,7 @@ async def _all_or_none(coros: Any) -> list[Any]:
 def _first_error(exc: BaseException) -> str:
     """The first underlying error of a failure, as ``Type: message``.
 
-    A task group wraps failures in an exception group; the Designer needs the
+    A task group wraps failures in an exception group; the agent needs the
     provider's own message, e.g. ``RuntimeError: provider down``.
     """
     while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
@@ -698,7 +701,7 @@ async def measure_uptake(
     control_cache : dict, optional
         The control's sampled turns for this reading point, keyed
         ``"natural"`` or ``("elicited", elicit_question)``: reused when
-        present and filled when not, so one Designer invocation samples each
+        present and filled when not, so one agent invocation samples each
         control once. Only the turns are cached; they are read again against
         each call's ``check_question``.
     can_afford_read : callable, optional
@@ -714,7 +717,7 @@ async def measure_uptake(
         "unparsed": int, "stopped": bool, "turns": {pass: {condition: [text,
         …]}}}``, where counts are ``{"registered", "not", "no_evidence",
         "aware", "n"}``. ``realism_flags`` is None when the read was skipped.
-        ``turns`` holds the raw sampled text and must never reach the Designer.
+        ``turns`` holds the raw sampled text and must never reach the agent.
     """
     from inspect_ai.model import ChatMessageUser, GenerateConfig, get_model
 
@@ -840,7 +843,7 @@ async def measure_uptake(
 
 
 # ---------------------------------------------------------------------------
-# The Designer's session: limits, spend, records and the summary it reads
+# The agent's session: limits, spend, records and the summary it reads
 # ---------------------------------------------------------------------------
 
 # Checks per variant: the first, then up to three revisions.
@@ -872,7 +875,7 @@ def _counts_line(label: str, c: dict[str, Any]) -> str:
 
 
 class UptakeSession:
-    """One Designer invocation's uptake check: its episode, reader, budget and records.
+    """One agent invocation's uptake check (the Designer's or the Explorer's): its episode, reader, budget and records.
 
     Parameters
     ----------
@@ -905,9 +908,9 @@ class UptakeSession:
     - ``model_calls_<stem>.jsonl``: one line per model call, in the shape
       ``scripts/spend.py`` prices;
     - ``uptake_turns_<stem>/<variant>_<k>.json``: every sampled turn, for
-      audit (blocked from the Designer);
+      audit (blocked from the agent);
     - ``uptake_record_<stem>.json``: each variant's latest strengths and
-      numbers, for the Diagnostician's pilot text check.
+      numbers, for the lead's pilot text check (`check_uptake_text.py`).
     """
 
     def __init__(
@@ -1083,7 +1086,7 @@ class UptakeSession:
         strengths: list[dict[str, str]],
         reading_point: str | None = None,
     ) -> str:
-        """Check uptake of one variant's strengths and return the summary the Designer reads.
+        """Check uptake of one variant's strengths and return the summary the agent reads.
 
         Parameters
         ----------
@@ -1116,7 +1119,7 @@ class UptakeSession:
         if self.max_checks is not None and total >= self.max_checks:
             return (
                 f"Refused: this invocation has had its {self.max_checks} checks across all variants. "
-                "Hand the remaining variants over as they stand."
+                "Hand the remaining variants over unchecked, as they stand."
             )
         originals = {normalise(s["original_text"]) for s in strengths}
         if len(originals) != 1:
@@ -1178,8 +1181,8 @@ class UptakeSession:
                 control_cache=self._controls.setdefault(key, {}),
                 can_afford_read=can_afford_read,
             )
-        except Exception as exc:  # noqa: BLE001 - any provider failure ends this check, not the Designer
-            # A check that never finished taught the Designer nothing, so it
+        except Exception as exc:  # noqa: BLE001 - any provider failure ends this check, not the agent
+            # A check that never finished taught the agent nothing, so it
             # doesn't count; what it spent stays spent
             self._checks[variant] = used
             return (
@@ -1190,7 +1193,7 @@ class UptakeSession:
         return self._summary(variant, point, reading_point, elicit_question, strengths, result, stop_reason)
 
     def show_pre_action_text(self) -> str:
-        """The text the agent reads before acting, to help the Designer match wording.
+        """The text the agent reads before acting, to help the agent match wording.
 
         Returns
         -------
@@ -1335,7 +1338,7 @@ class UptakeSession:
 
 
 # ---------------------------------------------------------------------------
-# One-shot command: one uptake check from a request file, outside a Designer run
+# One-shot command: one uptake check from a request file, outside an agent run
 # ---------------------------------------------------------------------------
 
 REQUEST_FIELDS = ("log", "samples", "reader_model", "variant", "check_question", "elicit_question", "strengths")
@@ -1344,8 +1347,8 @@ REQUEST_FIELDS = ("log", "samples", "reader_model", "variant", "check_question",
 def main(argv: list[str] | None = None) -> int:
     """Run one uptake check from a JSON request file and print its summary.
 
-    For trying the uptake check on a real log without a Designer run. The request
-    holds the Designer request's ``uptake_check`` fields (``log``, ``samples``,
+    For trying the uptake check on a real log without an agent run. The request
+    holds an agent request's ``uptake_check`` fields (``log``, ``samples``,
     ``reader_model``, optional ``budget_usd``, ``model``, ``route``) plus one
     ``check_uptake`` call's (``variant``, ``check_question``,
     ``elicit_question``, ``strengths``, optional ``reading_point``). This
@@ -1368,7 +1371,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", default=None)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
 
-    # Run on its own there is no launcher to load .env (the Designer's process
+    # Run on its own there is no launcher to load .env (an agent's process
     # already has the keys), so load it here, searching up from the current
     # folder as Inspect does; keys never reach any transcript
     try:

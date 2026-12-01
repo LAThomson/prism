@@ -342,7 +342,7 @@ In a Model Forensics investigation the Analyst additionally takes a `behaviour_s
   - `budget_usd`: default 5;
   - `model` and `route`: the frozen target and provider slug; the check refuses when the log's differ.
 
-  The check writes `model_calls_<tag>.jsonl` (counted by `spend.py`), `uptake_record_<tag>.json` (each variant's checked strengths, for `check_uptake_text.py`) and `uptake_turns_<tag>/` (sampled turns, blocked from the Designer) beside the invocation's cost sidecar.
+  The check writes `model_calls_<tag>_designer_<n>.jsonl` (counted by `spend.py`), `uptake_record_<tag>_designer_<n>.json` (each variant's checked strengths, for `check_uptake_text.py`) and `uptake_turns_<tag>_designer_<n>/` (sampled turns, blocked from the Designer) beside the invocation's cost sidecar.
 
 **Returns**: Summary (with fixed-format `**Environment:**` / `**Discriminating variants:**` / `**Off-regime variants:**` / `**Positive controls:**` / `**Headroom:**` lines), proposed variants with diffs and confound declarations, discrimination matrix, variant dependencies (only if applicable), confounds & risks, uncertainties. See `designer_interface_contract.md` for the full request and report format.
 

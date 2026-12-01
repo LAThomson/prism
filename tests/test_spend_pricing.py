@@ -225,6 +225,19 @@ def test_explorer_uptake_calls_are_counted_apart_from_analyst_scans(tmp_path):
     assert not spend.is_uptake_call_log("model_calls_iter_01_analyst_1.jsonl")
 
 
+def test_uptake_call_logs_are_recognised_by_role_not_by_any_part_of_the_tag():
+    # A tag is free text; only the launcher's role suffix says whose log it is
+    assert spend.is_uptake_call_log("model_calls_iter_01_explorer_1.jsonl")
+    assert spend.is_uptake_call_log("model_calls_round_2_designer_12.jsonl")
+    assert not spend.is_uptake_call_log("model_calls_iter_02_explorer_followup_analyst_1.jsonl")
+    assert not spend.is_uptake_call_log("model_calls_designer_review_analyst_3.jsonl")
+
+
+def test_the_vendor_host_maps_are_one_to_one():
+    # The inverse map keeps one host per vendor; a second host for a vendor would be silently dropped
+    assert len(spend._VENDOR_HOSTS) == len(spend._HOST_VENDORS)
+
+
 def test_an_analyst_invocation_with_no_call_log_is_flagged(tmp_path):
     analyst = tmp_path / "inv" / "iterations" / "01" / "artefacts" / "analyst"
     sidecar = {"prism_cost": 1, "agent": "Transcript analyst", "total_cost_usd": 3.0, "num_turns": 40}
@@ -343,9 +356,8 @@ def test_an_inspect_model_name_maps_to_the_host_and_id_spend_prices_by():
     assert spend.inspect_price_key("mystery/model") == ("", "mystery/model")
 
 
-def test_a_model_call_line_is_written_beside_the_cost_sidecar(tmp_path):
-    path = spend.model_calls_file(str(tmp_path / "cost_iter_01_explorer_2.json"))
-    assert path == str(tmp_path / "model_calls_iter_01_explorer_2.jsonl")
+def test_a_model_call_line_is_written_in_the_shape_spend_prices(tmp_path):
+    path = str(tmp_path / "explorer" / "model_calls_iter_01_explorer_2.jsonl")
     spend.append_model_call(path, "api.anthropic.com", "claude-haiku-5-5", {"input_tokens": 3, "output_tokens": 1})
     (line,) = Path(path).read_text().splitlines()
     record = json.loads(line)

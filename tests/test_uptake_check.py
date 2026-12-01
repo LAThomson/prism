@@ -735,6 +735,8 @@ def test_the_session_caps_checks_across_renamed_variants(agent_log, tmp_path):
     _check_uptake(session, variant="a_renamed")
     text = _check_uptake(session, variant="a_renamed_again")
     assert text.startswith("Refused") and "2 checks" in text
+    # Every variant left at this point has had no check: the agent's step says to report it unchecked
+    assert "unchecked" in text
 
 
 def test_model_comes_from_the_agent_call_not_the_log_header(agent_log):

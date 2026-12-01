@@ -493,3 +493,19 @@ def test_orchestrator_names_the_explorer_records_and_log_it_will_find():
     invocation = (MANUALS / "subagent_invocation.md").read_text()
     explorer = invocation.split("\n## Environment Explorer\n", 1)[1].split("\n## ", 1)[0]
     assert "uptake_record_<tag>_explorer_<n>.json" in explorer and "uptake_record_<tag>.json" not in explorer
+
+
+def test_designer_records_are_named_as_the_launcher_writes_them():
+    # The launcher's stem is <tag>_designer_<n>, so the Diagnostician's text-check command must say so
+    invocation = (MANUALS / "subagent_invocation.md").read_text()
+    designer = invocation.split("\n## Variant Designer\n", 1)[1].split("\n## ", 1)[0]
+    diagnostician = (MANUALS / "diagnostician_responsibilities.md").read_text()
+    for text in (designer, diagnostician):
+        assert "uptake_record_<tag>.json" not in text
+        assert "uptake_record_<tag>_designer_<n>.json" in text
+
+
+def test_the_orchestrate_skill_lists_the_explorer_uptake_check():
+    skill = (REPO_ROOT / ".claude" / "skills" / "orchestrate" / "SKILL.md").read_text()
+    row = next(line for line in skill.splitlines() if line.startswith("| Environment Explorer |"))
+    assert "uptake check" in row
