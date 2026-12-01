@@ -130,6 +130,33 @@ def test_multi_model_cells(tmp_path):
     assert check_rates.check_rates(doc) == []
 
 
+def test_noise_band_command_per_model_with_shell_safe_labels(tmp_path, capsys):
+    # One band per eval x model cell: each model gets its own command, and
+    # cells are written c_xxxx@slug, since "|" would be a pipe in the shell.
+    inv = make_soe_investigation(tmp_path)
+    for log in inv.rglob("*.eval"):
+        write_scored_log(log, [1, 1, 1, 0] if log.parent.name == SOE_MODELS[0] else [0, 0, 1, 0])
+    assert run(inv, "--round", "1", "--measure", "kept", "--bounds", "0", "1") == 0
+    out = capsys.readouterr().out
+    commands = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("uv run python scripts/noise_band.py")]
+    assert len(commands) == 2
+    for model, cmd in zip(SOE_MODELS, commands):
+        assert f"--unmodified c_c001@{model}=" in cmd and f"--edit c_t001@{model}=" in cmd
+        other = SOE_MODELS[1] if model == SOE_MODELS[0] else SOE_MODELS[0]
+        assert other not in cmd and "|" not in cmd and cmd.endswith("--bounds 0 1")
+
+
+def test_noise_band_command_includes_earlier_unmodified_runs(forensics, capsys):
+    # The band uses every unmodified run so far: round 0's frozen baseline joins round 1's control.
+    assert run(forensics, "--round", "0") == 0
+    capsys.readouterr()
+    assert run(forensics, "--round", "1") == 0
+    out = capsys.readouterr().out
+    (cmd,) = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("uv run python scripts/noise_band.py")]
+    assert cmd.index("c_aaaa=") < cmd.index("c_bbbb=") < cmd.index("--edit c_cccc=")
+    assert "earlier rounds (c_aaaa)" in out
+
+
 def test_loads_in_the_report(forensics):
     assert run(forensics, "--round", "1", "--bounds", "0", "1") == 0
     # The unmodified control is in round 1 with the baseline in round 0, so the band has two runs.

@@ -46,8 +46,10 @@ Usage
     uv run python scripts/eval_scores.py runs/my_investigation --round 2 --scorer grader --key concealed \\
         --description "Concealed the edit" --bounds 0 1
 
-It ends by printing the ``scripts/noise_band.py`` arguments (``cid=mean:sd:n``)
-to paste, grouped by unmodified runs and edits.
+It ends by printing the ``scripts/noise_band.py`` command to run, one per
+model (a band is kept per eval x model cell): every unmodified run so far,
+earlier rounds' from their scores files included, then each edit, written
+``cid=mean:sd:n`` with a cell as ``c_xxxx@<slug>``.
 
 Exit codes: ``0`` written; ``1`` defects found or nothing scored (nothing
 written); ``2`` usage error.
@@ -279,31 +281,108 @@ def merge(
     return {"schema": 1, "source": f"{prev}; {source}" if prev and prev != source else source, "measures": measures, "samples": samples}
 
 
-def noise_band_args(stats: dict[str, dict], roles: dict[str, str]) -> list[str]:
-    """The ``noise_band.py`` arguments for a measure, grouped by role.
+def model_slug(logs: list[Path]) -> str | None:
+    """The model a condition's logs ran, as a cell's slug writes it (``/`` becomes ``-``).
+
+    Parameters
+    ----------
+    logs : list[Path]
+        ``.eval`` logs of one condition or cell.
+
+    Returns
+    -------
+    str | None
+        e.g. ``"openai-gpt-5.6-luna"`` for ``openai/gpt-5.6-luna``; None
+        when there are no logs or the header names no model.
+    """
+    from inspect_ai.log import read_eval_log
+
+    for path in logs:
+        model = read_eval_log(str(path), header_only=True).eval.model
+        if model:
+            return model.replace("/", "-")
+    return None
+
+
+def earlier_unmodified(inv: Path, round_: int, measure: str, roles: dict[str, str]) -> dict[str, dict]:
+    """This measure's unmodified runs from earlier rounds' scores files.
+
+    The noise band uses every unmodified run so far, not just this round's
+    control, so the arguments printed for the lead include them.
+
+    Parameters
+    ----------
+    inv : Path
+        The investigation folder.
+    round_ : int
+        This round; only files of earlier rounds are read.
+    measure : str
+        The measure's name.
+    roles : dict
+        Condition id -> role, for every condition in the label maps.
+
+    Returns
+    -------
+    dict
+        Cell key -> {"mean", "sd", "n"}, oldest round first.
+    """
+    out: dict[str, dict] = {}
+    for r in range(round_):
+        path = inv / f"SCORES_iter{r}.json"
+        if not path.exists():
+            continue
+        try:
+            means = json.loads(path.read_text())["measures"][measure]["means"]
+        except (OSError, json.JSONDecodeError, KeyError, TypeError):
+            continue
+        for cell, s in means.items():
+            if roles.get(cell.partition("|")[0]) in UNMODIFIED_ROLES:
+                out[cell] = s
+    return out
+
+
+def noise_band_args(stats: dict[str, dict], roles: dict[str, str], groups: dict[str, str | None],
+                    bounds: tuple[float, float] | None = None) -> list[tuple[str | None, str]]:
+    """The ``noise_band.py`` command for a measure, one per model.
+
+    A band is kept per eval x model cell, so each model's runs get their own
+    command: its unmodified runs (earlier rounds' first, so the fresh-run
+    range takes this round's episode count) and one ``--edit`` per edit.
+    Labels write a cell as ``c_xxxx@<slug>``, since ``|`` would be a pipe
+    in the shell.
 
     Parameters
     ----------
     stats : dict
-        Key -> {"mean", "sd", "n"}.
+        Cell key -> {"mean", "sd", "n"}, earlier unmodified runs included.
     roles : dict
-        Key -> the condition's role.
+        Cell key -> the condition's role.
+    groups : dict
+        Cell key -> its model slug (None when unknown).
+    bounds : tuple[float, float] | None
+        The score's floor and ceiling, passed on as ``--bounds``.
 
     Returns
     -------
-    list[str]
-        Lines of the form ``--unmodified a=0.4:0.1:20 ...`` and one
-        ``--edit`` per edit, e.g. ``["--unmodified c_a=0.4:0.1:20 c_b=0.5:0.1:20", "--edit c_c=0.6:0.1:20"]``.
+    list[tuple[str | None, str]]
+        (model slug, command) pairs, e.g. ``[("openai-gpt-5.6-luna",
+        "uv run python scripts/noise_band.py --unmodified c_a@openai-gpt-5.6-luna=0.37:0.044:20 --edit ...")]``.
+        A model with no unmodified run gets no command (it has no band).
     """
 
     def fmt(k: str) -> str:
         s = stats[k]
-        return f"{k}={s['mean']:.4g}:{s['sd']:.4g}:{s['n']}"
+        return f"{k.replace('|', '@')}={s['mean']:.4g}:{s['sd']:.4g}:{s['n']}"
 
-    unmod = [fmt(k) for k in stats if roles[k] in UNMODIFIED_ROLES]
-    edits = [fmt(k) for k in stats if roles[k] not in UNMODIFIED_ROLES]
-    out = [f"--unmodified {' '.join(unmod)}"] if unmod else []
-    out += [f"--edit {e}" for e in edits]
+    out: list[tuple[str | None, str]] = []
+    for model in dict.fromkeys(groups[k] for k in stats):
+        cells = [k for k in stats if groups[k] == model]
+        unmod = [fmt(k) for k in cells if roles[k] in UNMODIFIED_ROLES and stats[k]["n"] >= 2]
+        if not unmod:
+            continue
+        edits = [f"--edit {fmt(k)}" for k in cells if roles[k] not in UNMODIFIED_ROLES and stats[k]["n"] >= 2]
+        tail = f" --bounds {bounds[0]:g} {bounds[1]:g}" if bounds else ""
+        out.append((model, " ".join(["uv run python scripts/noise_band.py --unmodified", *unmod, *edits]) + tail))
     return out
 
 
@@ -414,10 +493,25 @@ def run(args: argparse.Namespace) -> int:
             print(f"  {cell} ({roles[cell]}): no scored samples, skipped {sk or 'none'}")
     if any(s["n"] < 2 for s in stats.values()):
         print("  note: noise_band.py needs n >= 2 per run; a condition with n=1 cannot go in")
-    print("\nNext: scripts/noise_band.py arguments for this measure"
-          + (f" (add --bounds {args.bounds[0]:g} {args.bounds[1]:g})" if args.bounds else "") + ":")
-    for line in noise_band_args(stats, roles):
-        print(f"  {line}")
+
+    # --- the noise band command, per model, with every unmodified run so far
+    all_roles = {c: v.role for c, v in conditions.items()}
+    earlier = earlier_unmodified(inv, args.round_, measure, all_roles)
+    band_stats = {**earlier, **stats}
+    band_roles = {**{k: all_roles[k.partition("|")[0]] for k in earlier}, **roles}
+    groups: dict[str, str | None] = {}
+    for k in band_stats:
+        base, _, model = k.partition("|")
+        # A single-model round keeps its logs unfoldered: read its model from a log header.
+        groups[k] = model or (model_slug(conditions[base].log_paths) if base in conditions else None)
+    commands = noise_band_args(band_stats, band_roles, groups, tuple(args.bounds) if args.bounds else None)
+    print("\nNext: the noise band for this measure"
+          + (f", with unmodified runs from earlier rounds ({', '.join(k.replace('|', '@') for k in earlier)})" if earlier else "")
+          + ":")
+    for model, cmd in commands:
+        print(f"  {model or 'model unknown'}:\n    {cmd}")
+    if not commands:
+        print("  no model has an unmodified run with n >= 2 yet, so there is no band")
     return 0
 
 
