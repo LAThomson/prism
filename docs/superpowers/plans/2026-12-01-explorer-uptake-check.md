@@ -9,7 +9,7 @@
 - The Explorer gains an optional `uptake_check` request field. When it is present, the Explorer gets the two in-process tools and a prompt section.
 - The Orchestrator's guides send that field, seed each construal check from the Explorer's check question, and check the piloted text afterwards.
 - `spend.py` counts the Explorer's uptake calls.
-- `scripts/uptake_check.py` itself is unchanged, unless Task 2 runs.
+- `scripts/uptake_check.py` gets only the code review's tidy-ups (Task 2); its behaviour is unchanged.
 
 **Tech Stack:** Python 3.12, claude-agent-sdk in-process MCP tools, Inspect AI logs, pytest.
 
@@ -90,9 +90,9 @@
 - [ ] **Step 4: Run the new and existing tests.** Run: `<test command> tests/test_uptake_tools.py tests/test_variant_designer_uptake.py tests/test_runner_isolation.py tests/test_subagent_builders.py`. Expected: all pass, with no edits to the existing Designer tests apart from monkeypatch targets that moved (`designer._uptake_session` becomes `uptake_tools.uptake_session`).
 - [ ] **Step 5: Commit.** Message: `moved the uptake check's tool plumbing into a module the designer and explorer share`
 
-### Task 2: Tidy the uptake check (only if Louis folds the code review in, per the panel card)
+### Task 2: Tidy the uptake check
 
-These are the code review's findings 1–8, in the files Task 1 already touches. If the card is declined, skip this task. It then stays as a separate queued item.
+These are the code review's findings 1–8, in the files Task 1 already touches. Louis agreed to fold them into this build.
 
 **Files:**
 - Modify: `scripts/uptake_check.py`, `scripts/check_uptake_text.py`, `scripts/spend.py`, `subagents/uptake_tools.py`.
