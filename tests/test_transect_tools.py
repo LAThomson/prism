@@ -5,7 +5,7 @@ skips there and runs in Transect's own environment::
 
     uv run --no-project --python 3.12 \
         --with "transect @ git+https://github.com/AI-Safety-Institute/transect@2655747e88a53141b769755f1cbe564cd58070b9" \
-        --with pytest pytest tests/test_transect_tools.py
+        --with anthropic --with openai --with pytest pytest tests/test_transect_tools.py
 
 The fixture builds real long `.eval` logs offline: a tool-calling loop against
 `mockllm/model`, so no provider is ever called.
