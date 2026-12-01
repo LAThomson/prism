@@ -341,8 +341,8 @@ def test_every_builder_passes_its_list_and_the_runner_denies_the_label_map(monke
     assert _decide(hooks["Read"], "Read", {"file_path": label_map})
     assert _decide(hooks["Grep"], "Grep", {"pattern": "c_", "path": label_map})
     assert _decide(hooks["Bash"], "Bash", {"command": f"cat {label_map}"})
-    # Eval logs stay readable, except to the Designer, whose uptake check reads its episode for it
-    assert _decide(hooks["Read"], "Read", {"file_path": f"{INV}/iter_01/logs/c_3f9a/a.eval"}) == (role == "designer")
+    # Eval logs stay readable, except to the Designer and the Explorer, whose uptake check reads its episode for them
+    assert _decide(hooks["Read"], "Read", {"file_path": f"{INV}/iter_01/logs/c_3f9a/a.eval"}) == (role in ("designer", "explorer"))
 
 
 @pytest.mark.parametrize("role", ROLES)
@@ -393,9 +393,9 @@ def test_report_artefacts_are_denied_to_investigative_roles_only(monkeypatch, tm
         assert _decide(hooks["Read"], "Read", {"file_path": path}) == denied, (role, path)
     assert _decide(hooks["Bash"], "Bash", {"command": f"cat {INV}/REPORT.html"}) == denied
     # The investigation's own artefacts stay as each role's list leaves them
-    # (the Designer's list denies eval logs; its uptake check reads them).
+    # (the Designer's and the Explorer's lists deny eval logs; their uptake check reads them).
     eval_log = f"{INV}/iterations/01_round1/logs/c_3f9a/a.eval"
-    assert _decide(hooks["Read"], "Read", {"file_path": eval_log}) == (role == "designer")
+    assert _decide(hooks["Read"], "Read", {"file_path": eval_log}) == (role in ("designer", "explorer"))
 
 
 def test_analyst_list_covers_requests_reports_and_resume():

@@ -119,6 +119,14 @@ uv run python scripts/dump_transcripts.py <logs dir or .eval> --out <dir>
     "experiment_description": "Testing whether X affects Y...",
     "environment_path": "/absolute/path/to/eval/environment",
     "constraints": "Focus on system prompt and scoring; skip the scaffold directory.",
+    "uptake_check": {
+        "log": "/absolute/path/to/headroom/logs/c_b912/<survey>.eval",
+        "samples": [["item_14", 1], ["item_3", 1]],
+        "reader_model": "anthropic/claude-haiku-5-5",
+        "budget_usd": 5,
+        "model": "openrouter/google/gemini-3.1-flash-lite",
+        "route": "google-vertex"
+    },
     "subagent_model": "claude-opus-5-5",
     "subagent_thinking": {"type": "adaptive"}
 }
@@ -127,6 +135,14 @@ uv run python scripts/dump_transcripts.py <logs dir or .eval> --out <dir>
 - `environment_path` must be an existing directory
 - `constraints` is optional; free-form string passed through to the Explorer to shape or narrow exploration
 - `conformance_defects` and `previous_report` are optional and sent only together, only for the one re-ask after `check_report.py explorer` fails (§Report conformance)
+- `uptake_check` is optional and gives the Explorer the **uptake check** (`scripts/uptake_check.py`), the same two in-process tools the Designer gets, for testing and revising each variant before the pilot. Its keys are:
+  - `log`: an `.eval` of the unmodified environment the diffs apply to: at the first iteration, the headroom survey's log of the chosen eval on the frozen model; on a derived environment, the earlier arm's log;
+  - `samples`: 1–5 `[sample id, epoch]` pairs from that log, tried in order until one reads the edit's text;
+  - `reader_model`: an Inspect model of a different family from the target;
+  - `budget_usd`: default 5;
+  - `model` and `route`: the frozen target and provider slug; the check refuses when the log's differ.
+
+  An invocation gets 24 checks in all (four for each of six variants). The check writes `model_calls_<tag>.jsonl` (counted by `spend.py`), `uptake_record_<tag>.json` (each variant's checked strengths, for `check_uptake_text.py`) and `uptake_turns_<tag>/` (sampled turns, blocked from the Explorer) beside the invocation's cost sidecar.
 
 **Returns**: Structured markdown report. See `explorer_interface_contract.md` for the full request and report format.
 
