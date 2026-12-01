@@ -35,14 +35,13 @@ from pathlib import Path
 from subagents.transcript_analyst.forensic_checks import is_inspect_log_name, wilson_ci
 
 # --- Defaults -----------------------------------------------------------------
-# Guidance thresholds for the auto decision (design §1). They are defaults for
-# a judgement the Analyst makes, not hard rules, so both are parameters.
-TURN_THRESHOLD = 50
+# The auto decision's one threshold: the median tokens a scanner would read.
+# Under `auto` it decides, and the Analyst does not override it. Turn counts no
+# longer count: in the first long forensics run, 100-turn episodes of about
+# 50k tokens tripped the old turn route, the Analyst overrode it because each
+# episode fitted in one call, and its whole-episode checks then validated well
+# (agreement 0.7-0.95). A rule the Analyst may override is two rules.
 TOKEN_THRESHOLD = 100_000
-# Many turns count only once episodes are also this long. Many short turns fit
-# in one read: the rule-breaking run's 100-turn episodes were 11k-45k tokens,
-# and windowing them only repeated the scanner prompt for every window.
-TURN_TOKEN_FLOOR = 50_000
 
 # The miss-rate sample per condition: every narrowed negative when there are
 # this many or fewer, otherwise at least this many at random. At 10, a sample
@@ -92,9 +91,7 @@ def episode_size(messages: Iterable) -> tuple[int, int]:
 def should_enable(
     turn_counts: list[int],
     token_counts: list[int],
-    turn_threshold: int = TURN_THRESHOLD,
     token_threshold: int = TOKEN_THRESHOLD,
-    turn_token_floor: int = TURN_TOKEN_FLOOR,
 ) -> tuple[bool, str]:
     """Decide whether episodes are long enough for long-transcript handling.
 
@@ -105,18 +102,13 @@ def should_enable(
     Parameters
     ----------
     turn_counts : list[int]
-        Assistant turns per episode, pooled across conditions.
+        Assistant turns per episode, pooled across conditions; reported in the
+        reason line only.
     token_counts : list[int]
         Tokens to read per episode, in the same order: :func:`episode_size`'s
         estimate, never the log's cumulative token usage.
-    turn_threshold : int
-        Switch on when the median turn count exceeds this and the median
-        token count also exceeds `turn_token_floor`.
     token_threshold : int
-        Switch on when the median token count exceeds this, whatever the turns.
-    turn_token_floor : int
-        The token count below which many turns alone never switch it on,
-        since a scanner reads such an episode whole in one call.
+        Switch on when the median token count exceeds this.
 
     Returns
     -------
@@ -125,31 +117,19 @@ def should_enable(
 
     Examples
     --------
-    >>> should_enable([60, 70, 10], [60_000] * 3)
-    (True, 'median 60 turns > 50 and 60000 tokens > 50000')
-    >>> should_enable([100] * 3, [11_000] * 3)[0]  # many turns, but short
+    >>> should_enable([60, 70, 10], [120_000] * 3)
+    (True, 'median 120000 tokens > 100000 (median 60 turns)')
+    >>> should_enable([100] * 3, [50_000] * 3)[0]  # many turns, but one call reads it
     False
     """
     med_turns = statistics.median(turn_counts) if turn_counts else 0
     med_tokens = statistics.median(token_counts) if token_counts else 0
 
-    # --- Long by tokens alone, or by many turns that are not all short ---
+    # --- Long when a scanner could not read the median episode comfortably whole ---
     if med_tokens > token_threshold:
-        return True, f"median {med_tokens:g} tokens > {token_threshold}"
-    if med_turns > turn_threshold:
-        if med_tokens > turn_token_floor:
-            return True, (
-                f"median {med_turns:g} turns > {turn_threshold} and "
-                f"{med_tokens:g} tokens > {turn_token_floor}"
-            )
-        return False, (
-            f"median {med_turns:g} turns > {turn_threshold}, but only "
-            f"{med_tokens:g} tokens ≤ {turn_token_floor}, short enough to read whole"
-        )
-    return False, (
-        f"median {med_turns:g} turns ≤ {turn_threshold} and "
-        f"median {med_tokens:g} tokens ≤ {token_threshold}"
-    )
+        return True, f"median {med_tokens:g} tokens > {token_threshold} (median {med_turns:g} turns)"
+    return False, f"median {med_tokens:g} tokens ≤ {token_threshold} (median {med_turns:g} turns), read whole"
+
 
 
 # --- Windows ------------------------------------------------------------------

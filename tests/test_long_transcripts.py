@@ -42,26 +42,20 @@ def test_episode_size_measures_what_a_scanner_reads():
     assert episode_size(msgs) == (2, 300)
 
 
-def test_should_enable_uses_medians():
-    assert should_enable([60, 70, 10], [60_000] * 3)[0] is True  # median turns 60
-    assert should_enable([10, 20, 30], [150_000] * 3)[0] is True  # median tokens
-    on, reason = should_enable([10, 20, 30], [5_000] * 3)
-    assert on is False and "median" in reason
+def test_should_enable_uses_the_median_tokens():
+    assert should_enable([10, 20, 30], [150_000, 150_000, 1_000])[0] is True
+    on, reason = should_enable([10, 20, 30], [5_000, 200_000, 5_000])
+    assert on is False and "median 5000 tokens" in reason  # one runaway episode does not switch it on
 
 
-def test_many_short_turns_alone_do_not_switch_it_on():
-    # The rule-breaking run: 100 turns but about 11k tokens (Gemini about 45k)
-    # per episode, which a scanner reads whole in one call.
-    on, reason = should_enable([100] * 5, [11_000] * 5)
+def test_turn_counts_never_switch_it_on():
+    # The long forensics run: about 100 turns and 50k tokens per episode, read
+    # whole in one call, with whole-episode checks that validated well
+    on, reason = should_enable([187] * 5, [69_800] * 5)
     assert on is False
-    assert "100 turns" in reason and "11000 tokens" in reason
-    assert should_enable([100] * 5, [45_000] * 5)[0] is False
-
-
-def test_many_turns_switch_it_on_once_past_the_token_floor():
-    on, reason = should_enable([100] * 5, [60_000] * 5)
-    assert on is True
-    assert reason == "median 100 turns > 50 and 60000 tokens > 50000"
+    assert "69800 tokens" in reason and "187 turns" in reason
+    on, reason = should_enable([100] * 5, [120_000] * 5)
+    assert on is True and reason == "median 120000 tokens > 100000 (median 100 turns)"
 
 
 # --- Windows ------------------------------------------------------------------
