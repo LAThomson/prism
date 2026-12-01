@@ -69,6 +69,7 @@ A digest is Transect's one-line summary of a turn: its reasoning, text, tool cal
 | `agent_turn(index, transcript_id, turn)` | A turn from a Transect frame, in the index's numbering |
 | `scan_exclusions(results)` | Episodes the scan could not parse, for `### Transcript exclusions` |
 | `runner_windows(windows, index)` | The scan runner's windows file: episode key → each window's turns and message range |
+| `turn_windows(index, keep=None)` | A windows file with one window per turn, for a share-of-turns check; `keep` picks which turns count from each index row |
 | `windowed_scanner(make_scanner, windows, index, name)` | **The** way to hand-build a Scout scanner that reads windows, for what the runner cannot express |
 | `window_loader(windows, index)` | The Scout loader `windowed_scanner` uses |
 | `export_timeline(results, transcript_id, condition, quotes, artefacts_dir, phases=None, *, index)` | A quoted episode's timeline, in the index's turn numbering |
@@ -114,6 +115,21 @@ Then name that file in the scan runner's check file, at the top level for every 
 ```
 
 The runner asks every check about every window in one batch, so later checks read each window at the cached price. It calls an episode positive when any window is, and draws each check's validation sample per episode: a balanced 60 by default, not every episode. The validator reads the same windows, and a re-run pays only for windows with no answer yet, or a failed one. Each condition's rate carries `windows_mean`. Episodes the windows file leaves out are counted as `not_windowed`. A narrowed check names its own file, built from the rule's selection. Its miss-rate read is a second check with the same question and `"validate": false`, whose file holds only the sampled negatives' remaining windows, so that check's positives are the misses. Pass each condition's counts to `lt.miss_rate`.
+
+**Share of turns.** For a question about how much of an episode shows something ("risk sections in more than half of its planning turns"), give the check one window per turn and a share aggregate. Use `tt.turn_windows`, not `runner_windows` with one-turn windows: a turn with no messages of its own would read its neighbour's, and that turn would count twice. To count only some turns, list only those: `keep` judges each index row, or drop windows from the result yourself (turns whose assistant text you measured as long enough to be planning, say). A turn not in the file is in no share.
+
+```python
+kept = [r for r in index if r["transcript_id"] not in gone]
+with open(f"{art}/analyst/transect/turns_no_tools.json", "w") as f:
+    json.dump(tt.turn_windows(kept, keep=lambda r: not r["tools"]), f)
+```
+
+```json
+{"id": "K1", "question": "Does this turn contain an explicit risk section?",
+ "windows": "transect/turns_no_tools.json", "aggregate": "share", "cutoff": 0.5}
+```
+
+The runner asks each turn separately. An episode counts as positive when its share of answered turns is strictly above the cutoff, which is fixed before the scan. Failed turns leave the denominator and are counted, and an episode with no answered turn is an error. That yes/no is the check's `rates` entry, so the rates file carries it under the check's name. The summary's `share` block adds each condition's mean share, with a 95% interval bootstrapped over episodes (turns are never pooled), and the mean turns read. `shares_<check>.json` holds each episode's share. Validation is at turn level: a balanced sample of turns, spread across conditions and episodes. The validator reads the same turn, and hand labels are keyed by turn unit id (`<key>@<first>-<last>`). Changing the cutoff re-summarises without calling a model. `scan_checks.py`'s docstring, under Share of turns, has the details.
 
 **Hand-built windowed scanners, only for what the runner cannot express** (answers other than yes/no, structured output). Build them with `windowed_scanner`, and combine each episode's window answers with `lt.episode_positive`:
 

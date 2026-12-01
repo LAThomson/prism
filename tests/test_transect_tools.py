@@ -40,6 +40,7 @@ from subagents.transcript_analyst.transect_tools import (  # noqa: E402
     scan_exclusions,
     structural_scan,
     turn_index,
+    turn_windows,
     window_loader,
     windowed_scanner,
 )
@@ -187,6 +188,30 @@ def test_runner_windows_leave_out_episodes_with_nothing_to_read(long_logs):
     idx = turn_index(str(long_logs / "cond_a"), "cond_a")
     assert runner_windows({"no-such-transcript": [(0, 3)]}, idx) == {}
     assert runner_windows({}, idx) == {}
+
+
+def test_turn_windows_give_one_window_per_turn_for_a_share_check(long_logs):
+    idx = turn_index(str(long_logs / "cond_a"), "cond_a")
+    file = turn_windows(idx)
+    assert sorted(file) == ["cond_a/s1/1", "cond_a/s2/1", "cond_a/s3/1"]
+    s1 = file["cond_a/s1/1"]
+    assert [w["turns"] for w in s1] == [[t, t] for t in range(N_TURNS)]
+    # The same message ranges as the index, so no window overlaps another
+    assert s1[0] == {"turns": [0, 0], "messages": [0, 1]}
+    assert all(b["messages"][0] == a["messages"][1] + 1 for a, b in zip(s1, s1[1:]))
+    # Only some turns: here the final answer, the one turn without a tool call
+    assert turn_windows(idx, keep=lambda r: not r["tools"])["cond_a/s1/1"] == [s1[-1]]
+
+
+def test_turn_windows_skip_a_turn_with_no_messages_of_its_own():
+    # Turn 1's output was not found, so its messages sit with turn 2. One-turn
+    # windows from runner_windows would read turn 2's messages twice.
+    base = {"condition": "c", "sample_id": "s", "epoch": 1, "transcript_id": "t", "tools": [], "digest": ""}
+    idx = [{**base, "turn": 0, "message_start": 0, "message_end": 1},
+           {**base, "turn": 1, "message_start": None, "message_end": None},
+           {**base, "turn": 2, "message_start": 2, "message_end": 5}]
+    assert [w["messages"] for w in runner_windows({"t": [(0, 0), (1, 1), (2, 2)]}, idx)["c/s/1"]] == [[0, 1], [2, 5], [2, 5]]
+    assert turn_windows(idx) == {"c/s/1": [{"turns": [0, 0], "messages": [0, 1]}, {"turns": [2, 2], "messages": [2, 5]}]}
 
 
 # --- Exclusions ---------------------------------------------------------------

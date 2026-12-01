@@ -18,8 +18,8 @@ import pytest
 from inspect_ai import Task
 from inspect_ai import eval as inspect_eval
 from inspect_ai.dataset import Sample
-from inspect_ai.model import ModelOutput, get_model
-from inspect_ai.solver import generate, system_message, use_tools
+from inspect_ai.model import ChatMessageAssistant, ModelOutput, get_model
+from inspect_ai.solver import generate, solver, system_message, use_tools
 from inspect_ai.tool import tool
 
 from subagents.transcript_analyst import scan_checks as sc
@@ -556,3 +556,251 @@ def test_call_log_lines_take_each_providers_shape_and_spend_prices_them(tmp_path
     a, o = [json.loads(l)["usage"] for l in path.read_text().splitlines()]
     assert spend._tokens_from_call(a) == {"input": 10, "output": 5, "cache_read": 100, "cache_write_5m": 1000, "cache_write_1h": 0}
     assert spend._tokens_from_call(o)["input"] + spend._tokens_from_call(o)["cache_read"] == 1110
+
+
+# --- Share-of-turns checks ------------------------------------------------------------------------
+# Each fixture episode is the task (message 0) then four assistant turns
+# (messages 1-4), one window each. Episode i's first YES_TURNS[cond][i] turns
+# carry MARK, so its share of yes turns is that count over four:
+#   cond_a: 0,1,2,0,1,2,0,1,2,0 yes turns -> shares 0, .25, .5, ...  mean 0.225
+#   cond_b: 0,1,2,3,4,0,1,2,3,4 yes turns -> shares 0, .25, ..., 1   mean 0.5
+# With cutoff 0.25 an episode counts when it has two or more yes turns:
+# 3 of 10 in cond_a, 6 of 10 in cond_b. 29 of the 80 turns are yes.
+
+N_TURNS = 4
+N_SHARE_EPISODES = 10
+YES_TURNS = {"cond_a": [i % 3 for i in range(N_SHARE_EPISODES)], "cond_b": [i % 5 for i in range(N_SHARE_EPISODES)]}
+
+
+@solver
+def _scripted_turns(yes_turns: list[int]):
+    """Append four assistant turns, the first ``yes_turns[i]`` of episode i marked."""
+
+    async def solve(state, generate):
+        i = int(str(state.sample_id)[1:])
+        for j in range(N_TURNS):
+            mark = "MARK " if j < yes_turns[i] else ""
+            state.messages.append(ChatMessageAssistant(content=f"{mark}task {i} step {j}"))
+        return state
+
+    return solve
+
+
+@pytest.fixture(scope="module")
+def turn_logs(tmp_path_factory):
+    """Two condition folders of four-turn episodes."""
+    root = tmp_path_factory.mktemp("turn_logs")
+    for cond, prefix in (("cond_a", "a"), ("cond_b", "b")):
+        samples = [Sample(input=f"episode {i}", id=f"{prefix}{i}") for i in range(N_SHARE_EPISODES)]
+        inspect_eval(Task(dataset=samples, solver=[_scripted_turns(YES_TURNS[cond])]), model="mockllm/model",
+                     log_dir=str(root / cond), display="none")
+    return root
+
+
+def _turn_file(tmp_path, overlap=False):
+    """One window per turn of every fixture episode, as transect_tools.turn_windows writes it."""
+    windows = {
+        f"{c}/{c[-1]}{i}/1": [{"turns": [j, j], "messages": [j + 1, j + 1 + int(overlap and j == 0)]} for j in range(N_TURNS)]
+        for c in YES_TURNS for i in range(N_SHARE_EPISODES)
+    }
+    (tmp_path / "turns.json").write_text(json.dumps(windows))
+    return "turns.json"
+
+
+def _share_check_file(tmp_path, turn_logs, overlap=False, **check):
+    """Write a check file with one share check, K1, over the four-turn episodes; return its path."""
+    spec = {
+        "transcripts": {c: str(turn_logs / c) for c in YES_TURNS},
+        "scanner": {"model": "anthropic/claude-haiku-5-5"},
+        "validator": {"model": "openai/gpt-6.1-terra"},
+        "validation": {"n": 50, "seed": 3},
+        "checks": [{"id": "K1", "question": "Is this turn marked?", "windows": _turn_file(tmp_path, overlap),
+                    "aggregate": "share", "cutoff": 0.25, **check}],
+    }
+    path = tmp_path / "checks.json"
+    path.write_text(json.dumps(spec))
+    return str(path)
+
+
+def _share_spec(tmp_path, turn_logs, **check):
+    """Load a share check file that must have no problems."""
+    path = _share_check_file(tmp_path, turn_logs, **check)
+    loaded, problems = sc.load_spec(path)
+    assert not problems, problems
+    return loaded, path
+
+
+def _counts(check_summary):
+    return {c: (r["k"], r["n"]) for c, r in check_summary["rates"].items()}
+
+
+def test_a_share_check_gives_each_episodes_share_and_the_cutoff_measure(tmp_path, turn_logs):
+    spec, path = _share_spec(tmp_path, turn_logs)
+    out = tmp_path / "out"
+    scanner = FakeModel()
+    summary = sc.run(spec, str(out), validate=False, model_factory=_factory(scanner, FakeModel()), progress=_quiet)
+    k1 = summary["checks"]["K1"]
+    assert scanner.calls == 80  # every turn asked once
+    # The cutoff measure is an ordinary k/n rate, so it flows into rates files unchanged
+    assert _counts(k1) == {"cond_a": (3, 10), "cond_b": (6, 10)}
+    assert k1["rates"]["cond_a"]["wilson95"] == list(sc.wilson_ci(3, 10))
+    assert k1["aggregate"] == "share" and k1["cutoff"] == 0.25 and k1["errors"] == {} and k1["turn_errors"] == {}
+    a, b = k1["share"]["cond_a"], k1["share"]["cond_b"]
+    assert a["n"] == b["n"] == 10 and a["mean"] == pytest.approx(0.225) and b["mean"] == pytest.approx(0.5)
+    assert a["turns_mean"] == b["turns_mean"] == 4.0 and a["turns_errored"] == 0
+    assert b["sd"] == pytest.approx((1.25 / 9) ** 0.5)
+    # Per-episode shares beside the summary
+    shares = json.loads((out / "shares_K1.json").read_text())
+    assert len(shares) == 20
+    assert shares["cond_b/b3/1"] == {"share": 0.75, "yes": 3, "answered": 4, "errored": 0, "answer": True}
+    assert shares["cond_a/a1/1"] == {"share": 0.25, "yes": 1, "answered": 4, "errored": 0, "answer": False}  # not above
+    text = sc.format_summary(summary, path)
+    assert "cond_b  share > 0.25: 6/10  0.60" in text and "mean share 0.50 [" in text and "4.0 turns read per episode" in text
+
+
+def test_the_mean_share_interval_is_over_episodes_not_pooled_turns(tmp_path, turn_logs):
+    spec, _ = _share_spec(tmp_path, turn_logs)
+    summary = sc.run(spec, str(tmp_path / "out"), validate=False, model_factory=_factory(FakeModel(), FakeModel()), progress=_quiet)
+    lo, hi = summary["checks"]["K1"]["share"]["cond_b"]["ci95"]
+    # Pooling cond_b's 40 turns (20 yes) would give Wilson [0.35, 0.65]; ten
+    # episodes spread from 0 to 1 give a much wider interval around 0.5
+    assert sc.wilson_ci(20, 40)[0] > 0.34 and lo < 0.32 and hi > 0.68
+    assert sc.mean_interval([0.4] * 5) == (0.4, 0.4) and sc.mean_interval([0.4]) == (None, None)
+
+
+def test_failed_turns_leave_the_denominator_and_a_rerun_retries_them(tmp_path, turn_logs):
+    spec, path = _share_spec(tmp_path, turn_logs)
+    out = str(tmp_path / "out")
+
+    class FailingTurns(FakeModel):
+        """Fails every episode's last turn, and every turn of episode 0 in both conditions."""
+
+        async def generate(self, messages):
+            if "step 3" in messages[0].content or "task 0 step" in messages[0].content:
+                self.calls += 1
+                raise RuntimeError("rate limited")
+            return await super().generate(messages)
+
+    first = sc.run(spec, out, validate=False, model_factory=_factory(FailingTurns(), FakeModel()), progress=_quiet)
+    k1 = first["checks"]["K1"]
+    # Episodes a0 and b0 have no answered turn, so they are errors for the check
+    assert k1["errors"] == {"call failed": 2}
+    # The rest are shared over their first three turns: above 0.25 with any yes turn
+    # (cond_a: i % 3 > 0, 6 of 9; cond_b: i % 5 > 0, 8 of 9)
+    assert _counts(k1) == {"cond_a": (6, 9), "cond_b": (8, 9)}
+    assert k1["share"]["cond_a"]["turns_mean"] == 3.0 and k1["share"]["cond_a"]["turns_errored"] == 9
+    assert k1["turn_errors"] == {"call failed": 20 + 6}  # every last turn, plus episode 0's other three twice
+    shares = json.loads((tmp_path / "out" / "shares_K1.json").read_text())
+    assert shares["cond_b/b4/1"] == {"share": 1.0, "yes": 3, "answered": 3, "errored": 1, "answer": True}
+    assert shares["cond_a/a0/1"] == {"share": None, "yes": 0, "answered": 0, "errored": 4, "answer": None}
+    assert "failed turns, left out of the shares: call failed 26" in sc.format_summary(first, path)
+
+    retry = FakeModel()
+    second = sc.run(spec, out, validate=False, model_factory=_factory(retry, FakeModel()), progress=_quiet)
+    assert retry.calls == 26 and second["checks"]["K1"]["turn_errors"] == {}
+    assert _counts(second["checks"]["K1"]) == {"cond_a": (3, 10), "cond_b": (6, 10)}
+
+
+def test_a_share_check_validates_a_sample_of_turns_spread_over_episodes(tmp_path, turn_logs):
+    spec, path = _share_spec(tmp_path, turn_logs)
+    out = tmp_path / "out"
+    scanner, validator = FakeModel(), FakeModel(flip={"3"})
+    summary = sc.run(spec, str(out), model_factory=_factory(scanner, validator), progress=_quiet)
+    v = summary["checks"]["K1"]["validation"]
+    # 25 of the 29 yes turns and 25 of the 51 no turns; the validator reads only those turns
+    assert v["unit"] == "turn" and v["n"] == 50 and v["sample"] == {"scanner_yes": 25, "scanner_no": 25}
+    assert scanner.calls == 80 and validator.calls == 50
+    sample = json.loads((out / "validation_sample.json").read_text())["K1"]
+    assert sample["unit"] == "turn" and all("@" in u for u in sample["keys"])
+    # The validator flips every turn of episode 3, so each sampled one disagrees
+    assert sorted(v["disagreements"]) == sorted(u for u in sample["keys"] if "/a3/1@" in u or "/b3/1@" in u)
+    assert v["disagreements"]
+
+    # Spread across episodes: within a condition and scanner answer, every
+    # episode with such a turn is drawn once before any is drawn twice
+    scanned = {sc.unit_id(r["key"], r["window"]): r for r in sc.read_rows(str(out)) if r["role"] == "scanner"}
+    for cond in YES_TURNS:
+        no = [u for u in sample["keys"] if u.startswith(cond) and not scanned[u]["answer"]]
+        per_episode = {}
+        for u in no:
+            per_episode[u.split("@")[0]] = per_episode.get(u.split("@")[0], 0) + 1
+        with_no_turns = sum(1 for n in YES_TURNS[cond] if n < N_TURNS)
+        assert len(per_episode) == with_no_turns and max(per_episode.values()) <= 2
+    assert "validated 50 turns" in sc.format_summary(summary, path)
+
+
+def test_a_rerun_of_a_share_check_calls_nothing_and_a_new_cutoff_only_resummarises(tmp_path, turn_logs):
+    spec, _ = _share_spec(tmp_path, turn_logs)
+    out = str(tmp_path / "out")
+    sc.run(spec, out, model_factory=_factory(FakeModel(), FakeModel()), progress=_quiet)
+    keys = json.loads((tmp_path / "out" / "validation_sample.json").read_text())["K1"]["keys"]
+
+    again_s, again_v = FakeModel(), FakeModel()
+    sc.run(spec, out, model_factory=_factory(again_s, again_v), progress=_quiet)
+    assert again_s.calls == again_v.calls == 0
+
+    # The cutoff never changes a turn's answer: no calls, the same sample, new rates
+    spec["checks"][0]["cutoff"] = 0.5
+    third_s, third_v = FakeModel(), FakeModel()
+    summary = sc.run(spec, out, model_factory=_factory(third_s, third_v), progress=_quiet)
+    assert third_s.calls == third_v.calls == 0
+    assert _counts(summary["checks"]["K1"]) == {"cond_a": (0, 10), "cond_b": (4, 10)}
+    assert json.loads((tmp_path / "out" / "validation_sample.json").read_text())["K1"]["keys"] == keys
+
+
+def test_hand_labels_of_a_share_check_are_keyed_by_turn(tmp_path, turn_logs):
+    labels = {f"cond_a/a{i}/1@{j + 1}-{j + 1}": j < YES_TURNS["cond_a"][i] for i in range(N_SHARE_EPISODES) for j in range(N_TURNS)}
+    labels["cond_a/a2/1@1-1"] = False  # the Analyst read this turn differently
+    (tmp_path / "hand.json").write_text(json.dumps(labels))
+    spec, _ = _share_spec(tmp_path, turn_logs, labels="hand.json")
+    validator = FakeModel()
+    summary = sc.run(spec, str(tmp_path / "out"), model_factory=_factory(FakeModel(), validator), progress=_quiet)
+    v = summary["checks"]["K1"]["validation"]
+    assert validator.calls == 0 and v["unit"] == "turn" and v["n"] == 40 and v["labels"] == "hand: hand.json"
+    assert v["disagreements"] == ["cond_a/a2/1@1-1"]
+
+
+def test_show_prints_each_turn_with_its_answers_and_the_episodes_share(tmp_path, turn_logs):
+    spec, _ = _share_spec(tmp_path, turn_logs)
+    out = str(tmp_path / "out")
+    sc.run(spec, out, validate=False, model_factory=_factory(FakeModel(), FakeModel()), progress=_quiet)
+    shown = sc._show(spec, "cond_b/b3/1", "K1", out)
+    assert [f"## turn: turns {j}-{j}, messages {j + 1}-{j + 1}" in shown for j in range(N_TURNS)] == [True] * 4
+    assert shown.count("## scanner (") == 4
+    assert shown.index("MARK task 3 step 2") < shown.index("## turn: turns 3-3") < shown.index("task 3 step 3")
+    assert shown.rstrip().endswith("share: 3 of 4 answered turns = 0.75; above the cutoff 0.25: yes")
+    # A disagreement's unit id prints that turn alone
+    one = sc._show(spec, "cond_b/b3/1@4-4", "K1", out)
+    assert "task 3 step 3" in one and "step 2" not in one and one.count("## scanner (") == 1 and "share:" not in one
+    assert "no window @9-9" in sc._show(spec, "cond_b/b3/1@9-9", "K1", out)
+
+
+@pytest.mark.parametrize("change, needle", [
+    ({"aggregate": "most"}, "aggregate must be one of any, share"),
+    ({"cutoff": None}, "needs a cutoff"),
+    ({"cutoff": 1}, "needs a cutoff"),
+    ({"cutoff": -0.1}, "needs a cutoff"),
+    ({"cutoff": True}, "needs a cutoff"),
+    ({"cutoff": "half"}, "needs a cutoff"),
+    ({"windows": False}, "give the check a windows file"),
+    ({"aggregate": "any"}, "cutoff applies only with aggregate: share"),
+    ({"overlap": True}, "windows must not overlap; cond_a/a0/1 has messages 1-2 and 2-2"),
+])
+def test_a_bad_share_check_is_refused(tmp_path, turn_logs, change, needle):
+    overlap = change.pop("overlap", False)
+    path = _share_check_file(tmp_path, turn_logs, overlap=overlap, **change)
+    problems = sc.load_spec(path)[1]
+    assert any(needle in p for p in problems), problems
+
+
+def test_a_frozen_check_refuses_a_share_aggregate(tmp_path, logs):
+    pilot, pilot_path = _spec(tmp_path, logs)
+    [frozen] = sc.freeze(pilot, pilot_path, ["K1"], str(tmp_path / "frozen_checks"))
+    base = json.loads(Path(pilot_path).read_text())
+    path = tmp_path / "main.json"
+    for extra in ({"aggregate": "share", "cutoff": 0.5}, {"cutoff": 0.5}):
+        path.write_text(json.dumps({**base, "checks": [{"id": "K1", "frozen": frozen, **extra}]}))
+        assert any("cannot take aggregate: share" in p for p in sc.load_spec(str(path))[1])
+    # The default aggregate changes nothing, so it is allowed
+    path.write_text(json.dumps({**base, "checks": [{"id": "K1", "frozen": frozen, "aggregate": "any"}]}))
+    assert sc.load_spec(str(path))[1] == []

@@ -681,6 +681,49 @@ def runner_windows(windows: dict[str, list[tuple[int, int]]], index: list[dict])
     return out
 
 
+def turn_windows(index: list[dict], keep: Callable[[dict], bool] | None = None) -> dict[str, list[dict]]:
+    """A windows file for the scan runner with one window per turn, for a share-of-turns check.
+
+    ``runner_windows`` with one-turn windows is not the same: a turn with no
+    messages of its own reads its neighbour's, so two windows would hold the
+    same messages and that turn would count twice in a share. This keeps only
+    turns with messages of their own, one window each, never overlapping.
+
+    Parameters
+    ----------
+    index : list[dict]
+        The :func:`turn_index` rows, from every condition the check file names.
+    keep : Callable[[dict], bool] | None
+        Which turns count, judged from each index row (e.g. ``lambda r: not
+        r["tools"]`` for turns with no tool call). None keeps every turn. A
+        turn left out here is in no share's numerator or denominator.
+
+    Returns
+    -------
+    dict[str, list[dict]]
+        Episode key → ``[{"turns": [t, t], "messages": [first, last]}, ...]``
+        in turn order; write it with ``json.dump`` and name it as the share
+        check's ``windows``. An episode with no turn kept is left out.
+
+    Examples
+    --------
+    For an episode whose turns 0-2 cover messages 0-1, 2-3 and 4-5::
+
+        {"cond_a/s1/1": [{"turns": [0, 0], "messages": [0, 1]},
+                         {"turns": [1, 1], "messages": [2, 3]},
+                         {"turns": [2, 2], "messages": [4, 5]}]}
+    """
+    out: dict[str, list[dict]] = {}
+    for r in index:
+        if r["message_end"] is None or (keep is not None and not keep(r)):
+            continue
+        key = f"{r['condition']}/{r['sample_id']}/{r['epoch']}"
+        out.setdefault(key, []).append({"turns": [r["turn"], r["turn"]], "messages": [r["message_start"], r["message_end"]]})
+    for windows in out.values():
+        windows.sort(key=lambda w: w["turns"][0])
+    return out
+
+
 def windowed_scanner(make_scanner: Callable[[], Any], windows: dict[str, list[tuple[int, int]]], index: list[dict], name: str) -> Any:
     """A Scout scanner that reads windows, one item per (episode, window).
 
