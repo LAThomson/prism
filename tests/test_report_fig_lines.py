@@ -4,7 +4,8 @@ import pytest
 
 from _report_blocks import fill
 from _report_data import Condition, Rate, ReportDataError, Verdict, load_run
-from _report_fig_lines import lines_svg, place_values, rate_text, spread
+from _report_fig_lines import lines_svg, place_values, spread
+from _report_figkit import pct
 from report_fixture import make_investigation
 
 M = "conceal_among_readers"
@@ -94,7 +95,8 @@ def test_lines_refuses_a_cell_without_a_rate(tmp_path):
 
 
 def test_rates_never_round_to_all_or_none():
-    assert rate_text(199, 200) == "99.5%" and rate_text(200, 200) == "100%" and rate_text(0, 40) == "0%"
+    # The lines figure writes its rates with the kit's pct.
+    assert pct(100 * 199 / 200) == "99.5%" and pct(100.0) == "100%" and pct(0.0) == "0%"
 
 
 def test_values_are_all_placed_or_none_and_twins_share_one():

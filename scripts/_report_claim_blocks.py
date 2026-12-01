@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import difflib
 import html
+import importlib
 import re
 from html.parser import HTMLParser
 
@@ -1176,17 +1177,9 @@ def render_chart(block: Block, run: RunData) -> str:
     if kind in RETIRED_KINDS:
         raise ReportDataError(f"kind=\"{kind}\" is no longer offered: use {RETIRED_KINDS[kind]}")
     if kind in FIGURE_KINDS:
-        import importlib
-
-        try:
-            module = importlib.import_module(f"_report_fig_{kind}")
-        except ModuleNotFoundError as exc:
-            # Only the kind's own module missing means "not available"; a
-            # broken import inside it is a real error and is reported as one.
-            if exc.name != f"_report_fig_{kind}":
-                raise
-            raise ReportDataError(f"kind=\"{kind}\" is not available yet") from exc
-        return module.render(block, run)
+        # Each menu kind lives in its own module, imported by name when first
+        # drawn (the modules import this one, so not at the top).
+        return importlib.import_module(f"_report_fig_{kind}").render(block, run)
     if kind != "bars":
         menu = ", ".join(("bars",) + FIGURE_KINDS)
         raise ReportDataError(f"unknown chart kind '{kind}' (use one of: {menu})")
@@ -1268,15 +1261,6 @@ def render_round_chart(block: Block, run: RunData) -> str:
     rates = run.rates[measure]
     fmt = measure_fmt(run, measure)
 
-    def kind(cid: str) -> str:
-        """Marker style: control, pass, fail, nocheck, or norecord (no verdict, so no claim either way)."""
-        if not is_edit(run.conditions[cid]):
-            return "control"
-        verdict = run.verdicts.get(cid)
-        if verdict is None:
-            return "norecord"
-        return {"passed": "pass", "failed": "fail"}.get(verdict.check, "nocheck")
-
     # --- one group per round: the comparator first, other unmodified draws, then edits
     def round_groups(model: str | None) -> list[dict]:
         """The chart's groups for one model's cells (every condition in a single-model run)."""
@@ -1304,7 +1288,7 @@ def render_round_chart(block: Block, run: RunData) -> str:
             groups.append({
                 "label": round_label(rnd.index),
                 # Each row carries its 95% interval, drawn as a whisker.
-                "rows": [(cond_label(run, c), rates[c].value, kind(c), *(fmt.clip(v) for v in rates[c].ci95)) for c in order],
+                "rows": [(cond_label(run, c), rates[c].value, role_of(run, c), *(fmt.clip(v) for v in rates[c].ci95)) for c in order],
                 "abouts": {i: a for i, c in enumerate(order) if (a := cond_about(c))},
                 "control": 0 if own is not None and own.cid in have else None,
                 "stacks": [
@@ -1337,9 +1321,8 @@ def render_round_chart(block: Block, run: RunData) -> str:
     if not panels:
         raise ReportDataError(f"no rates for measure '{measure}'")
     svg = round_chart_svg(panels, alt, axis, fmt=fmt)
-    # The intervals live in the markers' hover tips, so the chart says how to see them.
-    has_iv = any(len(r) > 4 for _, groups, _ in panels for g in groups for r in g["rows"])
-    hint = '<p class="rc-hint">Hover over or tap a marker to see its 95% interval</p>' if has_iv else ""
+    # Every row's interval lives in its marker's hover tip, so the chart says how to see them.
+    hint = '<p class="rc-hint">Hover over or tap a marker to see its 95% interval</p>'
     return (
         f'<figure class="chart"><div class="rc-scroll">{svg}</div>{hint}'
         f"<figcaption>{html.escape(title)}</figcaption></figure>"

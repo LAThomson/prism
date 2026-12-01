@@ -23,9 +23,8 @@ from _report_data import ReportDataError
 from _report_data import Rate
 from _report_figkit import (
     FIG_W, LEGEND_ROW, RATE_FMT, ROLES, Key, Linear, MeasureFmt, cut, esc, figure, hit, hwhisker, legend,
-    label, marker, measure_fmt, nice_ticks, num, role_key, signed, text_w, tick_text, tipped, value_diff, x_axis,
+    label, marker, measure_fmt, nice_ticks, num, pct, role_key, signed, text_w, tick_text, tipped, value_diff, x_axis,
 )  # fmt: skip
-from _report_fig_lines import rate_text
 
 
 def diff_text(d: float) -> str:
@@ -336,7 +335,7 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
             parts.append(f'<text class="val" x="{num(vx)}" y="{num(cy - 7)}" text-anchor="middle">{vt}</text>')
         if fmt.is_rate:
             (k1, n1), (k0, n0) = r["edit"], r["base"]
-            pair = f"{rate_text(k1, n1)} vs {rate_text(k0, n0)}"
+            pair = f"{pct(100 * k1 / n1)} vs {pct(100 * k0 / n0)}"
         else:
             pair = f"{fmt.num(r['edit'].mean)} vs {fmt.num(r['base'].mean)}"
         unit = " ".join(t for t in (vt, fmt.unit_text()) if t)

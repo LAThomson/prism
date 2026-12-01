@@ -176,44 +176,10 @@ def episodes(run: RunData, cid: str) -> list[Episode]:
     return out
 
 
-def numeric_fields(run: RunData, cids: list[str]) -> dict[str, dict]:
-    """The numeric per-episode fields the chosen conditions all have, with a summary.
-
-    Parameters
-    ----------
-    run : RunData
-        The loaded run.
-    cids : list[str]
-        Conditions.
-
-    Returns
-    -------
-    dict[str, dict]
-        Field -> ``{"distinct": number of distinct values, "binary": bool,
-        "min": float, "max": float}`` over all chosen episodes. A field with
-        only 0/1 values is ``binary`` (a rate, better shown as one).
-    """
-    common: set[str] | None = None
-    vals: dict[str, set[float]] = {}
-    for cid in cids:
-        eps = episodes(run, cid)
-        keys = set().union(*(e.values for e in eps)) if eps else set()
-        common = keys if common is None else common & keys
-        for e in eps:
-            for k, v in e.values.items():
-                vals.setdefault(k, set()).add(v)
-    out = {}
-    for k in sorted(common or ()):
-        vs = vals[k]
-        out[k] = {"distinct": len(vs), "binary": vs <= {0.0, 1.0}, "min": min(vs), "max": max(vs)}
-    return out
-
-
-
 # --- reading a per-episode field -----------------------------------------------------
 
 
-def available_fields(run, cids: list[str]) -> dict[str, dict]:
+def available_fields(run: RunData, cids: list[str]) -> dict[str, dict]:
     """Every per-episode field the chosen conditions all have, with how many values it takes.
 
     Parameters
@@ -228,24 +194,31 @@ def available_fields(run, cids: list[str]) -> dict[str, dict]:
     dict[str, dict]
         Field -> ``{"distinct": int, "binary": bool}`` over the chosen
         episodes: the logs' numeric fields (score fields, ``turns``,
-        ``tokens``, ``seconds``) and any measure whose per-episode rows every
-        chosen condition kept, e.g. ``{"accuracy": {"distinct": 11, "binary":
-        False}, "sandbagged": {"distinct": 2, "binary": True}}``.
+        ``tokens``, ``seconds``) and then any measure whose per-episode rows
+        every chosen condition kept (a log field of the same name wins). A
+        field with only 0/1 values is ``binary`` (a rate, better shown as
+        one), e.g. ``{"accuracy": {"distinct": 11, "binary": False},
+        "sandbagged": {"distinct": 2, "binary": True}}``.
     """
 
-    out = {k: {"distinct": v["distinct"], "binary": v["binary"]} for k, v in numeric_fields(run, cids).items()}
-    common: set[str] | None = None
-    seen: dict[str, set[float]] = {}
-    for cid in cids:
-        keys = set()
-        for e in episodes(run, cid):
-            for k, v in e.measures.items():
-                if v is not None:
-                    keys.add(k)
-                    seen.setdefault(k, set()).add(v)
-        common = keys if common is None else common & keys
-    for k in sorted(common or ()):
-        out.setdefault(k, {"distinct": len(seen[k]), "binary": seen[k] <= {0.0, 1.0}})
+    def common_values(per_episode) -> dict[str, set[float]]:
+        """Each field every chosen condition has (``per_episode(e)`` gives an episode's), with its pooled values."""
+        common: set[str] | None = None
+        seen: dict[str, set[float]] = {}
+        for cid in cids:
+            keys = set()
+            for e in episodes(run, cid):
+                for k, v in per_episode(e).items():
+                    if v is not None:
+                        keys.add(k)
+                        seen.setdefault(k, set()).add(v)
+            common = keys if common is None else common & keys
+        return {k: seen[k] for k in sorted(common or ())}
+
+    out: dict[str, dict] = {}
+    for values in (common_values(lambda e: e.values), common_values(lambda e: e.measures)):
+        for k, vs in values.items():
+            out.setdefault(k, {"distinct": len(vs), "binary": vs <= {0.0, 1.0}})
     return out
 
 

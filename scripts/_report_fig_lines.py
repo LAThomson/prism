@@ -28,29 +28,6 @@ from _report_figkit import (
 from _report_svg import LEGEND_TIPS
 
 
-def rate_text(k: int, n: int) -> str:
-    """A rate as drawn, never rounded to 0% or 100% unless it is exactly that.
-
-    The kit's `pct` gives whole numbers from 10 up, so 199 of 200 would read
-    "100%", claiming every episode; this keeps one decimal there instead.
-
-    Parameters
-    ----------
-    k, n : int
-        Count and total (``n`` > 0).
-
-    Returns
-    -------
-    str
-        e.g. ``52%``, ``99.5%``, ``100%`` (only for ``k == n``).
-    """
-    p = 100 * k / n
-    s = pct(p)
-    if s in ("0%", "100%") and 0 < k < n:
-        return f"{p:.1f}%"
-    return s
-
-
 def _names(block, attr: str) -> list[str]:
     """A comma-separated list of the writer's names, trimmed (empty when absent).
 
@@ -346,7 +323,8 @@ def _point(cell: dict, fmt: MeasureFmt) -> tuple[float, float, float, str, str]:
     if "k" in cell:
         k, n = cell["k"], cell["n"]
         lo, hi = (100 * v for v in wilson(k, n))
-        text = rate_text(k, n)
+        # The kit's pct never rounds a rate short of the scale's ends to 0% or 100%.
+        text = pct(100 * k / n)
         return 100 * k / n, lo, hi, text, f"{text} ({k} of {n}; 95% interval {pct(lo, unit=False)}–{pct(hi)})"
     m = cell["mean"]
     lo, hi = (fmt.clip(v) for v in m.ci95)

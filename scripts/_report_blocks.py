@@ -1,15 +1,14 @@
 """Page source parsing and the block dispatch of the HTML report.
 
-The Reporter writes a page source: HTML prose with custom-element "data
+The Report Writer writes a page source: HTML prose with custom-element "data
 blocks" (section 5.3 of ``docs/superpowers/specs/2026-11-23-html-reports-design.md``,
-taught to the Writer by its contract). ``fill`` replaces each block with markup built from
-the run's data, so every figure, quote and final answer is exact. Writer prose
-outside the blocks passes through byte for byte. The renderers live in
-``_report_block_kit`` (shared pieces and display names), ``_report_text_blocks``
-and ``_report_claim_blocks``; this module parses the page, dispatches each
-block through ``RENDERERS`` and re-exports every name the rest of the
-codebase imports from here. A known block with no renderer is left in place
-untouched.
+taught to the Writer by its contract). ``fill`` replaces each block with
+markup built from the run's data, so every figure, quote and final answer is
+exact. Writer prose outside the blocks passes through byte for byte. The
+renderers live in ``_report_block_kit`` (shared pieces and display names),
+``_report_text_blocks`` and ``_report_claim_blocks``; this module parses the
+page, dispatches each block through ``RENDERERS`` (whose keys are the block
+names) and re-exports every name the rest of the codebase imports from here.
 """
 
 from __future__ import annotations
@@ -123,14 +122,28 @@ from _report_text_blocks import (  # noqa: F401 - re-exported names
     render_v,
 )
 
-# The blocks of spec 5.3, plus the named-value block ``v`` and the page's
-# display names ``labels`` (whose entries are ``<l>`` elements).
-BLOCK_TAGS = frozenset(
-    {
-        "v", "run-facts", "claim", "edit-text", "excerpt", "env-quote", "rate-plot", "rate-grid", "round-chart",
-        "rounds", "edits-table", "cost-table", "chart", "proposed-edit", "predict-plot", "labels",
-    }
-)  # fmt: skip
+# Each block's renderer, by tag: the blocks of the spec's section 5.3, plus the
+# named-value block ``v`` and the page's display names ``labels`` (whose
+# entries are ``<l>`` elements).
+RENDERERS: dict[str, Callable[[Block, RunData], str]] = {
+    "round-chart": render_round_chart,
+    "claim": render_claim,
+    "rate-plot": render_rate_plot,
+    "predict-plot": render_predict_plot,
+    "rate-grid": render_rate_grid,
+    "rounds": render_rounds,
+    "chart": render_chart,
+    "edits-table": render_edits_table,
+    "v": render_v,
+    "run-facts": render_run_facts,
+    "edit-text": render_edit_text,
+    "env-quote": render_env_quote,
+    "excerpt": render_excerpt,
+    "proposed-edit": render_proposed_edit,
+    "cost-table": render_cost_table,
+    "labels": render_labels,
+}
+BLOCK_TAGS = frozenset(RENDERERS)
 
 # Blocks that never carry content: `<v k="noise">` needs no closing tag.
 _VOID_BLOCKS = frozenset({"v"})
@@ -266,28 +279,6 @@ def _scan(source: str) -> tuple[list[tuple[int, int, Block]], list[str]]:
     return scanner.spans, errors
 
 
-
-# Later tasks add their tags here.
-RENDERERS: dict[str, Callable[[Block, RunData], str]] = {
-    "round-chart": render_round_chart,
-    "claim": render_claim,
-    "rate-plot": render_rate_plot,
-    "predict-plot": render_predict_plot,
-    "rate-grid": render_rate_grid,
-    "rounds": render_rounds,
-    "chart": render_chart,
-    "edits-table": render_edits_table,
-    "v": render_v,
-    "run-facts": render_run_facts,
-    "edit-text": render_edit_text,
-    "env-quote": render_env_quote,
-    "excerpt": render_excerpt,
-    "proposed-edit": render_proposed_edit,
-    "cost-table": render_cost_table,
-    "labels": render_labels,
-}
-
-
 # --- filling ----------------------------------------------------------------
 
 
@@ -305,8 +296,8 @@ def fill(source: str, run: RunData) -> FillResult:
     -------
     FillResult
         The page html and the errors found. A block that fails is replaced by
-        a visible ``block-error`` marker. Blocks without a renderer yet pass
-        through unchanged. Writer prose outside blocks is copied byte for byte.
+        a visible ``block-error`` marker. Writer prose outside blocks is
+        copied byte for byte.
     """
     spans, errors = _scan(source)
     outer = _kit._CTX
@@ -323,12 +314,8 @@ def fill(source: str, run: RunData) -> FillResult:
     for start, end, block in spans:
         out.append(source[pos:start])
         pos = end
-        render = RENDERERS.get(block.tag)
-        if render is None:
-            out.append(source[start:end])
-            continue
         try:
-            out.append(render(block, run))
+            out.append(RENDERERS[block.tag](block, run))
         except ReportDataError as e:
             msg = f"line {block.line}: <{block.tag}>: {e}"
             errors.append(msg)
