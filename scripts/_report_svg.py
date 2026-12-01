@@ -359,7 +359,6 @@ def _rc_short(name: str) -> str:
     return name if len(name) <= _RC_LABEL_CHARS else name[: _RC_LABEL_CHARS - 1].rstrip() + "…"
 
 
-
 def legend_key(tip: str, inner: str) -> str:
     """Wrap one legend key so it explains itself on hover or keyboard focus.
 

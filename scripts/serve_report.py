@@ -371,7 +371,17 @@ class _HubHandler(BaseHTTPRequestHandler):
     inspect_port = 0  # set on the server's handler class at start
 
     def _route(self) -> tuple[int, bytes, str, dict[str, str]]:
-        """Resolve the request to (status, body, content type, extra headers)."""
+        """Resolve the request to what the server sends back.
+
+        Only the index, each listed run's page, its ``FINDINGS-REPORT.md``
+        and its on-the-fly server record are served; everything else is 404.
+
+        Returns
+        -------
+        tuple[int, bytes, str, dict[str, str]]
+            (status, body, content type, extra headers), e.g. a 301 with a
+            ``Location`` header for ``/<run>`` without its slash.
+        """
         path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
         reg = read_registry()
         if path == "/":
@@ -386,9 +396,8 @@ class _HubHandler(BaseHTTPRequestHandler):
             return 301, b"", "text/plain; charset=utf-8", {"Location": f"/{urllib.parse.quote(slug)}/"}
         if rest == "" and (inv_path / "REPORT.html").is_file():
             # The back link starts hidden (opened as a file, "../" leads
-            # nowhere) and the page's script reveals it once the hub's record
-            # arrives, a second after the rest. Served here, it is shown from
-            # the start instead.
+            # nowhere); served here, under the list it leads back to, it is
+            # shown. This is the only place it is revealed.
             page = (inv_path / "REPORT.html").read_bytes().replace(HIDDEN_BACK_LINK, SHOWN_BACK_LINK, 1)
             return 200, page, "text/html; charset=utf-8", {}
         if rest == RECORD_PATH:
@@ -401,6 +410,17 @@ class _HubHandler(BaseHTTPRequestHandler):
         return 404, b"Not found", "text/plain; charset=utf-8", {}
 
     def _respond(self, with_body: bool) -> None:
+        """Send the routed response, never cached by the browser.
+
+        Parameters
+        ----------
+        with_body : bool
+            False for a HEAD request: headers only.
+
+        Returns
+        -------
+        None
+        """
         status, body, ctype, headers = self._route()
         self.send_response(status)
         self.send_header("Content-Type", ctype)
@@ -531,7 +551,15 @@ def _wait_for_port(port: int, timeout: float = 30.0) -> bool:
 
 
 def _read_record() -> dict[str, Any] | None:
-    """The recorded hub servers, or None when absent or unreadable."""
+    """The recorded hub servers.
+
+    Returns
+    -------
+    dict or None
+        ``hub.json``'s record (``pids``, ``pid_starts``, ``page_port``,
+        ``inspect_port``), or None when it is absent, unreadable or not an
+        object.
+    """
     try:
         rec = json.loads((hub_dir() / "hub.json").read_text())
     except (OSError, ValueError):
@@ -540,7 +568,20 @@ def _read_record() -> dict[str, Any] | None:
 
 
 def _record_live(rec: dict[str, Any]) -> bool:
-    """Whether both recorded processes are the originals and both ports answer."""
+    """Whether the recorded hub can be reused.
+
+    Parameters
+    ----------
+    rec : dict
+        A ``hub.json`` record.
+
+    Returns
+    -------
+    bool
+        True when both recorded processes are still the originals (pid and
+        start time) and both ports answer; False otherwise, a malformed
+        record included.
+    """
     try:
         pids, starts = rec["pids"], rec.get("pid_starts") or [None, None]
         ports = (rec["page_port"], rec["inspect_port"])
@@ -564,6 +605,10 @@ def _kill_recorded(rec: dict[str, Any]) -> None:
     ----------
     rec : dict
         A ``hub.json`` record.
+
+    Returns
+    -------
+    None
     """
     starts = rec.get("pid_starts") or [None] * len(rec.get("pids", []))
     for pid, start in zip(rec.get("pids", []), starts):
@@ -601,7 +646,19 @@ def _spawn(cmd: list[str], log: Path) -> subprocess.Popen:
 
 
 def _urls(page_port: int, inspect_port: int) -> dict[str, str]:
-    """The hub's links ("localhost" so forwarded ports work)."""
+    """The hub's links, on "localhost" so forwarded ports work.
+
+    Parameters
+    ----------
+    page_port, inspect_port : int
+        The page server's and the Inspect viewer's ports.
+
+    Returns
+    -------
+    dict[str, str]
+        ``hub_url`` and ``inspect_url``, e.g. ``{"hub_url":
+        "http://localhost:8765/", "inspect_url": "http://localhost:7575"}``.
+    """
     return {"hub_url": f"http://localhost:{page_port}/", "inspect_url": f"http://localhost:{inspect_port}"}
 
 

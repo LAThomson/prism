@@ -360,7 +360,19 @@ class RunData:
     measure_info: dict[str, MeasureInfo] = field(default_factory=dict)  # measure -> kind, unit, bounds; a measure missing here is a rate
 
     def info(self, measure: str) -> MeasureInfo:
-        """The measure's kind and units (a rate unless its file said otherwise)."""
+        """The measure's kind and units.
+
+        Parameters
+        ----------
+        measure : str
+            Measure key (no ``@model`` suffix).
+
+        Returns
+        -------
+        MeasureInfo
+            From its rates or scores file; a plain rate when the file gave
+            nothing or the measure is unknown.
+        """
         return self.measure_info.get(measure, MeasureInfo())
 
 
@@ -681,7 +693,28 @@ class _MeasureFiles:
 
     @staticmethod
     def _info(path: Path, measure: str, body: dict) -> MeasureInfo:
-        """A measure's kind, unit and bounds from its entry."""
+        """A measure's kind, unit and bounds from its entry.
+
+        Parameters
+        ----------
+        path : Path
+            The rates or scores file, named in errors.
+        measure : str
+            The measure's key.
+        body : dict
+            Its entry in the file's ``measures``.
+
+        Returns
+        -------
+        MeasureInfo
+            ``kind`` (``rate`` unless the entry says ``mean``), ``unit`` and
+            ``bounds`` (a ``(floor, ceiling)`` pair, or None).
+
+        Raises
+        ------
+        ReportDataError
+            On an unknown kind, or bounds that are not two increasing numbers.
+        """
         kind = body.get("kind", "rate")
         if kind not in ("rate", "mean"):
             raise ReportDataError(f"{path.name}: measure '{measure}' has kind {kind!r}, not 'rate' or 'mean'")
@@ -698,8 +731,33 @@ class _MeasureFiles:
 
     @staticmethod
     def _value(path: Path, measure: str, label: str, raw: dict, kind: str) -> Rate | Mean:
-        """One condition's count or average."""
-        what = "average" if kind == "mean" else "rate"
+        """One condition's count or average.
+
+        Parameters
+        ----------
+        path : Path
+            The rates or scores file, named in errors.
+        measure : str
+            The measure's key.
+        label : str
+            The condition's label in the file (opaque, or a real id).
+        raw : dict
+            Its entry: ``{"k", "n"}`` for a rate, ``{"mean", "sd", "n"}`` for
+            an average.
+        kind : str
+            ``rate`` or ``mean``.
+
+        Returns
+        -------
+        Rate or Mean
+            The parsed value.
+
+        Raises
+        ------
+        ReportDataError
+            On a missing key or a value that is not a number (or whole count).
+        """
+        what ="average" if kind == "mean" else "rate"
         try:
             if kind == "mean":
                 return Mean(float(raw["mean"]), float(raw["sd"]), int(raw["n"]))
@@ -712,7 +770,18 @@ class _MeasureFiles:
 
 
 def _show(v: Rate | Mean) -> str:
-    """A count or average as a message shows it: ``3/10`` or ``0.37 ± 0.05 (n 20)``."""
+    """A count or average as an error message shows it.
+
+    Parameters
+    ----------
+    v : Rate or Mean
+        The value.
+
+    Returns
+    -------
+    str
+        ``3/10`` for a rate, ``0.37 ± 0.05 (n 20)`` for an average.
+    """
     return f"{v.k}/{v.n}" if isinstance(v, Rate) else f"{v.mean:g} ± {v.sd:g} (n {v.n})"
 
 

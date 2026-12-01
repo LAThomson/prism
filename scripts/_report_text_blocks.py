@@ -270,7 +270,6 @@ def _read_base_file(run: RunData, file: str) -> str:
     return path.read_text(errors="replace")
 
 
-
 # --- renderers --------------------------------------------------------------
 
 
@@ -869,4 +868,3 @@ def render_cost_table(block: Block, run: RunData) -> str:
     )
     rows += f"<tr><td>Total</td><td>${spend['total_cost_usd']:.2f}</td></tr>"
     return f'<table class="cost-table"><tbody>{rows}</tbody></table>'
-

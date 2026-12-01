@@ -56,7 +56,6 @@ class FillResult:
     warnings: list[str] = field(default_factory=list)
 
 
-
 # --- helpers shared by the renderers --------------------------------------
 
 
@@ -183,7 +182,6 @@ def _highlight(text: str, find: str) -> str:
     return f"{head}{html.escape(before)}<mark>{html.escape(find)}</mark>{html.escape(after)}{tail}"
 
 
-
 def _claim_measure() -> str | None:
     """The measure of the claim being filled, while its card's blocks fill.
 
@@ -252,7 +250,6 @@ def noise_for(run: RunData, measure: str | None, cid: str | None = None) -> floa
     if measure is None:
         return run.noise
     return run.noise_by_measure.get(f"{measure}{CELL_SEP}{model}" if model else measure)
-
 
 
 @dataclass
@@ -519,8 +516,6 @@ def _fill_nested(text: str, run: RunData, line: int) -> str:
             if err not in _CTX.errors:  # scan errors were already reported by the outer pass
                 _CTX.errors.append(err)
     return res.html
-
-
 
 
 @dataclass

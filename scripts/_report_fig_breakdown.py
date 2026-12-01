@@ -359,7 +359,6 @@ def _inside(share: float) -> str:
     return f"{s}%"
 
 
-
 def breakdown_svg(rows: list[dict], cats: list[dict], title: str, lead: str) -> str:
     """Draw the breakdown.
 

@@ -84,6 +84,7 @@ def _arrow_text(fmt: MeasureFmt, control: Rate | Mean, edited: Rate | Mean) -> s
         return f"{control.pct:.1f}% → {edited.pct:.1f}%"
     return f"{fmt.num(control.mean)} → {fmt.num(edited.mean)}"
 
+
 def _record_figures(run: RunData, cid: str) -> _Figures | None:
     """Figures from the run's records: verdict file plus rates file.
 
@@ -1348,5 +1349,3 @@ def render_round_chart(block: Block, run: RunData) -> str:
         f'<figure class="chart"><div class="rc-scroll">{svg}</div>{hint}'
         f"<figcaption>{html.escape(title)}</figcaption></figure>"
     )
-
-

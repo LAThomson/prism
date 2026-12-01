@@ -32,7 +32,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from _figure_geometry import _JS, problems  # noqa: E402
 
 
-
 class NoBrowser(Exception):
     """Playwright, or the browser it drives, cannot be started on this machine."""
 

@@ -141,7 +141,25 @@ def opening_view(source: str, filled: str) -> str:
 
 
 def _part_block(pid: str, label: str, reads: str, src: str) -> str:
-    """One part of the editor's view; its source is shown only where it differs from the text read."""
+    """One part of the editor's view; its source is shown only where it differs from the text read.
+
+    Parameters
+    ----------
+    pid : str
+        The part's id, e.g. ``"summary"`` or ``"setting-2"``.
+    label : str
+        What a reader calls it, e.g. ``"Summary"``.
+    reads : str
+        The part as a reader sees it (from the filled page), on one line.
+    src : str
+        The part's page source, which a rewrite must copy from.
+
+    Returns
+    -------
+    str
+        A ``#### <pid>`` markdown block: the text read, then the source in an
+        html fence when it differs (value blocks, markup).
+    """
     block = f"#### {pid}\n\n{label}. Reads as:\n\n{reads}"
     src = " ".join(src.split())
     if src != reads:
@@ -194,20 +212,64 @@ def parse_edits(reply: str) -> list[dict]:
 
 
 def _same_warnings(warnings: list[str]) -> set[str]:
-    """Warnings with their figures blanked, so "the summary is 173 words" and
-    "the summary is 168 words" count as the same warning."""
+    """Warnings with their figures blanked, for telling whether a page gained one.
+
+    Parameters
+    ----------
+    warnings : list[str]
+        A checked page's warnings.
+
+    Returns
+    -------
+    set[str]
+        Each warning with every number made ``#``, so "the summary is 173
+        words" and "the summary is 168 words" count as the same warning.
+    """
     return {re.sub(r"\d+", "#", w) for w in warnings}
 
 
 def _find(text: str, old: str) -> list[re.Match]:
-    """Where ``old`` occurs in ``text``, any run of whitespace matching any other
-    (the editor sees each source with its line breaks collapsed)."""
+    """Where ``old`` occurs in ``text``, any run of whitespace matching any other.
+
+    The editor sees each source with its line breaks collapsed, so its ``old``
+    may join lines the source breaks.
+
+    Parameters
+    ----------
+    text : str
+        A part's page source.
+    old : str
+        The text an edit replaces.
+
+    Returns
+    -------
+    list[re.Match]
+        Every match, in order; empty when ``old`` is blank or absent.
+    """
     pattern = r"\s+".join(re.escape(w) for w in old.split())
     return list(re.finditer(pattern, text)) if pattern else []
 
 
 def _refusal(source: str, edit: dict, parts: dict[str, Part]) -> str | None:
-    """Why an edit cannot be applied as written, or None if it can."""
+    """Why an edit cannot be applied as written, or None if it can.
+
+    Parameters
+    ----------
+    source : str
+        The page source.
+    edit : dict
+        One edit from ``parse_edits``.
+    parts : dict[str, Part]
+        The opening's parts by id (``opening_parts``).
+
+    Returns
+    -------
+    str or None
+        The reason, e.g. "new adds or changes a value block": an unknown
+        part, an ``old`` not found exactly once in it, a changed value block,
+        added markup beyond ``_ADDABLE_TAGS``, or more than
+        ``_MAX_ADDED_WORDS`` extra words.
+    """
     part = parts.get(edit["part"])
     if part is None:
         return f"no part called '{edit['part']}' in the opening"
@@ -231,6 +293,13 @@ def _refusal(source: str, edit: dict, parts: dict[str, Part]) -> str | None:
 def _apply_one(source: str, edit: dict) -> tuple[str | None, str | None]:
     """One rewrite applied to the source, without checking the page.
 
+    Parameters
+    ----------
+    source : str
+        The page source.
+    edit : dict
+        One edit from ``parse_edits``.
+
     Returns
     -------
     tuple[str | None, str | None]
@@ -251,7 +320,21 @@ def _apply_one(source: str, edit: dict) -> tuple[str | None, str | None]:
 
 
 def _verdict(result: FillResult, before: FillResult) -> str | None:
-    """Why a checked page is worse than the one before it, or None if it is not."""
+    """Why a checked page is worse than the one before it, or None if it is not.
+
+    Parameters
+    ----------
+    result : FillResult
+        The edited page, filled and checked.
+    before : FillResult
+        The page it would replace.
+
+    Returns
+    -------
+    str or None
+        Its first error, or the first warning it gained (figures aside, see
+        ``_same_warnings``); None when it has neither.
+    """
     if result.errors:
         return f"the page would fail a check: {result.errors[0]}"
     gained = _same_warnings(result.warnings) - _same_warnings(before.warnings)
@@ -315,5 +398,18 @@ def apply_edits(
 
 
 def _recorded(edit: dict, why_not: str | None) -> dict:
-    """An edit as the build log keeps it: kept, or dropped and why."""
+    """An edit as the build log keeps it: kept, or dropped and why.
+
+    Parameters
+    ----------
+    edit : dict
+        One edit from ``parse_edits``.
+    why_not : str or None
+        Why it was dropped, or None if kept.
+
+    Returns
+    -------
+    dict
+        The edit plus ``kept`` and, when dropped, ``dropped_because``.
+    """
     return {**edit, "kept": why_not is None, **({"dropped_because": why_not} if why_not else {})}

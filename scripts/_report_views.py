@@ -34,6 +34,7 @@ DIFF_MAX_LINES = 80
 
 # --- the setting -----------------------------------------------------------------
 
+
 def _edit_diff(before: Path, after: Path) -> list[str]:
     """Unified diff lines from one environment folder to another.
 
@@ -105,8 +106,9 @@ def setting_view(run: RunData) -> str:
 class _TextView(HTMLParser):
     """Collect a page's visible text, one block per line.
 
-    Headings become ``#`` lines, list items ``-`` lines, folds a ``[fold: ...]``
-    line, and each ``<svg>`` one ``[figure: alt]`` line in place of its marks.
+    Headings become ``#`` lines, list items ``-`` lines, a fold's summary a
+    ``[fold] ...`` line, and each ``<svg>`` one ``[figure: alt]`` line in
+    place of its marks. Feed it the page, then read ``out``.
     """
 
     _BLOCK = {"p", "div", "section", "article", "li", "tr", "h1", "h2", "h3", "h4", "figure", "figcaption",
@@ -114,19 +116,44 @@ class _TextView(HTMLParser):
     _SKIP = {"style", "script", "noscript", "template"}
 
     def __init__(self) -> None:
+        """Start with no lines; entities are decoded as the text is read."""
         super().__init__(convert_charrefs=True)
-        self.out: list[str] = []
-        self.line: list[str] = []
+        self.out: list[str] = []  # finished lines
+        self.line: list[str] = []  # pieces of the line being read
         self.skip = 0  # depth inside style/script
         self.svg = 0  # depth inside an svg
 
     def _flush(self, prefix: str = "") -> None:
+        """End the current line: keep it, whitespace collapsed, if it has any text.
+
+        Parameters
+        ----------
+        prefix : str
+            Put before the line's text.
+
+        Returns
+        -------
+        None
+        """
         text = re.sub(r"\s+", " ", "".join(self.line)).strip()
         if text:
             self.out.append(prefix + text)
         self.line = []
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
+        """Open a tag: start a line for a block, a figure line for an svg, a gap between cells and labels.
+
+        Parameters
+        ----------
+        tag : str
+            The tag name, lower case.
+        attrs : list
+            Its ``(name, value)`` attributes.
+
+        Returns
+        -------
+        None
+        """
         a = dict(attrs)
         if tag in self._SKIP:
             self.skip += 1
@@ -152,6 +179,17 @@ class _TextView(HTMLParser):
             self.line.append(" ")
 
     def handle_endtag(self, tag: str) -> None:
+        """Close a tag: leave a skipped or svg region, or end a block's line.
+
+        Parameters
+        ----------
+        tag : str
+            The tag name, lower case.
+
+        Returns
+        -------
+        None
+        """
         if tag in self._SKIP:
             self.skip = max(0, self.skip - 1)
         elif tag == "svg":
@@ -160,6 +198,17 @@ class _TextView(HTMLParser):
             self._flush()
 
     def handle_data(self, data: str) -> None:
+        """Add visible text to the current line (text inside an svg, style or script is dropped).
+
+        Parameters
+        ----------
+        data : str
+            Text between tags.
+
+        Returns
+        -------
+        None
+        """
         if not (self.svg or self.skip):
             self.line.append(data)
 
