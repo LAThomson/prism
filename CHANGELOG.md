@@ -48,6 +48,7 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 - When the eval repo's environment lacks the SDK a direct `anthropic/`, `openai/` or `google/` model needs, the runner adds it to that model's commands with `uv run --with`, at the version the repo's `uv.lock` names, and says so in the report's Additional Notes. The environment itself is never changed. An installed SDK is used as it is.
 - Automatic sizing's hard cap on samples in flight is raised from 40 to 80. On a 96-core server the cap was the only limit that bound (two per core allowed 192, memory over a thousand), and it guards against provider rate limits rather than the machine. Inspect retries rate-limited calls with backoff; if those retries slow runs down, the cap comes back down.
+- The Executor report gains a **Re-run episodes** section: each pair whose episodes crashed and were restarted from scratch by `--retry-on-error`, how many, and why (by error type). The finished episodes are survivors of those crashes, so the Summary also flags when one model was re-run at least three times as often as another. In a past run an environment bug restarted Gemini episodes about 1.4 times each against Luna's 0.2, and nobody could see it.
 
 ### Lead agent
 
