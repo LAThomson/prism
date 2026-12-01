@@ -22,6 +22,12 @@ from conftest import REPO_ROOT
 # install-time plumbing run from the scaffold checkout; never linked into a target.
 SCRIPTS = sorted(p.name for p in (REPO_ROOT / "scripts").glob("*.py") if not p.name.startswith("_"))
 
+# Linked into targets (other scripts import them) but deliberately given no
+# allow rule: the belief probe's one-shot command calls paid models outside
+# the Designer, whose tool is the probe's intended route, so a lead running it
+# should meet a permission prompt.
+NOT_FOR_LEADS = {"belief_probe.py"}
+
 
 def _gitignore_entries(install: str) -> str:
     """The body of install.sh's `GITIGNORE_ENTRIES=( … )` array."""
@@ -54,4 +60,7 @@ def test_script_is_wired_everywhere(script):
     assert f'"{rel}"' in _gitignore_entries(install), f"install.sh GITIGNORE_ENTRIES lacks {rel}"
     assert f'unlink_file "{rel}"' in uninstall, f"uninstall.sh does not unlink {rel}"
     rule = f"Bash({_documented_invocation(script)} *)"
+    if script in NOT_FOR_LEADS:
+        assert rule not in allow, f"{rule} is for the Designer's tool and by-hand checks, not for leads to run unprompted"
+        return
     assert rule in allow, f"settings.json lacks the documented form {rule}"
