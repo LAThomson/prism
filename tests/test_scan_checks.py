@@ -543,7 +543,10 @@ def test_a_frozen_check_refuses_another_scanner_or_a_wrong_file(tmp_path, logs):
     path.write_text(json.dumps({**base, "scanner": {"model": "anthropic/claude-sonnet-5-5"}, "checks": [{"id": "K1", "frozen": frozen}]}))
     assert any("was validated with scanner" in p for p in sc.load_spec(str(path))[1])
     path.write_text(json.dumps({**base, "checks": [{"id": "K2", "frozen": frozen}]}))
-    assert any("is not the frozen check K2" in p for p in sc.load_spec(str(path))[1])
+    problems = sc.load_spec(str(path))[1]
+    assert any("is not the frozen check K2" in p for p in problems)
+    # The refusal is the whole story: no follow-on complaint about the question it never got
+    assert not any("question is empty" in p for p in problems)
 
 
 def test_freeze_refuses_an_unknown_check_on_the_command_line(tmp_path, logs, capsys):
@@ -572,8 +575,11 @@ def test_inspect_models_run_end_to_end_and_unanswered_replies_count_as_errors(tm
     # mockllm's default reply has no ANSWER line
     assert summary["checks"]["K1"]["errors"] == {"no ANSWER line": 6}
     lines = [json.loads(l) for l in calls_file.read_text().splitlines()]
-    # mockllm is not Anthropic, so the lines take OpenAI's chat shape
-    assert len(lines) == 6 and all(l["source"] == "scan_checks" and "prompt_tokens" in l["usage"] for l in lines)
+    # The call logger is not loaded under pytest, so the runner writes the
+    # logger's own line shape; mockllm is not Anthropic, so usage takes
+    # OpenAI's chat shape
+    assert len(lines) == 6
+    assert all(set(l) == {"t", "host", "model", "usage"} and "prompt_tokens" in l["usage"] for l in lines)
 
 
 def test_call_log_lines_take_each_providers_shape_and_spend_prices_them(tmp_path, monkeypatch):

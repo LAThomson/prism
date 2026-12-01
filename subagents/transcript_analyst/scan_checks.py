@@ -169,7 +169,7 @@ Run from the target repo, with the provider SDKs Inspect needs, and without
 ``-I`` so the Analyst's call logger records each model call::
 
     uv run --with "inspect-scout>=0.4.0" --with "starlette>=0.47" --with anthropic --with openai \\
-        python subagents/transcript_analyst/scan_checks.py run <checks.json> --out <dir> [--only K1,K2] [--limit N] [--no-validate]
+        python subagents/transcript_analyst/scan_checks.py run <checks.json> --out <dir> [--only K1,K2] [--limit N]
     ... scan_checks.py show <checks.json> <key> [--check K1] [--out <dir>]
     ... scan_checks.py summary <checks.json> --out <dir>
     ... scan_checks.py freeze <checks.json> K3 [K4 ...] --out-dir <dir>
@@ -336,9 +336,10 @@ def load_spec(path: str) -> tuple[dict[str, Any], list[str]]:
             problems.append(f"each check needs a unique id (got {cid!r})")
         seen.add(cid)
         c.setdefault("aggregate", "any")
-        if c.get("frozen"):
-            problems += _apply_frozen(c, spec, base)
-        if not str(c.get("question", "")).strip():
+        frozen_problems = _apply_frozen(c, spec, base) if c.get("frozen") else []
+        problems += frozen_problems
+        # A frozen check refused above never got its question; its own problem says why
+        if not frozen_problems and not str(c.get("question", "")).strip():
             problems.append(f"{cid}: question is empty")
         c.setdefault("view", spec["view"])
         problems += _view_problems(c["view"], base, cid)
@@ -570,7 +571,22 @@ def _aggregate_problems(check: dict[str, Any]) -> list[str]:
 
 
 def _view_problems(view: str, base: str, cid: str) -> list[str]:
-    """Problems with one check's view, e.g. an unknown name or a missing file."""
+    """Problems with one check's view, e.g. an unknown name or a missing file.
+
+    Parameters
+    ----------
+    view : str
+        The check's view: a built-in name or ``python:<file.py>:<function>``.
+    base : str
+        The check file's folder, against which a relative view file resolves.
+    cid : str
+        The check's id, to name it in the problem.
+
+    Returns
+    -------
+    list[str]
+        Problems (empty when usable), e.g. ``["K2: view file /x/v.py does not exist"]``.
+    """
     if view in BUILT_IN_VIEWS:
         return []
     if view.startswith("python:") and view.count(":") >= 2:
@@ -609,6 +625,20 @@ def _sample_fingerprint(check: dict[str, Any], scanner_fp: str) -> str:
     sample; a whole-episode check keeps the plain scanner fingerprint. A share
     check's sample is of turns, not episodes, so switching ``aggregate``
     redraws it too; its cutoff does not, since turns' answers never depend on it.
+
+    Parameters
+    ----------
+    check : dict
+        A loaded check.
+    scanner_fp : str
+        The check's scanner fingerprint (``fingerprint``).
+
+    Returns
+    -------
+    str
+        The fingerprint stored with the drawn sample, e.g. ``"3f9a0c12d4e5"``
+        for a whole-episode check, ``"3f9a0c12d4e5:7b21c0aa"`` for a windowed
+        one, with ``":turns"`` added for a share check.
     """
     if check.get("_windows") is None:
         return scanner_fp
@@ -656,7 +686,22 @@ def units(check: dict[str, Any], ep: Episode) -> list[dict[str, Any] | None]:
 
 
 def unit_text(check: dict[str, Any], ep: Episode, window: dict[str, Any] | None) -> str:
-    """The text a check's models read for one unit."""
+    """The text a check's models read for one unit.
+
+    Parameters
+    ----------
+    check : dict
+        A loaded check (its view picks the rendering).
+    ep : Episode
+        The episode, rendered by ``load_episodes``.
+    window : dict | None
+        One of the episode's windows (``units``), or None for the whole episode.
+
+    Returns
+    -------
+    str
+        The episode's text in the check's view, or that window's slice of it.
+    """
     if window is None:
         return ep.texts[check["view"]]
     return ep.slices[(check["view"], *window["messages"])]
@@ -853,6 +898,22 @@ def _log_call(output: Any, provider: str) -> None:
 
     Python started with ``-I`` skips the logger, which once left whole runs'
     scans unpriced; this writes the same line from Inspect's own usage count.
+
+    Parameters
+    ----------
+    output : inspect_ai.model.ModelOutput
+        The call's output, whose ``usage`` and ``model`` are read.
+    provider : str
+        The model string's first segment, e.g. ``"anthropic"``, which picks
+        the host and the usage shape spend.py expects.
+
+    Returns
+    -------
+    None
+        Appends one line to the file ``PRISM_MODEL_CALLS_FILE`` names, e.g.
+        ``{"t": "...", "host": "api.anthropic.com", "model": "claude-haiku-5-5",
+        "usage": {"input_tokens": 812, ...}}``; does nothing when that is
+        unset, the output has no usage, or the logger already records calls.
     """
     path = os.environ.get(CALLS_FILE_ENV)
     usage = getattr(output, "usage", None)
@@ -876,7 +937,6 @@ def _log_call(output: Any, provider: str) -> None:
         "host": hosts.get(provider, provider),
         "model": output.model,
         "usage": shaped,
-        "source": "scan_checks",
     }
     try:
         with open(path, "a") as f:
@@ -921,7 +981,21 @@ async def ask(model: Any, provider: str, question: str, text: str) -> dict[str, 
 
 
 def read_rows(out_dir: str) -> list[dict[str, Any]]:
-    """Every row written so far, oldest first."""
+    """Every row written so far, oldest first.
+
+    Parameters
+    ----------
+    out_dir : str
+        The run's output folder.
+
+    Returns
+    -------
+    list[dict]
+        The rows of ``rows.jsonl``, each ``{"check", "role", "key",
+        "condition", "model", "fingerprint", "answer", "explanation",
+        "error"}`` plus ``window`` and ``turns`` for a windowed unit; empty
+        before the first run.
+    """
     path = os.path.join(out_dir, "rows.jsonl")
     if not os.path.exists(path):
         return []
@@ -944,7 +1018,29 @@ def unit_id(key: str, window: dict[str, Any] | list[int] | None) -> str:
 
 
 def latest(rows: list[dict[str, Any]], check: dict[str, Any], role: str, fp: str) -> dict[str, dict[str, Any]]:
-    """The newest row per unit (episode, or episode window) for one check, role and fingerprint."""
+    """The newest row per unit (episode, or episode window) for one check, role and fingerprint.
+
+    Rows are only ever appended, so a later row for the same unit (a retry
+    of a failed call) replaces an earlier one, and rows written under an old
+    fingerprint (a changed question, view or model) are ignored.
+
+    Parameters
+    ----------
+    rows : list[dict]
+        Every row on disk, oldest first (``read_rows``).
+    check : dict
+        A loaded check.
+    role : str
+        ``"scanner"`` or ``"validator"``.
+    fp : str
+        The fingerprint for that role.
+
+    Returns
+    -------
+    dict
+        Unit id (``unit_id``, e.g. ``"cond_a/s3/1"`` or ``"cond_a/s3/1@4-9"``)
+        to its newest row.
+    """
     out: dict[str, dict[str, Any]] = {}
     for r in rows:
         if r["check"] == check["id"] and r["role"] == role and r["fingerprint"] == fp:
@@ -959,6 +1055,8 @@ def episode_answers(rows: list[dict[str, Any]], check: dict[str, Any], role: str
     negative when every one says no, and otherwise an error naming the first
     failed or missing window's problem. Only windows in the check's windows
     file count, so answers for a window the file no longer holds are ignored.
+    A share check (``aggregate: share``) combines them by share instead; see
+    ``share_answer``.
 
     Parameters
     ----------
@@ -970,9 +1068,6 @@ def episode_answers(rows: list[dict[str, Any]], check: dict[str, Any], role: str
         ``"scanner"`` or ``"validator"``.
     fp : str
         The fingerprint for that role.
-
-    A share check (``aggregate: share``) combines them by share instead; see
-    ``share_answer``.
 
     Returns
     -------
@@ -1178,7 +1273,20 @@ def draw_validation(
 
 
 def _model(cfg: dict[str, Any], max_connections: int) -> Any:
-    """An Inspect model for a scanner or validator config."""
+    """An Inspect model for a scanner or validator config.
+
+    Parameters
+    ----------
+    cfg : dict
+        The role's config: ``model`` and optional ``model_args``.
+    max_connections : int
+        Concurrent calls Inspect allows this model.
+
+    Returns
+    -------
+    inspect_ai.model.Model
+        The model, with bounded retries.
+    """
     from inspect_ai.model import GenerateConfig, get_model
 
     # Bounded retries: Inspect's default retries a rate limit indefinitely, and
@@ -1191,7 +1299,23 @@ Job = tuple[dict[str, Any], Episode, "dict[str, Any] | None"]  # (check, episode
 
 
 def _missing(check: dict[str, Any], ep: Episode, have: dict[str, dict[str, Any]]) -> list[Job]:
-    """The units of one episode a check still needs answered: never asked, or failed."""
+    """The units of one episode a check still needs answered: never asked, or failed.
+
+    Parameters
+    ----------
+    check : dict
+        A loaded check.
+    ep : Episode
+        The episode.
+    have : dict
+        The role's newest rows by unit id (``latest``).
+
+    Returns
+    -------
+    list[Job]
+        ``(check, episode, window)`` per unit to ask, window None for a
+        whole-episode check; empty when every unit has an answer.
+    """
     return [(check, ep, w) for w in units(check, ep)
             if unit_id(ep.key, w) not in have or have[unit_id(ep.key, w)].get("error") is not None]
 
@@ -1205,8 +1329,35 @@ async def _ask_all(
     out_dir: str,
     progress: Callable[[str], None],
 ) -> None:
-    """Ask one model every (check, episode, window) job concurrently, appending each row as it lands."""
-    sem = asyncio.Semaphore(spec["max_connections"])
+    """Ask one model every (check, episode, window) job concurrently, appending each row as it lands.
+
+    Each row is written the moment its answer arrives, so an interrupted run
+    keeps everything answered so far and the next run asks only the rest.
+
+    Parameters
+    ----------
+    jobs : list[Job]
+        ``(check, episode, window)`` units to ask (``_missing``).
+    role : str
+        ``"scanner"`` or ``"validator"``, recorded on each row.
+    cfg : dict
+        The role's config, for the row's model and fingerprint.
+    model : Any
+        The model to ask (anything with an async ``generate``).
+    spec : dict
+        The loaded check file, for ``max_connections`` and ``max_chars``.
+    out_dir : str
+        The run's output folder, holding ``rows.jsonl``.
+    progress : callable
+        Receives a line every 50 answers and at the end.
+
+    Returns
+    -------
+    None
+        The answers are in ``rows.jsonl``; a unit too long to send gets a
+        ``too_long`` error row without a call.
+    """
+    sem =asyncio.Semaphore(spec["max_connections"])
     provider = cfg["model"].split("/")[0]
     path = os.path.join(out_dir, "rows.jsonl")
     done = 0
@@ -1255,7 +1406,8 @@ def run(
     limit : int, optional
         Episodes per condition (a trial run). A trial never validates.
     validate : bool
-        False skips the validator for every check.
+        False skips the validator for every check (the tests use it; from
+        the command line, a check's own ``validate: false`` does this).
     model_factory : callable
         Builds a model from a role config and connection limit; tests pass a fake.
     progress : callable
@@ -1292,13 +1444,13 @@ def run(
             jobs += _missing(c, e, have)
     if jobs:
         asyncio.run(_ask_all(jobs, "scanner", spec["scanner"], scanner, spec, out_dir, progress))
+        rows = read_rows(out_dir)  # the scan's new rows
 
     # --- Validate: a fixed sample per check, drawn once and kept, then the validator on it.
     # The sample is of episodes, or of turns for a share check (whose measure is built from turns)
     if validate and not limit:
-        rows = read_rows(out_dir)
         sample_path = os.path.join(out_dir, "validation_sample.json")
-        samples = json.load(open(sample_path)) if os.path.exists(sample_path) else {}
+        samples = _read_samples(out_dir)
         jobs = []
         by_key = {e.key: e for e in episodes}
         for c in checks:
@@ -1331,15 +1483,37 @@ def run(
         if jobs:
             validator = model_factory(spec["validator"], spec["max_connections"])
             asyncio.run(_ask_all(jobs, "validator", spec["validator"], validator, spec, out_dir, progress))
+            rows = read_rows(out_dir)  # the validator's new rows
 
-    summary = summarise(spec, out_dir, left_out)
+    summary = summarise(spec, out_dir, left_out, rows)
     with open(os.path.join(out_dir, "summary.json"), "w") as f:
         json.dump(summary, f, indent=1)
-    write_shares(spec, out_dir)
+    write_shares(spec, out_dir, rows)
     return summary
 
 
-def write_shares(spec: dict[str, Any], out_dir: str) -> list[str]:
+def _read_samples(out_dir: str) -> dict[str, Any]:
+    """The validation samples drawn so far, by check.
+
+    Parameters
+    ----------
+    out_dir : str
+        The run's output folder.
+
+    Returns
+    -------
+    dict
+        ``validation_sample.json``'s content, check id to ``{"fingerprint",
+        "keys", "unit"}``; empty before any sample is drawn.
+    """
+    path = os.path.join(out_dir, "validation_sample.json")
+    if not os.path.exists(path):
+        return {}
+    with open(path) as f:
+        return json.load(f)
+
+
+def write_shares(spec: dict[str, Any], out_dir: str, rows: list[dict[str, Any]] | None = None) -> list[str]:
     """Write each share check's per-episode shares to ``shares_<check>.json`` in the out dir.
 
     Parameters
@@ -1348,6 +1522,8 @@ def write_shares(spec: dict[str, Any], out_dir: str) -> list[str]:
         A loaded check file.
     out_dir : str
         The run's output folder.
+    rows : list[dict], optional
+        Every row on disk, when the caller has just read them; read here otherwise.
 
     Returns
     -------
@@ -1358,7 +1534,7 @@ def write_shares(spec: dict[str, Any], out_dir: str) -> list[str]:
         "errored": 1, "answer": true}}`` (``answer`` is the cutoff measure,
         None where the episode has none yet).
     """
-    rows = read_rows(out_dir)
+    rows = read_rows(out_dir) if rows is None else rows
     written = []
     for c in spec["checks"]:
         if c.get("aggregate") != "share":
@@ -1389,7 +1565,9 @@ def _clean(x: Any) -> Any:
     return x
 
 
-def summarise(spec: dict[str, Any], out_dir: str, left_out: dict[str, Any] | None = None) -> dict[str, Any]:
+def summarise(
+    spec: dict[str, Any], out_dir: str, left_out: dict[str, Any] | None = None, rows: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
     """Per-check rates, validation metrics and disagreements from the rows on disk.
 
     Parameters
@@ -1400,6 +1578,8 @@ def summarise(spec: dict[str, Any], out_dir: str, left_out: dict[str, Any] | Non
         The run's output folder.
     left_out : dict, optional
         What ``load_episodes`` left out, recorded as is.
+    rows : list[dict], optional
+        Every row on disk, when the caller has just read them; read here otherwise.
 
     Returns
     -------
@@ -1413,9 +1593,8 @@ def summarise(spec: dict[str, Any], out_dir: str, left_out: dict[str, Any] | Non
         see ``_share_block``) and ``"turn_errors"``; its validation's
         ``unit`` is ``"turn"`` and its disagreements are turn unit ids.
     """
-    rows = read_rows(out_dir)
-    sample_path = os.path.join(out_dir, "validation_sample.json")
-    samples = json.load(open(sample_path)) if os.path.exists(sample_path) else {}
+    rows = read_rows(out_dir) if rows is None else rows
+    samples = _read_samples(out_dir)
     out: dict[str, Any] = {
         "scanner": spec["scanner"]["model"],
         "validator": spec["validator"]["model"],
@@ -1464,7 +1643,7 @@ def summarise(spec: dict[str, Any], out_dir: str, left_out: dict[str, Any] | Non
             truth_by_key = {k: vrows[k]["answer"] for k in keys if k in vrows and vrows[k]["answer"] is not None}
             labels = f"validator: {spec['validator']['model']}"
             if vrows:
-                errors["validator " + "errors"] += sum(1 for k in keys if k in vrows and vrows[k]["answer"] is None)
+                errors["validator errors"] += sum(1 for k in keys if k in vrows and vrows[k]["answer"] is None)
         else:
             truth_by_key = {}
             labels = None
@@ -1532,7 +1711,22 @@ def _share_block(scanned: Any) -> dict[str, dict[str, Any]]:
 
 
 def format_summary(summary: dict[str, Any], checks_path: str) -> str:
-    """The summary as a few lines per check, as in the module docstring."""
+    """The summary as a few lines per check, as in the module docstring.
+
+    Parameters
+    ----------
+    summary : dict
+        Output of ``summarise``.
+    checks_path : str
+        The check file's path, quoted in the ``show`` command for disagreements.
+
+    Returns
+    -------
+    str
+        Per check, a head line (answers, validation and verdict), a line per
+        condition, then any windows, errors and disagreements; then what the
+        logs left out. See the module docstring's example output.
+    """
     lines = []
     for cid, s in summary["checks"].items():
         n_scan = sum(r["n"] for r in s["rates"].values())
@@ -1663,7 +1857,6 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--out", required=True)
     r.add_argument("--only", default=None, help="comma-separated check ids")
     r.add_argument("--limit", type=int, default=None, help="episodes per condition, for a trial run")
-    r.add_argument("--no-validate", action="store_true")
     s = sub.add_parser("show")
     s.add_argument("checks")
     s.add_argument("key")
@@ -1706,7 +1899,7 @@ def main(argv: list[str] | None = None) -> int:
         summary = summarise(spec, args.out)
     else:
         only = args.only.split(",") if args.only else None
-        summary = run(spec, args.out, only=only, limit=args.limit, validate=not args.no_validate)
+        summary = run(spec, args.out, only=only, limit=args.limit)
     print(format_summary(summary, args.checks))
     print(f"summary: {os.path.join(args.out, 'summary.json')}")
     return 0
