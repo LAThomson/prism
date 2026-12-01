@@ -558,6 +558,14 @@ def test_every_documented_key_reaches_the_agent(role, key, tmp_path, monkeypatch
     if role == "analyst" and key == "rates_measures":
         # A forensic-only field: rejected without the mode switch
         data = {**data, "behaviour_spec": {"description": "b", "grader_dir": "/g"}}
+    if role == "analyst" and key == "pilot":
+        # A pilot needs checks to pilot, and its value is a boolean: the token
+        # is the pilot work order's opening it switches on
+        data = {**data, "construal_checks": ["c"]}
+        got = _capture(monkeypatch, module)
+        asyncio.run(run_fn(cwd=None, **{**data, "pilot": True}))
+        assert "construal-check pilot" in got["prompt"]
+        return
     value, token = _sentinel(key, tmp_path)
     if role == "report_writer" and key == "page_source_path":
         # Documented as sent with the reader's notes: the revision's draft.
