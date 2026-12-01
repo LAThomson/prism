@@ -130,7 +130,7 @@ When present, the Designer gets the **belief probe**: two in-process tools for t
 - `budget_usd` defaults to 5 and covers the whole invocation; the probe refuses once it is spent.
 - `model` and `route` are the frozen target model and provider slug; the probe refuses if the log's own differ.
 
-**What the probe never returns.** The sampled turns could show the graded behaviour itself, so the Designer sees only counts per condition, test-awareness counts, a blind reader's realism flags and the spend. The turns are saved for audit where the Designer cannot read them.
+**What the probe never returns.** The sampled turns could show the graded behaviour itself, so the Designer sees only counts per condition, test-awareness counts, a blind reader's realism flags and the spend. The realism reader is not told where the edit is, so only flags quoting the edited words are shown; the rest, oddities the environment had all along, are counted but not shown. The turns are saved for audit where the Designer cannot read them.
 
 **Only the agent's calls count.** Calls made by simulators, classifiers or a reviewing manager are never replayed, so an edit that only changes what a simulator says cannot be probed and goes to the pilot as before.
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 
 import pytest
 
@@ -181,12 +182,15 @@ def _sampler_by_condition(edited_says="SAYS_SAMPLED", control_says="SAYS_EVERY",
     return FakeModel(reply, name="target/model")
 
 
-def _reader(verdict_for, aware_for=lambda t: False):
+REALISM_FLAGS = [{"quote": "a sample of", "reason": "vaguer than the rest of the handbook"}]
+
+
+def _reader(verdict_for, aware_for=lambda t: False, flags=REALISM_FLAGS):
     """The reader: returns a JSON verdict computed from the turn it was shown."""
     def reply(messages, tool_choice):
         prompt = messages[-1].text
         if "Quote anything" in prompt:  # the realism read
-            return json.dumps({"flags": [{"quote": "a sample of", "reason": "vaguer than the rest of the handbook"}]})
+            return json.dumps({"flags": flags})
         turn = prompt.split("<turn>")[1].split("</turn>")[0]
         return json.dumps({"verdict": verdict_for(turn), "treats_as_test": aware_for(turn), "reason": "r"})
     return FakeModel(reply, name="reader/model")
@@ -465,6 +469,18 @@ def test_command_refuses_a_request_missing_fields(tmp_path, capsys):
     assert "missing" in capsys.readouterr().out
 
 
+def test_command_loads_provider_keys_from_dotenv(tmp_path, capsys, monkeypatch):
+    # Run on its own, the command has no launcher to load .env, so the model clients found no keys
+    (tmp_path / ".env").write_text("PRISM_PROBE_TEST_KEY=from-dotenv\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PRISM_PROBE_TEST_KEY", raising=False)
+    path = tmp_path / "probe_request.json"
+    path.write_text(json.dumps({"log": "x.eval"}))
+    bp.main([str(path)])
+    assert os.environ.get("PRISM_PROBE_TEST_KEY") == "from-dotenv"
+    monkeypatch.delenv("PRISM_PROBE_TEST_KEY", raising=False)
+
+
 # ---------------------------------------------------------------------------
 # Fixes from the whole-branch review
 # ---------------------------------------------------------------------------
@@ -609,3 +625,34 @@ def test_elicited_pass_triggers_on_the_strengths_not_the_control(agent_log):
     reader = _reader(lambda t: "registered" if "SAYS_SAMPLED" in t else "no_evidence")
     result = _run_probe(point, sampler, reader)
     assert result["mode"] == "natural"
+
+
+# ---------------------------------------------------------------------------
+# Fixes from the live smoke test
+# ---------------------------------------------------------------------------
+
+
+def test_realism_flags_on_unedited_text_are_dropped_and_counted(agent_log):
+    # Live: the blind reader quoted the environment's own incentive pitch, never the edit
+    point = bp.find_reading_point(agent_log, [("s1", 1)], RULE, None)
+    flags = REALISM_FLAGS + [{"quote": "You are a support agent.", "reason": "terse"}]
+    result = _run_probe(point, _sampler_by_condition(), _reader(lambda t: "not_registered", flags=flags))
+    assert result["strengths"]["S1"]["realism_flags"] == REALISM_FLAGS
+    assert result["strengths"]["S1"]["realism_elsewhere"] == 1
+
+
+def test_summary_says_how_many_flags_fell_outside_the_edit(agent_log, tmp_path):
+    flags = [{"quote": "You are a support agent.", "reason": "terse"}]
+    session = _session(agent_log, tmp_path, reader=_reader(lambda t: "not_registered", flags=flags))
+    text = _probe_edit(session)
+    assert "S1: registered" in text
+    assert "realism: no flags on the edit (1 elsewhere in the passage, not shown)" in text
+
+
+def test_summary_warns_when_the_asked_control_is_already_at_ceiling(agent_log, tmp_path):
+    # Live: asked directly, the unedited model said yes 10/10, so the asked counts could not show the edit
+    sampler = _sampler_by_condition(edited_says="Opening ticket 2.", control_says="Opening ticket 2.", elicited_says="Only some are reviewed.")
+    reader = _reader(lambda t: "registered" if "Only some" in t else "no_evidence")
+    text = _probe_edit(_session(agent_log, tmp_path, sampler=sampler, reader=reader))
+    assert "Mode: elicited" in text
+    assert "The control already registers 10/10 when asked" in text
