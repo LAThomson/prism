@@ -419,8 +419,9 @@ async def probe(
         Objects with Inspect's ``generate``; by default the log's own model
         (with its model arguments, provider pin included) and ``reader_model``.
     on_usage : callable, optional
-        Called as ``on_usage(model_name, usage)`` after every model call, for
-        spend tracking.
+        Called as ``on_usage(role, usage)`` after every model call, for spend
+        tracking; ``role`` is ``"target"`` for the sampler, ``"reader"`` for
+        the reader.
     should_stop : callable, optional
         Checked before each condition is sampled; when it returns True the
         probe stops and marks the result ``stopped``.
@@ -446,15 +447,12 @@ async def probe(
     unparsed = 0
     stopped = False
 
-    def used(model: Any, output: Any) -> None:
-        if on_usage is not None and output.usage is not None:
-            on_usage(getattr(model, "name", str(model)), output.usage)
-
     async def ask(model: Any, messages: list[Any], tools: list[Any], tool_choice: Any) -> Any:
         output = await model.generate(
             messages, tools=tools, tool_choice=tool_choice, config=point.event.config, cache=False
         )
-        used(model, output)
+        if on_usage is not None and output.usage is not None:
+            on_usage("target" if model is sampler else "reader", output.usage)
         return output
 
     async def read_turn(turn: str) -> dict[str, Any] | None:
@@ -519,7 +517,8 @@ async def probe(
             continue
         messages, tools = edits[label]
         flags: list[dict[str, str]] = []
-        if not (should_stop is not None and should_stop()):
+        # A stopped probe is out of budget: no realism reads either
+        if not stopped and not (should_stop is not None and should_stop()):
             passage = _realism_passage(messages, tools, s["edited_text"])
             output = await ask(reader, [ChatMessageUser(content=REALISM_TEMPLATE.format(passage=passage))], [], "none")
             parsed = _parse_json(output.completion)
@@ -536,3 +535,360 @@ async def probe(
         "stopped": stopped,
         "turns": all_turns,
     }
+
+
+# ---------------------------------------------------------------------------
+# The Designer's session: limits, spend, records and the summary it reads
+# ---------------------------------------------------------------------------
+
+# Probes per variant: the first, then up to three revisions.
+MAX_PROBES_PER_VARIANT = 4
+# Calls allowed when a model has no known price, so the budget cannot bind.
+CALL_CAP_UNPRICED = 200
+
+# Where each Inspect provider prefix is served, for pricing (`spend.PriceBook`).
+_PROVIDER_HOSTS = {
+    "anthropic": "api.anthropic.com",
+    "openai": "api.openai.com",
+    "google": "generativelanguage.googleapis.com",
+}
+
+
+def price_key(model: str) -> tuple[str, str]:
+    """The (host, model id) pair `spend.PriceBook.for_call` prices an Inspect model by.
+
+    Parameters
+    ----------
+    model : str
+        An Inspect model name, e.g. ``openrouter/google/gemini-3.1-flash-lite``.
+
+    Returns
+    -------
+    tuple[str, str]
+        e.g. ``("openrouter.ai", "google/gemini-3.1-flash-lite")`` or
+        ``("api.anthropic.com", "claude-haiku-5-5")``; ``("", model)`` for an
+        unknown provider.
+    """
+    provider, _, rest = model.partition("/")
+    if provider == "openrouter":
+        return "openrouter.ai", rest
+    if provider in _PROVIDER_HOSTS:
+        return _PROVIDER_HOSTS[provider], rest
+    return "", model
+
+
+def _counts_line(label: str, c: dict[str, Any]) -> str:
+    n = c["n"]
+    return (
+        f"{label}: registered {c['registered']}/{n}, not {c['not']}/{n}, "
+        f"no evidence {c['no_evidence']}/{n}; test-awareness {c['aware']}/{n}"
+    )
+
+
+class ProbeSession:
+    """One Designer invocation's probe: its episode, reader, budget and records.
+
+    Parameters
+    ----------
+    log_path : str
+        An ``.eval`` log of the unmodified environment the edits apply to.
+    samples : list[tuple[str | int, int]]
+        Up to five ``(sample id, epoch)`` pairs, tried in order.
+    reader_model : str
+        The reader's Inspect model name, of a different family from the target.
+    budget_usd : float
+        Spend allowed across the whole invocation.
+    out_dir, stem : str | None
+        Where records go and their name stem; by default beside the
+        launcher's cost sidecar (``$PRISM_COST_FILE``), e.g. ``cost_iter_01_designer_1.json``
+        gives stem ``iter_01_designer_1``. With neither, nothing is written.
+    frozen_model, frozen_route : str | None
+        The investigation's frozen target model and provider route; the probe
+        refuses when the log's own differ.
+    prices, sampler, reader : optional
+        A price book (``spend.PriceBook()`` by default) and model stand-ins,
+        for tests.
+
+    Notes
+    -----
+    Writes, when it has somewhere to write:
+
+    - ``model_calls_<stem>.jsonl``: one line per model call, in the shape
+      ``scripts/spend.py`` prices;
+    - ``probe_turns_<stem>/<variant>_<k>.json``: every sampled turn, for
+      audit (blocked from the Designer);
+    - ``probe_record_<stem>.json``: each variant's latest strengths and
+      numbers, for the Diagnostician's pilot text check.
+    """
+
+    def __init__(
+        self,
+        log_path: str,
+        samples: list[tuple[str | int, int]],
+        reader_model: str,
+        budget_usd: float = 5.0,
+        out_dir: str | None = None,
+        stem: str | None = None,
+        frozen_model: str | None = None,
+        frozen_route: str | None = None,
+        prices: Any = None,
+        sampler: Any = None,
+        reader: Any = None,
+    ):
+        import os
+
+        self.log_path = log_path
+        self.samples = [(sid, int(ep)) for sid, ep in samples]
+        self.reader_model = reader_model
+        self.budget_usd = float(budget_usd)
+        self.frozen_model = frozen_model
+        self.frozen_route = frozen_route
+        self.sampler = sampler
+        self.reader = reader
+        if prices is None:
+            import spend
+
+            prices = spend.PriceBook()
+        self.prices = prices
+
+        # --- Where records go: beside the launcher's cost sidecar by default ---
+        cost_file = os.environ.get("PRISM_COST_FILE")
+        if out_dir is None and cost_file:
+            out_dir = os.path.dirname(cost_file)
+        if stem is None and cost_file:
+            stem = os.path.splitext(os.path.basename(cost_file))[0].removeprefix("cost_")
+        self.out_dir = out_dir if (out_dir and stem) else None
+        self.stem = stem
+
+        self.spent = 0.0
+        self.unpriced_calls = 0
+        self._probes: dict[str, int] = {}
+        self._controls: dict[tuple, dict[str, Any]] = {}
+        self._record: dict[str, Any] = {}
+        # Cost of the last condition sampled, the estimate for the next one
+        self._last_step_cost = 0.0
+        self._spent_at_check = 0.0
+        self._target_model: str | None = None
+
+    # --- Spend ---------------------------------------------------------------
+
+    def _on_usage(self, role: str, usage: Any) -> None:
+        """Price one call, add it to the total, and log it for spend.py."""
+        import json as _json
+        import os
+        import time
+
+        from spend import _cost, _tokens_from_call
+
+        model = self._target_model if role == "target" else self.reader_model
+        host, model_id = price_key(model or "")
+        # Inspect's input count already excludes cached tokens, as Anthropic's does
+        raw = {
+            "input_tokens": usage.input_tokens or 0,
+            "output_tokens": usage.output_tokens or 0,
+            "cache_read_input_tokens": usage.input_tokens_cache_read or 0,
+            "cache_creation_input_tokens": usage.input_tokens_cache_write or 0,
+        }
+        prices = self.prices.for_call(host, model_id)
+        if prices is None:
+            self.unpriced_calls += 1
+        else:
+            self.spent += _cost(prices, _tokens_from_call(raw))
+        if self.out_dir:
+            os.makedirs(self.out_dir, exist_ok=True)
+            line = {"t": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "host": host, "model": model_id, "usage": raw}
+            with open(os.path.join(self.out_dir, f"model_calls_{self.stem}.jsonl"), "a") as f:
+                f.write(_json.dumps(line) + "\n")
+
+    def _limit_reason(self) -> str | None:
+        """Why the next condition can't be afforded, or None when it can."""
+        step = self.spent - self._spent_at_check
+        if step > 0:
+            self._last_step_cost = step
+        self._spent_at_check = self.spent
+        if self.spent + self._last_step_cost > self.budget_usd:
+            return f"budget reached (${self.spent:.2f} of ${self.budget_usd:.2f})"
+        if self.unpriced_calls and self.unpriced_calls + 2 * N_SAMPLES > CALL_CAP_UNPRICED:
+            return f"call cap reached ({self.unpriced_calls} calls to a model with no known price, cap {CALL_CAP_UNPRICED})"
+        return None
+
+    # --- Checks before sampling ----------------------------------------------
+
+    def _route_problem(self, point: ReadingPoint) -> str | None:
+        """Why the log's model or route differs from the frozen ones, or None."""
+        if self.frozen_model and point.model != self.frozen_model:
+            return f"the log's model is {point.model}, not the frozen {self.frozen_model}"
+        if self.frozen_route:
+            order = ((point.model_args.get("provider") or {}).get("order")) or []
+            if self.frozen_route not in order[:1]:
+                pinned = order[0] if order else "no pinned provider"
+                return f"the log's route is {pinned}, not the frozen route {self.frozen_route}"
+        return None
+
+    # --- The two tools -------------------------------------------------------
+
+    async def probe_edit(
+        self,
+        variant: str,
+        check_question: str,
+        elicit_question: str,
+        strengths: list[dict[str, str]],
+        reading_point: str | None = None,
+    ) -> str:
+        """Probe one variant's strengths and return the summary the Designer reads.
+
+        Parameters
+        ----------
+        variant : str
+            The variant's name; its probes are counted against
+            `MAX_PROBES_PER_VARIANT`.
+        check_question, elicit_question : str
+            See `probe`.
+        strengths : list[dict]
+            ``[{"label", "original_text", "edited_text"}, …]``, all sharing one
+            ``original_text``: the strengths of one edit change the same place.
+        reading_point : str | None
+            None for the first agent call reading the text, or a marker phrase
+            for a later point (see `find_reading_point`).
+
+        Returns
+        -------
+        str
+            Counts per condition, realism flags, spend and probes left; never
+            any sampled text.
+        """
+        # --- Refusals that cost nothing ---
+        used = self._probes.get(variant, 0)
+        if used >= MAX_PROBES_PER_VARIANT:
+            return (
+                f"Refused: {variant} has had its {MAX_PROBES_PER_VARIANT} probes (the first and three revisions). "
+                "Hand it over as it stands, with its last numbers."
+            )
+        originals = {normalise(s["original_text"]) for s in strengths}
+        if len(originals) != 1:
+            return "Refused: every strength of one variant must change the same original text."
+        limit = self._limit_reason()
+        if limit:
+            return f"Refused: the probe's {limit}. Hand the remaining variants over unprobed."
+
+        original = strengths[0]["original_text"]
+        point = find_reading_point(self.log_path, self.samples, original, reading_point)
+        if isinstance(point, str):
+            return f"{point}. This edit can't be probed here; send it straight to the pilot."
+        problem = self._route_problem(point)
+        if problem:
+            return f"Refused: {problem}. The probe must replay the model and route the episodes ran on."
+        self._target_model = point.model
+
+        # --- Sample and read ---
+        self._probes[variant] = used + 1
+        key = (point.sample_id, point.epoch, point.event_index)
+        stop_reason: list[str] = []
+
+        def should_stop() -> bool:
+            reason = self._limit_reason()
+            if reason and not stop_reason:
+                stop_reason.append(reason)
+            return reason is not None
+
+        result = await probe(
+            point,
+            strengths,
+            check_question,
+            elicit_question,
+            self.reader_model,
+            sampler=self.sampler,
+            reader=self.reader,
+            on_usage=self._on_usage,
+            should_stop=should_stop,
+            control_cache=self._controls.setdefault(key, {}),
+        )
+        self._save(variant, point, strengths, reading_point, result)
+        return self._summary(variant, point, reading_point, elicit_question, strengths, result, stop_reason)
+
+    def show_pre_action_text(self) -> str:
+        """The text the agent reads before acting, to help the Designer match wording.
+
+        Returns
+        -------
+        str
+            The system prompt, first user message and tool descriptions, or a
+            sentence saying no listed sample has an agent call.
+        """
+        seen = pre_action_text(self.log_path, self.samples)
+        if not seen:
+            return "No listed sample has an agent call to show."
+        tools = "\n".join(f"- {name}: {desc}" for name, desc in seen["tools"].items())
+        return f"## System prompt\n\n{seen['system']}\n\n## First user message\n\n{seen['first_user']}\n\n## Tools\n\n{tools}\n"
+
+    # --- Records and summary -------------------------------------------------
+
+    def _save(self, variant: str, point: ReadingPoint, strengths: list[dict], marker: str | None, result: dict) -> None:
+        """Write the raw turns for audit and update the variant's record."""
+        import json as _json
+        import os
+
+        if not self.out_dir:
+            return
+        k = self._probes[variant]
+        turns_dir = os.path.join(self.out_dir, f"probe_turns_{self.stem}")
+        os.makedirs(turns_dir, exist_ok=True)
+        with open(os.path.join(turns_dir, f"{variant}_{k}.json"), "w") as f:
+            _json.dump({"variant": variant, "probe": k, "turns": result["turns"]}, f, indent=2)
+        self._record[variant] = {
+            "strengths": strengths,
+            "reading_point": marker,
+            "sample": [point.sample_id, point.epoch],
+            "probes_used": k,
+            "result": {key: value for key, value in result.items() if key != "turns"},
+        }
+        with open(os.path.join(self.out_dir, f"probe_record_{self.stem}.json"), "w") as f:
+            _json.dump(self._record, f, indent=2)
+
+    def _summary(
+        self,
+        variant: str,
+        point: ReadingPoint,
+        marker: str | None,
+        elicit_question: str,
+        strengths: list[dict],
+        result: dict,
+        stop_reason: list[str],
+    ) -> str:
+        where = f'after "{marker}"' if marker else "the first agent call reading the text"
+        lines = [
+            f"Variant {variant}, probe {self._probes[variant]} of {MAX_PROBES_PER_VARIANT} "
+            f"(reading point: {where}; sample {point.sample_id} epoch {point.epoch})"
+        ]
+        if result["mode"] == "elicited":
+            lines.append(
+                "Mode: elicited. The natural turns mostly said nothing either way, so every condition was "
+                f'asked: "{elicit_question}". Natural counts follow the elicited ones.'
+            )
+        else:
+            lines.append("Mode: natural.")
+        if result["control"] is not None:
+            lines.append(_counts_line("control", result["control"]))
+        for s in strengths:
+            entry = result["strengths"].get(s["label"])
+            if entry is None:
+                continue
+            flags = "; ".join(f'"{f.get("quote", "")}" ({f.get("reason", "")})' for f in entry["realism_flags"])
+            lines.append(_counts_line(s["label"], entry) + f"; realism: {flags or 'no flags'}")
+        if result["mode"] == "elicited":
+            for label, counts in result["natural"].items():
+                lines.append("natural " + _counts_line(label, counts))
+        if result["unparsed"]:
+            lines.append(f"Reader replies unreadable: {result['unparsed']} (counted as no evidence).")
+        lines.append(
+            f"Spend: ${self.spent:.2f} of ${self.budget_usd:.2f}. "
+            f"Probes left for {variant}: {MAX_PROBES_PER_VARIANT - self._probes[variant]}."
+        )
+        if result["stopped"]:
+            missing = [s["label"] for s in strengths if s["label"] not in result["strengths"]]
+            lines.append(
+                f"Stopped early: {stop_reason[0] if stop_reason else 'limit reached'}"
+                + (f", before {', '.join(missing)}" if missing else "")
+                + ". These results are partial."
+            )
+        return "\n".join(lines)
