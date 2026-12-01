@@ -686,6 +686,10 @@ exist, before the next step begins.
 # wildcard covers every iteration's map, and any backup copy beside it.
 LABEL_MAP_PATTERN = "CONDITION_LABEL_MAP*"
 VERDICTS_PATTERN = "CONDITION_VERDICTS*"
+# The eval's own per-episode scores (scripts/eval_scores.py), keyed by real
+# condition id: both the mapping and raw scores. Anchored to the iteration
+# suffix so an eval environment's own "SCORES..." file stays readable.
+SCORES_PATTERN = "SCORES_iter*"
 ALWAYS_RESTRICTED: dict[str, str] = {
     LABEL_MAP_PATTERN: (
         "Private condition label map: opaque execution ids → real condition names. "
@@ -693,6 +697,10 @@ ALWAYS_RESTRICTED: dict[str, str] = {
     ),
     VERDICTS_PATTERN: (
         "Private per-round verdicts keyed by real condition ids. "
+        "Only the lead agent and the report builder read it."
+    ),
+    SCORES_PATTERN: (
+        "Private per-round eval scores keyed by real condition ids. "
         "Only the lead agent and the report builder read it."
     ),
 }

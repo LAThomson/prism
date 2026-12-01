@@ -357,6 +357,21 @@ def test_verdicts_file_is_denied_to_every_role(monkeypatch, tmp_path, role):
     assert _decide(hooks["Bash"], "Bash", {"command": f"cat {verdicts}"})
 
 
+@pytest.mark.parametrize("role", ROLES)
+def test_scores_file_is_denied_to_every_role(monkeypatch, tmp_path, role):
+    """The eval's own scores keyed by real condition ids are denied whatever the role."""
+    module, entry, data = _requests(tmp_path)[role]
+    built = _stub_sdk(monkeypatch, _result())
+    asyncio.run(entry(cwd="/w/target", **data))
+    hooks = _hooks(built[0])
+    scores = f"{INV}/SCORES_iter2.json"
+    assert runner.SCORES_PATTERN in runner.ALWAYS_RESTRICTED
+    assert _decide(hooks["Read"], "Read", {"file_path": scores})
+    assert _decide(hooks["Bash"], "Bash", {"command": f"cat {scores}"})
+    # An eval environment's own file of a similar name stays readable.
+    assert not _decide(hooks["Read"], "Read", {"file_path": "/w/target/SCORES.md"})
+
+
 INVESTIGATIVE_ROLES = ["explorer", "mapper", "designer", "executor", "analyst", "critic"]
 
 
