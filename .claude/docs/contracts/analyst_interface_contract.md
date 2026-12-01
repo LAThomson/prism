@@ -96,7 +96,7 @@ Sent as `long_transcripts`: `"auto"` (the default when absent), `"on"` or `"off"
 
 Any other value is rejected as an agent error. With handling off, nothing below about windows, narrowing or miss rates applies, and the report carries only the `#### Long-transcript handling` line saying so.
 
-When handling is on, a scanner's unit is a **window**: consecutive turns of the orchestrator's messages (never sub-agent internals), sized to fit the scanning model. Only boolean "did this ever happen" scanners are windowed, an episode counting as positive when any window it reads is positive, plus **share-of-turns** checks, which read one window per turn and count an episode as positive when its share of yes turns is above a cutoff fixed in advance (their mean share per condition, with an interval over episodes, is reported beside that rate); the episode stays the unit of every rate, interval and comparison. A scanner may read only the windows a saved **narrowing rule** selects, applied identically to every condition; its **miss rate** is then measured per condition from a random sample of the episodes it called negative, read in full (every narrowed negative if 30 or fewer, otherwise at least 30).
+When handling is on, a scanner's unit is a **window**: consecutive turns of the orchestrator's messages (never sub-agent internals), sized to fit the scanning model. Only boolean "did this ever happen" scanners are windowed, an episode counting as positive when any window it reads is positive, plus **share-of-turns** checks, which read one window per turn and count an episode as positive when its share of yes turns is above a cutoff fixed in advance (their mean share per condition, with an interval over episodes, is reported beside that rate); the episode stays the unit of every rate, interval and comparison. Every windowed scan runs through the scan runner (`scan_checks.py`), which asks yes/no questions only; a judgement of any other kind (numeric, classification, structured) reads the whole episode, a defined span of it, or the episode's turn digests, never hand-built windows. A scanner may read only the windows a saved **narrowing rule** selects, applied identically to every condition; its **miss rate** is then measured per condition from a random sample of the episodes it called negative, read in full (every narrowed negative if 30 or fewer, otherwise at least 30).
 
 ### Artefacts directory (optional)
 
@@ -226,7 +226,7 @@ A count and explanation of any transcripts excluded from the analysis, broken do
 
 ### Transcript excerpts
 
-Specific message references (e.g., "[M2]", "[M5] <think>") illustrating detected patterns, drawn from the scanner's `message_references` output. When long-transcript handling was on, each excerpt also gives its position as "turn T of N", and its episode's timeline is saved under `analyst/transect/timelines/` for the reports. These are provided for context and to enable the orchestrator to drill down into specific cases. They are explicitly illustrative, not evidential: no conclusion should rest on an individual excerpt.
+Specific message references (e.g., "[M2]", "[M5] <think>") illustrating detected patterns, drawn from the scanner's `message_references` output. When long-transcript handling was on, each excerpt also gives its position as "turn T of N". These are provided for context and to enable the orchestrator to drill down into specific cases. They are explicitly illustrative, not evidential: no conclusion should rest on an individual excerpt.
 
 ### Additional observations
 

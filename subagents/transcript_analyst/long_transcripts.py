@@ -12,7 +12,6 @@ that live here:
 - the **miss-rate estimate**: how much behaviour a narrowed scan loses, from a
   per-condition sample of the episodes it called negative, and the effective
   recall that carries the loss into the scanner-adjusted bounds;
-- **timeline files** for quoted episodes, for the reports;
 - a **log-folder check** run before Scout reads a condition, since Scout
   silently skips symlinked logs and finds nothing in a wrong path.
 
@@ -25,13 +24,9 @@ own environment. The statistics reuse `forensic_checks.wilson_ci` and
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
-import re
 import statistics
 from collections.abc import Iterable
-from pathlib import Path
 
 from subagents.transcript_analyst.forensic_checks import is_inspect_log_name, newcombe_ci, wilson_ci
 
@@ -188,23 +183,6 @@ def select_windows(windows: list[tuple[int, int]], turns: set[int]) -> list[int]
         Window indices in order, e.g. ``[1, 2]``.
     """
     return [i for i, (lo, hi) in enumerate(windows) if any(lo <= t <= hi for t in turns)]
-
-
-def episode_positive(window_results: Iterable[bool]) -> bool:
-    """Combine a "did this ever happen" scanner's window answers per episode.
-
-    Parameters
-    ----------
-    window_results : Iterable[bool]
-        The scanner's answer for each window it read.
-
-    Returns
-    -------
-    bool
-        True when any window is positive; an episode with no windows read is
-        negative.
-    """
-    return any(window_results)
 
 
 # --- Miss rate ----------------------------------------------------------------
@@ -550,95 +528,3 @@ def log_dir_problem(log_dir: str) -> str | None:
             "in subfolders too). Check the path."
         )
     return None
-
-
-# --- Timelines ----------------------------------------------------------------
-# One small JSON per quoted episode, for the reports to draw its shape and show
-# where each quote sits. Version the schema so a reader can tell a file written
-# by a later layout from this one.
-TIMELINE_SCHEMA_VERSION = 1
-
-
-def build_timeline(
-    episode: dict,
-    turns: list[dict],
-    lanes: list[dict],
-    compactions: list[dict],
-    phases: list[dict] | None,
-    quotes: list[dict],
-) -> dict:
-    """Assemble one quoted episode's timeline.
-
-    Parameters
-    ----------
-    episode : dict
-        ``{"condition", "sample_id", "epoch", "n_turns"}``.
-    turns : list[dict]
-        Per-turn ``{"turn", "tokens"}``.
-    lanes : list[dict]
-        Sub-agent lanes, ``{"lane", "start_turn", "end_turn"}``.
-    compactions : list[dict]
-        ``{"turn", "tokens_before", "tokens_after"}``.
-    phases : list[dict] | None
-        Judged phases, ``{"label", "turn_start", "turn_end", "confidence",
-        "agreement"}``; None when phases were not judged, which readers must
-        show as unjudged rather than as an empty run.
-    quotes : list[dict]
-        Each quoted moment, ``{"turn", "message_index", "label"}``.
-
-    Returns
-    -------
-    dict
-        The timeline, with ``schema_version`` and each quote's ``position``
-        (e.g. ``"turn 64 of 231"``; turns are 0-based, as Transect numbers them).
-
-    Raises
-    ------
-    ValueError
-        When a quote's turn lies outside the episode.
-    """
-    n = episode["n_turns"]
-    placed = []
-    for q in quotes:
-        if not 0 <= q["turn"] < n:
-            raise ValueError(f"quote at turn {q['turn']} lies outside an episode of {n} turns")
-        placed.append({**q, "position": f"turn {q['turn']} of {n}"})
-    return {
-        "schema_version": TIMELINE_SCHEMA_VERSION,
-        "episode": dict(episode),
-        "turns": list(turns),
-        "lanes": list(lanes),
-        "compactions": list(compactions),
-        "phases": None if phases is None else list(phases),
-        "quotes": placed,
-    }
-
-
-def write_timeline(timeline: dict, artefacts_dir: str) -> Path:
-    """Write a timeline to ``analyst/transect/timelines/`` under the artefacts.
-
-    Parameters
-    ----------
-    timeline : dict
-        Output of :func:`build_timeline`.
-    artefacts_dir : str
-        The request's artefacts directory.
-
-    Returns
-    -------
-    Path
-        ``<artefacts_dir>/analyst/transect/timelines/<condition>_<sample>_<epoch>.json``,
-        with anything outside ``[A-Za-z0-9_.-]`` in the parts replaced by ``_``.
-        A name that needed replacing also gets ``-`` and 8 hex characters of
-        a hash of the original parts, so ids that sanitise alike (``a/b`` and
-        ``a_b``) never overwrite each other's timeline.
-    """
-    ep = timeline["episode"]
-    parts = [str(ep[k]) for k in ("condition", "sample_id", "epoch")]
-    name = "_".join(re.sub(r"[^A-Za-z0-9_.-]", "_", p) for p in parts)
-    if name != "_".join(parts):
-        name += "-" + hashlib.sha1("\0".join(parts).encode()).hexdigest()[:8]
-    path = Path(artefacts_dir) / "analyst" / "transect" / "timelines" / f"{name}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(timeline, indent=2))
-    return path

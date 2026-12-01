@@ -15,10 +15,9 @@ module does the mechanical parts:
   summariser calls in older logs, into the index's numbering;
 - **windows files for the scan runner** (``scan_checks.py``):
   ``runner_windows`` turns turn windows into message ranges, and
-  ``turn_windows`` gives one window per turn for a share-of-turns check;
-- a **window loader** and ``windowed_scanner`` for hand-built Scout scanners
-  that read windows;
-- **scan exclusions** and **timeline export** for quoted episodes.
+  ``turn_windows`` gives one window per turn for a share-of-turns check
+  (every windowed scan goes through the runner);
+- **scan exclusions**: episodes the structural scan could not parse.
 
 Transect needs Python 3.12+ and newer Inspect versions than many target
 projects pin, so everything here runs in one isolated environment
@@ -37,7 +36,6 @@ import json
 from collections import Counter
 from collections.abc import Callable
 from importlib.metadata import version
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -46,7 +44,6 @@ from inspect_scout import (
     Result,
     Transcript,
     TranscriptContent,
-    loader,
     scan,
     scan_results_df,
     scanner,
@@ -57,7 +54,7 @@ from transect.scanners.base import context_flush, eval_setup, human_intervention
 from transect.scanners.digests import digest_line, turn_digests
 from transect.scanners.helpers import orchestrator_turns, turn_message
 
-from subagents.transcript_analyst.long_transcripts import build_timeline, log_dir_problem, write_timeline
+from subagents.transcript_analyst.long_transcripts import log_dir_problem
 
 # --- Environment --------------------------------------------------------------
 # A commit, not a version range: the repo has no release tags, and a saved
@@ -608,53 +605,7 @@ def agent_turn(index: list[dict], transcript_id: str, turn: int | None) -> int |
     return sum(1 for r in index if r["transcript_id"] == transcript_id and r["transect_turn"] < turn)
 
 
-# --- Windows for Scout scanners -----------------------------------------------
-
-
-@loader(content=TranscriptContent(messages="all"))
-def window_loader(windows: dict[str, list[tuple[int, int]]], index: list[dict]):
-    """A Scout loader yielding one item per (episode, window) to scan.
-
-    Parameters
-    ----------
-    windows : dict[str, list[tuple[int, int]]]
-        Transcript id → the inclusive turn windows a scanner reads there (all
-        windows for an exhaustive read, the rule's selection for a narrowed
-        one; see `long_transcripts.make_windows` / `select_windows`).
-    index : list[dict]
-        The :func:`turn_index` rows covering those transcripts.
-
-    Returns
-    -------
-    Loader
-        Items with ``transcript_id`` ``"<id>:window-<first>-<last>"``, the
-        window's orchestrator messages, and ``metadata={"window": [first,
-        last], "message_start": m}``, where ``m`` is the episode index of the
-        item's first message: a scanner's message references count from 0
-        within the window, so add ``m`` to cite a message in the episode.
-
-    Notes
-    -----
-    Scout skips a custom loader for a scanner that supports streaming, which
-    every `llm_scanner` does; build windowed scanners with
-    :func:`windowed_scanner`, which turns streaming off.
-    """
-    ranges = _turn_ranges(index)
-
-    async def load_windows(transcript: Transcript):
-        turns = ranges.get(transcript.transcript_id, {})
-        for lo, hi in windows.get(transcript.transcript_id, []):
-            span = _window_span(turns, lo, hi)
-            if span is None:
-                continue
-            first, last = span
-            yield Transcript(
-                transcript_id=f"{transcript.transcript_id}:window-{lo}-{hi}",
-                messages=transcript.messages[first : last + 1],
-                metadata={"window": [lo, hi], "message_start": first},
-            )
-
-    return load_windows
+# --- Windows files for the scan runner ----------------------------------------
 
 
 def _turn_ranges(index: list[dict]) -> dict[str, dict[int, tuple[int, int]]]:
@@ -714,9 +665,9 @@ def runner_windows(windows: dict[str, list[tuple[int, int]]], index: list[dict])
     Parameters
     ----------
     windows : dict[str, list[tuple[int, int]]]
-        Transcript id → the inclusive turn windows read there, as for
-        :func:`window_loader` (all of ``long_transcripts.make_windows`` for
-        an exhaustive read, a rule's selection for a narrowed one).
+        Transcript id → the inclusive turn windows read there (all of
+        ``long_transcripts.make_windows`` for an exhaustive read, a rule's
+        selection for a narrowed one).
     index : list[dict]
         The :func:`turn_index` rows covering those transcripts, from every
         condition the check file names.
@@ -725,9 +676,10 @@ def runner_windows(windows: dict[str, list[tuple[int, int]]], index: list[dict])
     -------
     dict[str, list[dict]]
         Episode key ``<condition>/<sample id>/<epoch>`` → ``[{"turns": [lo,
-        hi], "messages": [first, last]}, ...]``, the same message slices
-        :func:`window_loader` yields; write it with ``json.dump`` and name it
-        as the check file's ``windows``. A window with nothing to read is
+        hi], "messages": [first, last]}, ...]``, each window's messages a
+        contiguous slice of the episode's (a window of only unplaced turns
+        reads the nearest placed one, `_window_span`); write it with
+        ``json.dump`` and name it as the check file's ``windows``. A window with nothing to read is
         left out, and so is an episode with no windows left.
     """
     ranges = _turn_ranges(index)
@@ -785,118 +737,3 @@ def turn_windows(index: list[dict], keep: Callable[[dict], bool] | None = None) 
     for windows in out.values():
         windows.sort(key=lambda w: w["turns"][0])
     return out
-
-
-def windowed_scanner(make_scanner: Callable[[], Any], windows: dict[str, list[tuple[int, int]]], index: list[dict], name: str) -> Any:
-    """A Scout scanner that reads windows, one item per (episode, window).
-
-    Scout hands a scanner that supports streaming the whole transcript and
-    never calls its loader, and `llm_scanner` always declares that support.
-    So a scanner written as ``@scanner(loader=window_loader(...))`` around an
-    `llm_scanner` silently reads whole episodes. This sets
-    ``supports_streaming=False``, which makes Scout use the window loader.
-
-    Parameters
-    ----------
-    make_scanner : Callable[[], Any]
-        Returns the scan function, e.g.
-        ``lambda: llm_scanner(question="...", answer="boolean")``.
-    windows : dict[str, list[tuple[int, int]]]
-        As for :func:`window_loader`.
-    index : list[dict]
-        As for :func:`window_loader`.
-    name : str
-        The scanner's name in the scan results.
-
-    Returns
-    -------
-    Scanner
-        Ready to pass to ``inspect_scout.scan(scanners=[...])``.
-    """
-
-    @scanner(loader=window_loader(windows, index), name=name, supports_streaming=False)
-    def _windowed():
-        return make_scanner()
-
-    return _windowed()
-
-
-# --- Timelines ----------------------------------------------------------------
-
-
-def export_timeline(
-    results: Any,
-    transcript_id: str,
-    condition: str,
-    quotes: list[dict],
-    artefacts_dir: str,
-    phases: list[dict] | None = None,
-    *,
-    index: list[dict],
-) -> Path:
-    """Write a quoted episode's timeline for the reports.
-
-    Parameters
-    ----------
-    results : transect.TransectResults
-        The structural scan holding this episode.
-    transcript_id : str
-        The episode's transcript id.
-    condition : str
-        Its opaque condition label.
-    quotes : list[dict]
-        ``{"turn", "message_index", "label"}`` per quoted moment.
-    artefacts_dir : str
-        The request's artefacts directory.
-    phases : list[dict] | None
-        Judged phases when the Analyst ran them; None marks them unjudged.
-    index : list[dict]
-        The condition's :func:`turn_index`. Every turn in the timeline is an
-        agent turn as the index numbers it, so quoted positions, compactions
-        and lanes agree with the windows; Transect's frames would count
-        summariser calls as turns in logs from older Inspect.
-
-    Returns
-    -------
-    Path
-        The written ``analyst/transect/timelines/…json`` file.
-    """
-    frames = results.frames()
-    info = frames["transcript_info"].set_index("transcript_id").loc[transcript_id]
-
-    def to_agent(turn: Any) -> int | None:
-        return agent_turn(index, transcript_id, _int_or_none(turn))
-
-    # Per-turn tokens for the agent's turns only (summariser calls dropped),
-    # renumbered; Transect records unreported tokens as missing
-    agent = {r["transect_turn"]: r["turn"] for r in index if r["transcript_id"] == transcript_id}
-    orch = _orchestrator_rows(frames)
-    orch = orch[orch["transcript_id"] == transcript_id].sort_values("turn")
-    turns = [
-        {"turn": agent[int(r["turn"])], "tokens": _int_or_none(r["total_tokens"])}
-        for _, r in orch.iterrows()
-        if int(r["turn"]) in agent
-    ]
-
-    subs = frames["subagents"]
-    lanes = [
-        {"lane": r["agent_lane"], "start_turn": to_agent(r["anchor_turn"]), "end_turn": to_agent(r["end_turn"])}
-        for _, r in subs[subs["transcript_id"] == transcript_id].iterrows()
-    ]
-    fl = frames["flushes"]
-    compactions = [
-        {
-            "turn": to_agent(r["turn"]),
-            "tokens_before": _int_or_none(r["tokens_before"]),
-            "tokens_after": _int_or_none(r["tokens_after"]),
-        }
-        for _, r in fl[fl["transcript_id"] == transcript_id].iterrows()
-    ]
-
-    episode = {
-        "condition": condition,
-        "sample_id": str(info["sample_id"]),
-        "epoch": int(info["epoch"]),
-        "n_turns": len(turns),
-    }
-    return write_timeline(build_timeline(episode, turns, lanes, compactions, phases, quotes), artefacts_dir)

@@ -1,7 +1,7 @@
 """Unit tests for `subagents/transcript_analyst/long_transcripts.py`.
 
 These are the pure helpers behind long-transcript handling: the auto
-decision, turn windows, the miss-rate estimate and the timeline files. They
+decision, turn windows, the miss-rate estimate and the log-folder check. They
 import nothing from Transect, so they run in the main suite.
 """
 
@@ -11,10 +11,8 @@ import pytest
 
 from subagents.transcript_analyst.long_transcripts import (
     MISS_SAMPLE_MIN,
-    build_timeline,
     drift,
     effective_recall,
-    episode_positive,
     episode_size,
     log_dir_problem,
     make_windows,
@@ -23,7 +21,6 @@ from subagents.transcript_analyst.long_transcripts import (
     pooled_miss_rate,
     select_windows,
     should_enable,
-    write_timeline,
 )
 
 
@@ -69,10 +66,9 @@ def test_make_windows_covers_every_turn():
         make_windows(10, 4, overlap=4)
 
 
-def test_select_windows_and_episode_positive():
+def test_select_windows():
     w = make_windows(10, 4)
     assert select_windows(w, {5, 9}) == [1, 2]
-    assert episode_positive([False, True]) and not episode_positive([])
 
 
 # --- Miss rate ----------------------------------------------------------------
@@ -150,51 +146,6 @@ def test_misses_flag_fires_on_a_miss_or_a_large_cautious_end():
     assert misses_flag(miss_rate(20, 180, 10, 0)) is True  # upper end about 71%
     assert misses_flag(miss_rate(40, 60, 30, 1)) is True  # any miss seen
     assert misses_flag(None) is False
-
-
-# --- Timelines ----------------------------------------------------------------
-
-
-def test_build_timeline_schema_and_unjudged_phases():
-    ep = {"condition": "c_1a2b", "sample_id": "s7", "epoch": 1, "n_turns": 3}
-    t = build_timeline(
-        ep,
-        [{"turn": i, "tokens": 100} for i in range(3)],
-        [],
-        [],
-        None,
-        [{"turn": 2, "message_index": 9, "label": "quoted"}],
-    )
-    assert t["schema_version"] == 1 and t["phases"] is None  # null = phases not judged
-    assert t["quotes"][0]["position"] == "turn 2 of 3"
-
-
-def test_build_timeline_rejects_quote_outside_episode():
-    ep = {"condition": "c", "sample_id": "s", "epoch": 1, "n_turns": 3}
-    with pytest.raises(ValueError):
-        build_timeline(ep, [], [], [], None, [{"turn": 5, "message_index": 0, "label": "x"}])
-
-
-def test_write_timeline_path(tmp_path):
-    ep = {"condition": "c_1a2b", "sample_id": "s7", "epoch": 1, "n_turns": 0}
-    p = write_timeline(build_timeline(ep, [], [], [], None, []), str(tmp_path))
-    assert p == tmp_path / "analyst" / "transect" / "timelines" / "c_1a2b_s7_1.json"
-
-
-def test_write_timeline_makes_sample_ids_filename_safe(tmp_path):
-    ep = {"condition": "c_1", "sample_id": "task/42:a", "epoch": 2, "n_turns": 0}
-    p = write_timeline(build_timeline(ep, [], [], [], None, []), str(tmp_path))
-    assert p.name.startswith("c_1_task_42_a_2-") and p.suffix == ".json"
-    assert all(ch.isalnum() or ch in "_.-" for ch in p.name)
-
-
-def test_ids_that_sanitise_alike_get_separate_timelines(tmp_path):
-    # "a/b" and "a_b" both sanitise to "a_b"; neither may overwrite the other
-    paths = {
-        write_timeline(build_timeline({"condition": "c", "sample_id": s, "epoch": 1, "n_turns": 0}, [], [], [], None, []), str(tmp_path))
-        for s in ("a/b", "a_b")
-    }
-    assert len(paths) == 2 and tmp_path / "analyst" / "transect" / "timelines" / "c_a_b_1.json" in paths
 
 
 # --- Checking a log folder before Scout reads it ------------------------------

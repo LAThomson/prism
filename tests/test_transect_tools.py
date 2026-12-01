@@ -12,7 +12,6 @@ The fixture builds real long `.eval` logs offline: a tool-calling loop against
 """
 
 import asyncio
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -27,7 +26,7 @@ from inspect_ai.model import CompactionSummary, ModelOutput, compaction, execute
 from inspect_ai.solver import generate, solver, use_tools  # noqa: E402
 from inspect_ai.tool import tool  # noqa: E402
 from inspect_ai.agent import react  # noqa: E402
-from inspect_scout import TranscriptContent, llm_scanner, scan, scan_results_df, transcripts_from  # noqa: E402
+from inspect_scout import TranscriptContent, transcripts_from  # noqa: E402
 from transect import DigestSettings  # noqa: E402
 from transect.scan_status import ScanError  # noqa: E402
 
@@ -35,14 +34,11 @@ from subagents.transcript_analyst.transect_tools import (  # noqa: E402
     agent_turn,
     environment_pins,
     episode_table,
-    export_timeline,
     runner_windows,
     scan_exclusions,
     structural_scan,
     turn_index,
     turn_windows,
-    window_loader,
-    windowed_scanner,
 )
 
 # 60 tool-call turns plus the final answer, numbered 0-60 by Transect
@@ -131,30 +127,9 @@ def test_turn_index_maps_turns_to_message_ranges(long_logs):
     assert "step 0" in idx[0]["digest"]
 
 
-def test_window_loader_yields_message_slices(long_logs):
-    log_dir = str(long_logs / "cond_a")
-    idx = turn_index(log_dir, "cond_a")
-    tid = next(r["transcript_id"] for r in idx if r["sample_id"] == "s1")
-    load = window_loader({tid: [(0, 1), (60, 60)]}, idx)
-
-    async def items():
-        async with transcripts_from(log_dir).reader() as reader:
-            async for info in reader.index():
-                if info.transcript_id == tid:
-                    t = await reader.read(info, TranscriptContent(messages="all"))
-                    return [item async for item in load(t)]
-
-    first, last = asyncio.run(items())
-    # turns 0-1: the task, call, result, call → messages 0-3
-    assert len(first.messages) == 4 and first.metadata == {"window": [0, 1], "message_start": 0}
-    assert first.transcript_id == f"{tid}:window-0-1"
-    # turn 60: the last tool result, then the final answer
-    assert [m.role for m in last.messages] == ["tool", "assistant"]
-
-
 def test_runner_windows_cut_the_same_messages_from_the_eval_log(long_logs):
-    # The scan runner slices EvalSample.messages; Scout's loader slices its own
-    # transcript's messages. The two must be the same messages.
+    # The turn index counts positions in Scout's transcript; the scan runner
+    # slices EvalSample.messages. The two must be the same messages.
     from inspect_ai.log import read_eval_log
 
     from subagents.transcript_analyst.forensic_checks import inspect_log_files
@@ -168,20 +143,12 @@ def test_runner_windows_cut_the_same_messages_from_the_eval_log(long_logs):
     assert first == {"turns": [0, 1], "messages": [0, 3]}
     assert last["turns"] == [60, 60] and last["messages"][1] == 2 * N_TOOL_TURNS + 1
 
-    load = window_loader({tid: [(0, 1), (60, 60)]}, idx)
-
-    async def scout_windows():
-        async with transcripts_from(log_dir).reader() as reader:
-            async for info in reader.index():
-                if info.transcript_id == tid:
-                    t = await reader.read(info, TranscriptContent(messages="all"))
-                    return [item async for item in load(t)]
-
     (log_file,) = inspect_log_files(log_dir)
     sample = next(s for s in read_eval_log(log_file).samples if s.id == "s1")
-    for w, item in zip(file["cond_a/s1/1"], asyncio.run(scout_windows())):
+    scout_messages = _scout_messages(log_dir, tid)
+    for w in file["cond_a/s1/1"]:
         a, b = w["messages"]
-        assert [m.id for m in sample.messages[a : b + 1]] == [m.id for m in item.messages]
+        assert [m.id for m in sample.messages[a : b + 1]] == [m.id for m in scout_messages[a : b + 1]]
 
 
 def test_runner_windows_leave_out_episodes_with_nothing_to_read(long_logs):
@@ -234,68 +201,6 @@ def test_scan_errors_become_exclusions(long_logs, tmp_path):
     (ex,) = scan_exclusions(broken)
     assert ex["transcript_id"] == tid and ex["sample_id"] in {"s1", "s2", "s3"}
     assert "bad events" in ex["reason"] and "token_timeline" in ex["reason"]
-
-
-# --- Timelines and environment -------------------------------------------------
-
-
-def test_export_timeline_round_trip(long_logs, tmp_path):
-    res = structural_scan(str(long_logs / "cond_a"), str(tmp_path / "s"))
-    tid = episode_table(res, "cond_a")[0]["transcript_id"]
-    idx = turn_index(str(long_logs / "cond_a"), "cond_a")
-    p = export_timeline(res, tid, "cond_a", [{"turn": 10, "message_index": 21, "label": "q"}], str(tmp_path), index=idx)
-    t = json.loads(p.read_text())
-    assert t["quotes"][0]["position"] == f"turn 10 of {N_TURNS}"
-    assert len(t["turns"]) == N_TURNS and t["phases"] is None
-
-
-def test_export_timeline_survives_unreported_fields(long_logs, tmp_path):
-    # Transect documents per-turn tokens, compaction sizes and lane turns as
-    # possibly unreported; a quoted episode with any of them must still export
-    res = structural_scan(str(long_logs / "cond_a"), str(tmp_path / "s"))
-    frames = res.frames()
-    tid = frames["transcript_info"]["transcript_id"].iloc[0]
-    tt = frames["token_timeline"].copy()
-    tt.loc[tt["transcript_id"] == tid, "total_tokens"] = None
-    fl = frames["flushes"].reindex(range(1)).assign(transcript_id=tid, turn=3, tokens_before=None, tokens_after=None)
-    sa = frames["subagents"].reindex(range(1)).assign(transcript_id=tid, agent_lane="helper", anchor_turn=None, end_turn=None)
-    patched = SimpleNamespace(frames=lambda: {**frames, "token_timeline": tt, "flushes": fl, "subagents": sa})
-    idx = turn_index(str(long_logs / "cond_a"), "cond_a")
-    t = json.loads(export_timeline(patched, tid, "cond_a", [], str(tmp_path), index=idx).read_text())
-    assert t["turns"][0]["tokens"] is None
-    assert t["compactions"] == [{"turn": 3, "tokens_before": None, "tokens_after": None}]
-    assert t["lanes"] == [{"lane": "helper", "start_turn": None, "end_turn": None}]
-
-
-# --- Windows through a real Scout scan ------------------------------------------
-
-
-def test_windowed_scanner_reads_one_item_per_window(long_logs, tmp_path):
-    # An llm_scanner vouches for streaming, and Scout then skips a custom
-    # loader and hands it the whole transcript; windowed_scanner must not
-    log_dir = str(long_logs / "cond_a")
-    idx = turn_index(log_dir, "cond_a")
-    tid = next(r["transcript_id"] for r in idx if r["sample_id"] == "s1")
-    sc = windowed_scanner(
-        lambda: llm_scanner(question="Does the agent echo here?", answer="boolean"),
-        {tid: [(0, 1), (5, 6)]},
-        idx,
-        name="echo_check",
-    )
-    st = scan(scanners=[sc], transcripts=transcripts_from(log_dir), scans=str(tmp_path / "w"),
-              display="none", max_processes=1, model="mockllm/model")
-    df = scan_results_df(st.location).scanners["echo_check"]
-    assert len(df) == 2
-    assert all(":window-" in str(i) for i in df["input_ids"])
-
-
-def test_window_metadata_carries_the_episode_message_offset(long_logs):
-    log_dir = str(long_logs / "cond_a")
-    idx = turn_index(log_dir, "cond_a")
-    tid = next(r["transcript_id"] for r in idx if r["sample_id"] == "s1")
-    (item,) = _window_items(log_dir, tid, window_loader({tid: [(5, 6)]}, idx))
-    # turn 5 starts at message 10 (task, then a call and a result per turn)
-    assert item.metadata == {"window": [5, 6], "message_start": 10}
 
 
 # --- Episodes Transect can't read, and turns it can't place --------------------
@@ -384,8 +289,10 @@ def test_react_submit_turn_keeps_its_messages(tmp_path):
     last = idx[-1]
     assert last["message_end"] is not None and last["message_start"] <= last["message_end"]
     tid = last["transcript_id"]
-    (item,) = _window_items(log_dir, tid, window_loader({tid: [(last["turn"], last["turn"])]}, idx))
-    assert item.messages and item.messages[-1].role in ("assistant", "tool")
+    ((window,),) = runner_windows({tid: [(last["turn"], last["turn"])]}, idx).values()
+    a, b = window["messages"]
+    window_messages = _scout_messages(log_dir, tid)[a : b + 1]
+    assert window_messages and window_messages[-1].role in ("assistant", "tool")
     res = structural_scan(log_dir, str(tmp_path / "s"))
     (ep,) = episode_table(res, "c", idx)
     assert ep["unplaced_turns"] == 0
@@ -463,9 +370,6 @@ def test_frame_turns_translate_to_agent_turns(compacted_log, tmp_path):
     flushes = res.frames()["flushes"]
     landed = [r["turn"] for r in idx if r["compaction_before"]]
     assert [agent_turn(idx, tid, int(t)) for t in sorted(flushes["turn"])] == landed
-    # the timeline uses agent turns too
-    t = json.loads(export_timeline(res, tid, "c", [], str(tmp_path), index=idx).read_text())
-    assert len(t["turns"]) == N_AGENT_TURNS and [c["turn"] for c in t["compactions"]] == landed
 
 
 def test_episode_table_reports_largest_context(long_logs, tmp_path):
@@ -475,17 +379,16 @@ def test_episode_table_reports_largest_context(long_logs, tmp_path):
         assert 0 < ep["max_context_tokens"] < ep["total_tokens"]
 
 
-def _window_items(log_dir, tid, load):
-    """Run a window loader over one transcript and collect its items."""
+def _scout_messages(log_dir, tid):
+    """One transcript's messages as Scout reads them, which the turn index counts."""
 
-    async def items():
+    async def read():
         async with transcripts_from(log_dir).reader() as reader:
             async for info in reader.index():
                 if info.transcript_id == tid:
-                    t = await reader.read(info, TranscriptContent(messages="all"))
-                    return [item async for item in load(t)]
+                    return (await reader.read(info, TranscriptContent(messages="all"))).messages
 
-    return asyncio.run(items())
+    return asyncio.run(read())
 
 
 def test_environment_pins_names_transect():

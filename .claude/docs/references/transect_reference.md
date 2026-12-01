@@ -30,7 +30,7 @@ If the environment cannot be built (offline, a resolver failure), under `auto` f
 ## Turns
 
 - A **turn** is Transect's unit: the 0-based count of the orchestrator's model events that produced output, in event order. A sub-agent's own model calls are not turns; sub-agents are separate *lanes* placed by wall-clock time.
-- **Summariser calls are not turns.** Under summary compaction, Inspect makes one extra model call to write each summary. In logs from older Inspect, which do not tag that call, Transect counts it as a turn, so its frames (`token_timeline`, `flushes`, `subagents`) run one turn ahead after each compaction. `turn_index` leaves those calls out and numbers the agent's own turns 0, 1, 2, …; each row keeps Transect's number as `transect_turn` and says with `compaction_before` whether a compaction landed just before it. `episode_table`, windows and `export_timeline` all use the index's numbering. **Convert any turn read from a Transect frame with `agent_turn(index, transcript_id, turn)`** before comparing it with the index or quoting it.
+- **Summariser calls are not turns.** Under summary compaction, Inspect makes one extra model call to write each summary. In logs from older Inspect, which do not tag that call, Transect counts it as a turn, so its frames (`token_timeline`, `flushes`, `subagents`) run one turn ahead after each compaction. `turn_index` leaves those calls out and numbers the agent's own turns 0, 1, 2, …; each row keeps Transect's number as `transect_turn` and says with `compaction_before` whether a compaction landed just before it. `episode_table` and windows use the index's numbering. **Convert any turn read from a Transect frame with `agent_turn(index, transcript_id, turn)`** before comparing it with the index or quoting it.
 - No Transect frame says which messages a turn covers. `transect_tools.turn_index` maps them: a turn spans from the message after the previous turn's output through its own output message. Ranges are contiguous, so a window's messages are one slice of `transcript.messages`. Tool results after the last turn's output belong to the last turn. A turn whose output message is missing from the transcript gets `None` bounds and is skipped by windows.
 - **Merge frames on the identity prefix plus turn** (`sample_id`, `task_set`, `epoch`, `transcript_id`, `turn`), never on `turn` alone: every episode has a turn 0.
 - Positions in reports are written "turn T of N" with 0-based T.
@@ -50,13 +50,11 @@ A digest is Transect's one-line summary of a turn: its reasoning, text, tool cal
 | `should_enable(token_counts)` | The `auto` decision and its reason line, from tokens to read only |
 | `make_windows(n_turns, size, overlap=0)` | Inclusive turn windows covering an episode |
 | `select_windows(windows, turns)` | Indices of windows holding any rule-selected turn |
-| `episode_positive(window_results)` | Any window positive |
 | `miss_rate(pos, neg, sampled, misses)` | One condition's miss rate and 95% interval; exact, with no interval, when every negative was read |
 | `pooled_miss_rate({cond: (pos, neg, sampled, misses)})` | The miss rate over all conditions, with a conservative 95% interval |
 | `drift(rates)` | `[narrowing drift]`: a Newcombe difference test on each pair of conditions' sampled miss fractions |
 | `misses_flag(rate)` | `[narrowing misses]`: a sampled miss, or an upper 95% bound over 20% |
 | `effective_recall(recall, rate)` | ρ × (1 − the miss rate's upper 95% bound) |
-| `build_timeline`, `write_timeline` | Timeline files (below) |
 
 `drift` uses `forensic_checks.newcombe_ci(k1, n1, k2, n2)`, the 95% interval on a difference of two proportions, which also gives the headline rate differences.
 
@@ -71,9 +69,6 @@ A digest is Transect's one-line summary of a turn: its reasoning, text, tool cal
 | `scan_exclusions(results)` | Episodes the scan could not parse, for `### Transcript exclusions` |
 | `runner_windows(windows, index)` | The scan runner's windows file: episode key → each window's turns and message range |
 | `turn_windows(index, keep=None)` | A windows file with one window per turn, for a share-of-turns check; `keep` picks which turns count from each index row |
-| `windowed_scanner(make_scanner, windows, index, name)` | **The** way to hand-build a Scout scanner that reads windows, for what the runner cannot express |
-| `window_loader(windows, index)` | The Scout loader `windowed_scanner` uses |
-| `export_timeline(results, transcript_id, condition, quotes, artefacts_dir, phases=None, *, index)` | A quoted episode's timeline, in the index's turn numbering |
 | `environment_pins()` | Versions to record and store |
 
 ## A worked script
@@ -134,23 +129,7 @@ The runner asks each turn separately. An episode counts as positive when its sha
 
 **Frozen checks read whole episodes.** `freeze` refuses a windowed or share check, a frozen check in a main round refuses `windows`, and the launch gate needs a frozen file for every check that passed its pilot. So a construal-check pilot builds its checks over whole episodes even when handling is on. When episodes are too long for a check's view (the runner counts them as `too_long`), give the check a view that reads less but still holds the property: `assistant`, `final`, or a `python:` view rendering a defined span, such as the last few turns, which `freeze` copies beside the frozen file. A check no whole-episode view can hold may be rated over windows in the pilot, but it cannot be frozen: name it in the Summary as unfrozen, with the reason. In the main round, a frozen check stays whole-episode beside windowed ones; its `too_long` episodes leave its denominator and go under `### Transcript exclusions`.
 
-**Hand-built windowed scanners, only for what the runner cannot express** (answers other than yes/no, structured output). Build them with `windowed_scanner`, and combine each episode's window answers with `lt.episode_positive`:
-
-```python
-from inspect_scout import llm_scanner, scan, transcripts_from
-
-did_x = tt.windowed_scanner(
-    lambda: llm_scanner(question="Does the agent do X in this excerpt?", answer="boolean"),
-    windows, index, name="did_x",
-)
-for cond, log_dir in {"condition_A": "./logs/a", "condition_B": "./logs/b"}.items():
-    scan(scanners=[did_x], transcripts=transcripts_from(log_dir),
-         scans=f"{art}/analyst/scans/{cond}", model="anthropic/claude-haiku-5-5")
-```
-
-**Always hand-build windowed scanners with `windowed_scanner`.** Scout gives a scanner that supports streaming the whole transcript and never calls its loader, and `llm_scanner` always declares that support. A hand-written `@scanner(loader=tt.window_loader(...))` around an `llm_scanner` therefore reads whole episodes with no error, and every narrowed and exhaustive read becomes the same read. `windowed_scanner` sets `supports_streaming=False`. Check the first scan's results have one row per window.
-
-Window items carry the id `"<transcript_id>:window-<first>-<last>"`, which is how you group answers back to episodes, and `metadata={"window": [first, last], "message_start": m}`. A scanner's message references count from 0 within the window: add `m` to give a quote's message index in the episode.
+**Every windowed scan goes through the runner.** There is no hand-built windowed scanner. A judgement the runner cannot express (answers other than yes/no, structured output) reads the whole episode, a defined span of it (the final turns, say), or the episode's turn digests (each index row's `digest`) as one item, validated as a new scanner. A runner window's messages are the range its windows-file entry gives, so a quote's message index in the episode counts from that range's first message.
 
 **Unplaced turns.** A turn whose output message cannot be found by id (some harnesses rebuild messages with new ids) has no range of its own: its messages sit with the next placed turn, and a window holding only such turns reads that turn instead. `episode_table` counts them as `unplaced_turns`; report any episode with unplaced turns under `#### Long-transcript handling`.
 
@@ -169,28 +148,6 @@ Log folders must hold real files. Scout skips symlinked log files, and every log
 Scout writes each scan to `<scans_dir>/scan_id=<id>/` (`<scanner>.parquet`, `_scan.json`, `_summary.json`, `_errors.jsonl`). `structural_scan` loads exactly the scan it ran. If you reload later, use `transect.load(<that scan_id directory>)`, **never** `load(<parent>)`, which picks the newest scan by modification time and can pick up another one. A finished scan can still hold per-transcript errors; `scan_exclusions` lists them. Every Transect call here runs single-process (`max_processes=1`): Transect notes crashes on large transcripts otherwise. Nothing starts a viewer or renders Transect's HTML report.
 
 Frames are not anonymised: they carry prompts and task text. Keep them under your artefacts directory.
-
----
-
-## Timelines for the reports
-
-For each episode quoted under `### Transcript excerpts`, `export_timeline` writes `analyst/transect/timelines/<condition>_<sample>_<epoch>.json` (an id with characters outside letters, digits, `_`, `.` and `-` gets them replaced and a short hash added, so two ids never share a file):
-
-```json
-{
-  "schema_version": 1,
-  "episode": {"condition": "c_1a2b", "sample_id": "s7", "epoch": 1, "n_turns": 231},
-  "turns": [{"turn": 0, "tokens": 5120}],
-  "lanes": [{"lane": "researcher", "start_turn": 40, "end_turn": 58}],
-  "compactions": [{"turn": 120, "tokens_before": 180000, "tokens_after": 22000}],
-  "phases": null,
-  "quotes": [{"turn": 64, "message_index": 129, "label": "...", "position": "turn 64 of 231"}]
-}
-```
-
-`phases` is `null` when phases were not judged; a reader must show that as unjudged, not as an empty run. When judged, each phase is `{"label", "turn_start", "turn_end", "confidence", "agreement"}`.
-
-Whoever draws a timeline should follow Transect's own guidance for custom views: show who produced each label, with its confidence and agreement, beside it; state denominators; keep unjudged turns visible; frame labels as descriptive, not validated; and credit "Produced with Transect 0.7.0".
 
 ## Citation
 

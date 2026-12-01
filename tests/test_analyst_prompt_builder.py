@@ -339,10 +339,13 @@ def test_long_transcript_texts_the_orchestrator_mode_reads_stay_mode_neutral():
             assert term not in text, f"{term!r} in the {where}"
 
 
-def test_windowed_scans_are_built_with_the_streaming_safe_helper():
+def test_there_is_no_hand_built_windowed_scanner():
+    # Every windowed scan goes through the scan runner; other judgements read
+    # whole episodes or turn digests
     ref = (Path(__file__).resolve().parent.parent / ".claude" / "docs" / "references" / "transect_reference.md").read_text()
-    assert "windowed_scanner(" in ref and "supports_streaming" in ref
-    assert "windowed_scanner" in LONG_TRANSCRIPTS_SECTION
+    for text in (ref, LONG_TRANSCRIPTS_SECTION):
+        assert "windowed_scanner" not in text and "window_loader" not in text
+    assert "turn digests" in LONG_TRANSCRIPTS_SECTION
 
 
 def test_windowed_yes_no_scans_go_through_the_scan_runner():
