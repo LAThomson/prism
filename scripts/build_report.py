@@ -42,7 +42,9 @@ Everything the build produces is kept under ``<inv>/artefacts/report/``:
 reply, then one after the line edit), ``reader_notes.md``, ``draft.html`` (the
 page the reader saw), ``opening.md`` (what the line editor saw), the
 sub-agents' own outputs, and ``build_log.json`` (each pass's errors, warnings
-and transcribed claims), written on success and on failure.
+and transcribed claims), written on success and on failure. A ``--source``
+refill writes ``build_log_source.json`` instead, leaving the full build's log
+as it was.
 
 Both kinds of run are read: forensics runs keep their rounds under
 ``iterations/``, science-of-evals (Orchestrator) runs in top-level
@@ -954,7 +956,8 @@ def build(
     Raises
     ------
     BuildError
-        On any failure; ``build_log.json`` records it, and no page is written.
+        On any failure; ``build_log.json`` (``build_log_source.json`` for a
+        ``source`` refill) records it, and no page is written.
         A folder with no rounds is refused before any of that (see
         ``_require_rounds``).
     """
@@ -962,6 +965,8 @@ def build(
     # Before the try, so a refused run gets no artefacts folder or build log.
     _require_rounds(inv)
     out = report_dir(inv)
+    # Fixed now: the full build below reuses the name ``source`` for its pages.
+    source_build = source is not None
     log: dict[str, Any] = {
         "status": "failed",
         "error": None,
@@ -1098,7 +1103,9 @@ def build(
         raise BuildError(log["error"]) from exc
     finally:
         try:
-            _write_json(out / "build_log.json", log)
+            # A --source refill logs beside the full build, never over it: the
+            # full build's log is the record of the sub-agents' passes.
+            _write_json(out / ("build_log_source.json" if source_build else "build_log.json"), log)
         except OSError:
             pass  # no artefacts folder to log into; the error itself still surfaces
 

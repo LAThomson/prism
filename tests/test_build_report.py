@@ -534,10 +534,15 @@ def test_source_build_writes_page_without_subagents(tmp_path):
     inv = make_investigation(tmp_path)
     source = tmp_path / "page.html"
     source.write_text(CLEAN_PAGE)
+    report = inv / "artefacts" / "report"
+    report.mkdir(parents=True)
+    (report / "build_log.json").write_text('{"from": "the full build"}')
     page = build(inv, source=source, launcher=None)
     assert "5.3%" in page.read_text()
-    log = json.loads((inv / "artefacts" / "report" / "build_log.json").read_text())
+    # The refill logs on its own, leaving the full build's log standing.
+    log = json.loads((report / "build_log_source.json").read_text())
     assert [p["stage"] for p in log["passes"]] == ["source"]
+    assert json.loads((report / "build_log.json").read_text()) == {"from": "the full build"}
 
 
 def test_cli_exit_codes(tmp_path, capsys):
@@ -568,7 +573,7 @@ def test_cli_reports_a_broken_run_in_one_line(tmp_path, capsys):
     assert build_report.main([str(inv), "--source", str(source)]) == 1
     err = capsys.readouterr().err.strip()
     assert "no_such_measure" in err and "\n" not in err
-    log = json.loads((inv / "artefacts" / "report" / "build_log.json").read_text())
+    log = json.loads((inv / "artefacts" / "report" / "build_log_source.json").read_text())
     assert log["status"] == "failed"
 
 
