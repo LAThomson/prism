@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Literal
 
 import noise_band
+from _label_maps import LabelMapError, find_condition_files, map_paths, read_map, round_index
 
 # z for a two-sided 95% interval.
 _Z95 = 1.96
@@ -435,25 +436,6 @@ def _read_json(path: Path) -> dict:
         raise ReportDataError(f"cannot read {path}: {exc}") from exc
 
 
-def _round_index(folder: Path, fallback: int) -> int:
-    """Round number from a folder name like ``03_phase4`` or ``iter_03`` (else its position).
-
-    Parameters
-    ----------
-    folder : Path
-        An ``iterations/*/`` folder.
-    fallback : int
-        Index to use when the name has no leading digits.
-
-    Returns
-    -------
-    int
-        The round index.
-    """
-    m = re.match(r"(?:iter_)?(\d+)", folder.name)
-    return int(m.group(1)) if m else fallback
-
-
 def _record_files(inv: Path, overlay: Path | None, pattern: str, in_analyst_dirs: bool) -> list[Path]:
     """Find record files in the run, then the overlay.
 
@@ -494,12 +476,17 @@ def _record_files(inv: Path, overlay: Path | None, pattern: str, in_analyst_dirs
 def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Condition], dict[str, dict[str, str]]]:
     """Read label maps and locate each condition's round, env tree and logs.
 
+    Maps are read oldest round first and, as for the lead's pilot gate
+    (`_label_maps`), the latest round's entry gives a condition's name and
+    role. The round it was first listed in is kept as its round when no
+    round folder holds its files.
+
     Parameters
     ----------
     inv : Path
         Investigation folder.
     folders : list[Path]
-        The ``iterations/*/`` folders, sorted.
+        The round folders (``iterations/*/`` or ``iter_NN/``), sorted.
 
     Returns
     -------
@@ -509,15 +496,21 @@ def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Conditio
     conditions: dict[str, Condition] = {}
     scopes: dict[str, dict[str, str]] = {}
     scope_file: dict[str, str] = {}  # scope -> the map that first defined it, for clash messages
-    listed: dict[str, tuple[int, str, str]] = {}  # cid -> (first map's iteration, name, role)
-    for path in sorted(inv.glob("CONDITION_LABEL_MAP*.json")):
-        data = _read_json(path)
+    first_round: dict[str, int] = {}  # cid -> the iteration of the first map listing it
+    latest: dict[str, tuple[str, str]] = {}  # cid -> (name, role) from the latest map listing it
+    for path in map_paths(inv):
+        try:
+            data = read_map(path)
+        except LabelMapError as exc:
+            raise ReportDataError(str(exc)) from exc
         n = int(data.get("iteration", 0))
-        for cid, info in data.get("conditions", {}).items():
-            # Model-choice surveys and pilots are not part of the experiment.
-            if info.get("role", "") in EXCLUDED_ROLES:
+        for cid, info in data["conditions"].items():
+            # A legacy bare-string entry records no role; model-choice surveys
+            # and pilots are not part of the experiment.
+            if not isinstance(info, dict) or info.get("role", "") in EXCLUDED_ROLES:
                 continue
-            listed.setdefault(cid, (n, info.get("name", cid), info.get("role", "")))
+            first_round.setdefault(cid, n)
+            latest[cid] = (info.get("name", cid), info.get("role", ""))
         for scope, labels in data.get("analyst_labels", {}).items():
             # A map may repeat an earlier scope, but one that re-points its
             # labels would silently de-blind that scope's rates differently.
@@ -528,19 +521,11 @@ def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Conditio
             scopes[scope] = dict(labels)
             scope_file.setdefault(scope, path.name)
 
-    for cid, (n, name, role) in listed.items():
-        # A condition can be listed in every round's map while its files exist
-        # in one round only, so the round is wherever the files are.
-        round_idx, env_dir, logs = n, None, []
-        for i, folder in enumerate(folders):
-            env, log_dir = folder / cid, folder / "logs" / cid
-            if env.is_dir() or log_dir.is_dir():
-                round_idx = _round_index(folder, i)
-                env_dir = env if env.is_dir() else None
-                # A multi-model run keeps each model's logs in a subfolder
-                # named by its slug (logs/c_xxxx/<model slug>/); cells pick theirs.
-                logs = sorted(log_dir.rglob("*.eval")) if log_dir.is_dir() else []
-                break
+    for cid, (name, role) in latest.items():
+        # The round is wherever the files are; cells of a multi-model run pick
+        # their own logs from the per-model subfolders later.
+        found_round, env_dir, logs = find_condition_files(folders, cid)
+        round_idx = first_round[cid] if found_round is None else found_round
         in_scopes = tuple(scope for scope, labels in scopes.items() if cid in labels.values())
         conditions[cid] = Condition(cid, name, role, round_idx, env_dir, logs, in_scopes)
     return conditions, scopes
@@ -939,7 +924,7 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
     # --- rounds
     rounds = [
         Round(
-            index=(idx := _round_index(f, i)),
+            index=(idx := round_index(f, i)),
             tag=f.name,
             folder=f,
             summary=summaries.get(idx),
