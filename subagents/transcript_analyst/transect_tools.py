@@ -7,18 +7,27 @@ scanners can read (`.claude/docs/references/transect_reference.md`). This
 module does the mechanical parts:
 
 - the **structural scan**: Transect's four free scanners over every episode in
-  one condition's log directory, read back as dataframes;
-- an **episode table** and a **turn index** (each turn's message range, tools
-  and digest), so the Analyst reads compact tables, not raw transcripts;
-- a **window loader** that feeds Scout scanners one window of orchestrator
-  messages at a time;
+  one condition's log directory, read back as dataframes, with the turn
+  index built in the same pass;
+- an **episode table** and a **turn index** (each agent turn's message range,
+  tools and digest), so the Analyst reads compact tables, not raw transcripts;
+  ``agent_turn`` converts a turn from Transect's own frames, which count
+  summariser calls in older logs, into the index's numbering;
+- **windows files for the scan runner** (``scan_checks.py``):
+  ``runner_windows`` turns turn windows into message ranges, and
+  ``turn_windows`` gives one window per turn for a share-of-turns check;
+- a **window loader** and ``windowed_scanner`` for hand-built Scout scanners
+  that read windows;
 - **scan exclusions** and **timeline export** for quoted episodes.
 
 Transect needs Python 3.12+ and newer Inspect versions than many target
 projects pin, so everything here runs in one isolated environment
-(`ENV_PREFIX`), the same for every condition. Only Transect's public names are
-used; `transect()` itself is not, because it takes one sample per call,
-refuses a sample id repeated across logs, and always renders an HTML report.
+(`ENV_PREFIX`), the same for every condition. `transect()` itself is not used,
+because it takes one sample per call, refuses a sample id repeated across
+logs, and always renders an HTML report; so besides Transect's top-level names
+this imports from its internal ``transect.scanners`` modules (the structural
+scanners, turn digests and turn helpers), which a new pin must be checked
+against.
 """
 
 from __future__ import annotations
@@ -321,7 +330,30 @@ def _summariser_calls(events: list[Any]) -> set[Any]:
 
 
 def _index_transcript(transcript: Any, condition: str, info: Any, digest: DigestSettings | None) -> list[dict]:
-    """The turn index rows of one transcript (see :func:`turn_index`)."""
+    """The turn index rows of one transcript (see :func:`turn_index`).
+
+    Parameters
+    ----------
+    transcript : Transcript
+        A Scout transcript read with messages and the events Transect numbers
+        turns by (`READ_FOR_TURNS`).
+    condition : str
+        The opaque condition label ("" inside the structural scan, where
+        `turn_index` adds it afterwards).
+    info : Any
+        The transcript's identity: anything with ``task_id`` and
+        ``task_repeat`` (a Scout index entry, or the transcript itself).
+    digest : DigestSettings | None
+        Caps on each turn's digest; None for Transect's defaults.
+
+    Returns
+    -------
+    list[dict]
+        One row per agent turn (summariser calls left out), numbered 0..,
+        with ``transect_turn``, ``compaction_before``, ``message_start`` /
+        ``message_end`` (None for a turn with no messages of its own),
+        ``tools`` and ``digest``.
+    """
     position = {m.id: i for i, m in enumerate(transcript.messages) if m.id is not None}
     digests = {d.turn: digest_line(d) for d in turn_digests(transcript, digest)}
     events = list(transcript.events or [])
@@ -424,6 +456,12 @@ def _turn_index_scanner(digest: dict | None = None) -> Any:
 
 def _rows_from_scan(results: Any) -> list[tuple[dict, dict]]:
     """Each episode's index value from a structural scan, with its identity.
+
+    Parameters
+    ----------
+    results : transect.TransectResults
+        A :func:`structural_scan`, whose scan holds the turn index scanner's
+        results.
 
     Returns
     -------
@@ -620,7 +658,19 @@ def window_loader(windows: dict[str, list[tuple[int, int]]], index: list[dict]):
 
 
 def _turn_ranges(index: list[dict]) -> dict[str, dict[int, tuple[int, int]]]:
-    """Transcript id → turn → its inclusive message range, for placed turns only."""
+    """Transcript id → turn → its inclusive message range, for placed turns only.
+
+    Parameters
+    ----------
+    index : list[dict]
+        :func:`turn_index` rows.
+
+    Returns
+    -------
+    dict[str, dict[int, tuple[int, int]]]
+        e.g. ``{"t1": {0: (0, 1), 1: (2, 3)}}``; a turn with no messages of
+        its own is left out.
+    """
     ranges: dict[str, dict[int, tuple[int, int]]] = {}
     for r in index:
         if r["message_end"] is not None:
@@ -634,6 +684,19 @@ def _window_span(turns: dict[int, tuple[int, int]], lo: int, hi: int) -> tuple[i
     When every turn in the window is unplaced, their messages sit with the
     next placed turn (or, at the end, the previous one), so the window reads
     that turn rather than silently reading nothing.
+
+    Parameters
+    ----------
+    turns : dict[int, tuple[int, int]]
+        One episode's placed turns and their message ranges (`_turn_ranges`).
+    lo, hi : int
+        The window's first and last turn, inclusive.
+
+    Returns
+    -------
+    tuple[int, int] | None
+        The first message of the window's first placed turn and the last of
+        its last, e.g. ``(2, 9)``; None when the episode has no placed turn.
     """
     covered = [turns[t] for t in range(lo, hi + 1) if t in turns]
     if not covered:
