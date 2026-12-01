@@ -584,6 +584,98 @@ def _cost(prices: dict[str, float], tokens: dict[str, int]) -> float:
     return sum(tokens[k] * prices[k] for k in TOKEN_KINDS)
 
 
+def price_usage(prices: dict[str, float], usage: dict[str, Any]) -> float:
+    """USD for one call's raw API ``usage`` block at per-token prices.
+
+    Parameters
+    ----------
+    prices : dict[str, float]
+        USD per token for each of `TOKEN_KINDS`, as `PriceBook.for_call` returns.
+    usage : dict
+        The call's usage in any API shape `_tokens_from_call` reads, e.g.
+        ``{"input_tokens": 1000, "output_tokens": 20, "cache_read_input_tokens": 500}``.
+
+    Returns
+    -------
+    float
+        e.g. 0.00115 for that block at $1/M input, $5/M output, $0.10/M cache reads.
+    """
+    return _cost(prices, _tokens_from_call(usage))
+
+
+# The direct API each Inspect provider prefix is served from: the inverse of
+# `_HOST_VENDORS`, so the two can't disagree
+_VENDOR_HOSTS = {vendor: host for host, vendor in _HOST_VENDORS.items()}
+
+
+def inspect_price_key(model: str) -> tuple[str, str]:
+    """The (host, model id) pair `PriceBook.for_call` prices an Inspect model name by.
+
+    Parameters
+    ----------
+    model : str
+        An Inspect model name, e.g. ``openrouter/google/gemini-3.1-flash-lite``.
+
+    Returns
+    -------
+    tuple[str, str]
+        e.g. ``("openrouter.ai", "google/gemini-3.1-flash-lite")`` or
+        ``("api.anthropic.com", "claude-haiku-5-5")``; ``("", model)`` for an
+        unknown provider.
+    """
+    provider, _, rest = model.partition("/")
+    if provider == "openrouter":
+        return "openrouter.ai", rest
+    if provider in _VENDOR_HOSTS:
+        return _VENDOR_HOSTS[provider], rest
+    return "", model
+
+
+def model_calls_file(cost_file: str) -> str:
+    """The per-call usage log that sits beside an invocation's cost sidecar.
+
+    The same naming as `runner._model_calls_env` and the Analyst's call-log
+    hook, which run where this module isn't importable: the hook loads in a
+    bare child interpreter, and the runner doesn't import from ``scripts/``.
+
+    Parameters
+    ----------
+    cost_file : str
+        The launcher's sidecar, e.g. ``.../cost_iter_01_explorer_2.json``.
+
+    Returns
+    -------
+    str
+        e.g. ``.../model_calls_iter_01_explorer_2.jsonl``.
+    """
+    folder, name = os.path.split(cost_file)
+    stem = os.path.splitext(name)[0].removeprefix("cost_")
+    return os.path.join(folder, f"model_calls_{stem}.jsonl")
+
+
+def append_model_call(path: str, host: str, model: str, usage: dict[str, Any]) -> None:
+    """Append one call to a per-call usage log, in the line shape `collect_model_calls` prices.
+
+    Parameters
+    ----------
+    path : str
+        The log, e.g. from `model_calls_file`; its folder is created if needed.
+    host, model : str
+        Where the call went and the model id there, e.g. ``"api.anthropic.com"``
+        and ``"claude-haiku-5-5"``.
+    usage : dict
+        The call's raw usage block.
+
+    Returns
+    -------
+    None
+    """
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    record = {"t": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "host": host, "model": model, "usage": usage}
+    with open(path, "a") as f:
+        f.write(json.dumps(record) + "\n")
+
+
 def is_uptake_call_log(filename: str) -> bool:
     """Whether a ``model_calls_<stem>.jsonl`` is the Designer's uptake check, not the Analyst's scans.
 

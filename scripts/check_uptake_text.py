@@ -30,7 +30,7 @@ import json
 import os
 import sys
 
-from uptake_check import _agent_calls, _pattern, _reads, normalise
+from uptake_check import agent_calls, normalise, reads, text_pattern
 
 
 def _log_paths(target: str) -> list[str]:
@@ -60,18 +60,18 @@ def episodes_reached(log_paths: list[str], original_text: str, edited_text: str)
         counted when the original is not part of the edited text, as it is in
         an insertion), and all episodes, e.g. ``(3, 0, 3)``.
     """
-    from inspect_ai.log import read_eval_log
+    from inspect_ai.log import read_eval_log  # slow to load; only this path needs it
 
-    edited = _pattern(edited_text) if normalise(edited_text) else None
-    original = _pattern(original_text) if normalise(original_text) not in normalise(edited_text) else None
+    edited = text_pattern(edited_text) if normalise(edited_text) else None
+    original = text_pattern(original_text) if normalise(original_text) not in normalise(edited_text) else None
     reached = left = episodes = 0
     for path in log_paths:
         log = read_eval_log(path, resolve_attachments=True)
         for sample in log.samples or []:
-            calls = _agent_calls(sample)
+            calls = agent_calls(sample)
             episodes += 1
-            reached += edited is None or any(_reads(event, edited) for _i, event in calls)
-            left += original is not None and any(_reads(event, original) for _i, event in calls)
+            reached += edited is None or any(reads(event, edited) for _i, event in calls)
+            left += original is not None and any(reads(event, original) for _i, event in calls)
     return reached, left, episodes
 
 

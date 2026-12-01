@@ -752,3 +752,28 @@ def test_the_episode_seed_is_not_replayed(agent_log):
     sampler = _sampler_by_condition()
     _run_check(point, sampler, _reader(lambda t: "not_registered"))
     assert sampler.calls and all(c["config"].seed is None for c in sampler.calls)
+
+
+# ---------------------------------------------------------------------------
+# Code review tidy-ups
+# ---------------------------------------------------------------------------
+
+
+def test_limit_check_is_pure(agent_log, tmp_path):
+    # Asking whether the next condition fits must not move the forecast; recording a step does
+    session = _session(agent_log, tmp_path, budget=5.0)
+    session.spent = 1.0
+    assert session._limit_reason() is None and session._limit_reason() is None
+    assert session._max_step_cost == 0.0
+    session._record_step()
+    assert session._max_step_cost == 1.0
+    session.spent = 3.5
+    assert session._limit_reason() is None  # 3.5 + 1.0 still fits the $5
+    session._record_step()
+    assert session._limit_reason() == "budget reached ($3.50 of $5.00)"  # 3.5 + 2.5 doesn't
+
+
+def test_the_helpers_another_script_uses_are_public():
+    # check_uptake_text.py reads pilot logs with these
+    for name in ("agent_calls", "text_pattern", "reads"):
+        assert callable(getattr(uc, name))

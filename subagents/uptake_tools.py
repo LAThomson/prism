@@ -119,7 +119,7 @@ def build_uptake_tools(session: Any) -> list[Any]:
         "Check uptake of one variant's strengths: replay the episode to where the model reads the original "
         "text (or a later marker), sample its next turn under each strength and unedited, and "
         "return reader counts, test-awareness counts and blind realism flags. Never returns the "
-        "sampled turns. At most four checks per variant.",
+        f"sampled turns. At most {CHECKS_PER_VARIANT} checks per variant.",
         {
             "type": "object",
             "properties": {

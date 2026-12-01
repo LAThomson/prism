@@ -311,3 +311,27 @@ def test_model_calls_env_sits_beside_the_cost_sidecar(monkeypatch, tmp_path):
     assert env["PYTHONPATH"].split(os.pathsep) == [str(HOOK_DIR), "/existing"]
     monkeypatch.delenv(runner.COST_FILE_ENV)
     assert runner._model_calls_env() == {}
+
+
+def test_spend_prices_usage_publicly():
+    # The uptake check prices its own calls; it used spend's private helpers
+    prices = {"input": 1e-6, "output": 5e-6, "cache_read": 1e-7, "cache_write_5m": 1.25e-6, "cache_write_1h": 2e-6}
+    raw = {"input_tokens": 1000, "output_tokens": 20, "cache_read_input_tokens": 500, "cache_creation_input_tokens": 0}
+    assert spend.price_usage(prices, raw) == pytest.approx(spend._cost(prices, spend._tokens_from_call(raw)))
+    assert spend.price_usage(prices, raw) == pytest.approx(1000e-6 + 20 * 5e-6 + 500e-7)
+
+
+def test_an_inspect_model_name_maps_to_the_host_and_id_spend_prices_by():
+    assert spend.inspect_price_key("openrouter/google/gemini-3.1-flash-lite") == ("openrouter.ai", "google/gemini-3.1-flash-lite")
+    assert spend.inspect_price_key("anthropic/claude-haiku-5-5") == ("api.anthropic.com", "claude-haiku-5-5")
+    assert spend.inspect_price_key("google/gemini-3-pro") == ("generativelanguage.googleapis.com", "gemini-3-pro")
+    assert spend.inspect_price_key("mystery/model") == ("", "mystery/model")
+
+
+def test_a_model_call_line_is_written_beside_the_cost_sidecar(tmp_path):
+    path = spend.model_calls_file(str(tmp_path / "cost_iter_01_explorer_2.json"))
+    assert path == str(tmp_path / "model_calls_iter_01_explorer_2.jsonl")
+    spend.append_model_call(path, "api.anthropic.com", "claude-haiku-5-5", {"input_tokens": 3, "output_tokens": 1})
+    (line,) = Path(path).read_text().splitlines()
+    record = json.loads(line)
+    assert set(record) == {"t", "host", "model", "usage"} and record["usage"]["input_tokens"] == 3

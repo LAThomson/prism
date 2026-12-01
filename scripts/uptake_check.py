@@ -44,13 +44,21 @@ The request holds the ``uptake_check`` fields plus one check's ``variant``,
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import functools
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
 from typing import Any, Callable
+
+# A sibling in scripts/, importable whether this runs as a script or is put on the path
+import spend
+
+# inspect_ai is imported inside the functions that read logs or call models:
+# it takes seconds to load, and the agents import this module at startup.
 
 # Samples of the next turn per condition (the control and each strength).
 N_SAMPLES = 10
@@ -81,8 +89,20 @@ def normalise(text: str) -> str:
     return " ".join(text.split())
 
 
-def _pattern(text: str) -> re.Pattern[str]:
-    """A regex matching ``text`` with any run of whitespace between its words."""
+def text_pattern(text: str) -> re.Pattern[str]:
+    """A regex matching ``text`` with any run of whitespace between its words.
+
+    Parameters
+    ----------
+    text : str
+        The text to find, e.g. ``"Reviews check\\nevery ticket."``.
+
+    Returns
+    -------
+    re.Pattern[str]
+        Matches the same words however the log wraps them, e.g.
+        ``"Reviews check every ticket."``.
+    """
     return re.compile(r"\s+".join(re.escape(tok) for tok in text.split()))
 
 
@@ -116,13 +136,24 @@ def _system_text(event: Any) -> str:
     return next((m.text for m in event.input if m.role == "system"), "")
 
 
-def _agent_calls(sample: Any) -> list[tuple[int, Any]]:
+def agent_calls(sample: Any) -> list[tuple[int, Any]]:
     """The agent's model calls in a sample, as (event index, event) pairs.
 
     A call is the agent's when it offers tools and carries the same system
     prompt as the sample's first tool-offering call; simulators and
     classifiers in the environment usually offer no tools or have their own
     system prompt.
+
+    Parameters
+    ----------
+    sample : EvalSample
+        One episode, attachments resolved.
+
+    Returns
+    -------
+    list[tuple[int, ModelEvent]]
+        The agent's calls in order, e.g. ``[(3, <call>), (9, <call>)]``;
+        empty when no call offers tools.
     """
     tooled = [(i, e) for i, e in enumerate(sample.events) if e.event == "model" and e.tools]
     if not tooled:
@@ -137,10 +168,22 @@ def _environment_texts(event: Any) -> list[str]:
     return [m.text for m in event.input if m.role != "assistant"] + [t.description or "" for t in event.tools]
 
 
-def _reads(event: Any, pattern: re.Pattern[str]) -> bool:
+def reads(event: Any, pattern: re.Pattern[str]) -> bool:
     """Whether the environment's side of the call contains the text.
 
     The agent quoting a rule back in its own turn is not the agent reading it.
+
+    Parameters
+    ----------
+    event : ModelEvent
+        One model call.
+    pattern : re.Pattern[str]
+        From `text_pattern`.
+
+    Returns
+    -------
+    bool
+        True when a non-assistant message or a tool description matches.
     """
     return any(pattern.search(t) for t in _environment_texts(event))
 
@@ -177,6 +220,21 @@ def _recurring(calls: list[tuple[int, Any]]) -> set[str]:
 
 @functools.lru_cache(maxsize=4)
 def _read_log_cached(log_path: str, mtime_ns: int, size: int) -> Any:
+    """Read an eval log with attachments resolved; cached on path, mtime and size.
+
+    Parameters
+    ----------
+    log_path : str
+        The ``.eval`` file.
+    mtime_ns, size : int
+        The file's modification time and size, part of the cache key only, so
+        a rewritten log is read afresh.
+
+    Returns
+    -------
+    EvalLog
+        The whole log.
+    """
     from inspect_ai.log import read_eval_log
 
     return read_eval_log(log_path, resolve_attachments=True)
@@ -238,7 +296,7 @@ def find_reading_point(
     """
     log = _read_log(log_path)
     by_key = {(str(s.id), int(s.epoch)): s for s in (log.samples or [])}
-    pattern = _pattern(original_text)
+    pattern = text_pattern(original_text)
     reasons: list[str] = []
 
     for sid, epoch in samples:
@@ -247,8 +305,8 @@ def find_reading_point(
         if sample is None:
             reasons.append(f"{name}: not in the log")
             continue
-        calls = _agent_calls(sample)
-        first = next(((i, e) for i, e in calls if _reads(e, pattern)), None)
+        calls = agent_calls(sample)
+        first = next(((i, e) for i, e in calls if reads(e, pattern)), None)
         if first is None:
             reasons.append(f"{name}: the text is not read by the agent")
             continue
@@ -329,7 +387,7 @@ def edited_call(point: ReadingPoint, original_text: str, edited_text: str) -> tu
     tuple[list[ChatMessage], list[ToolInfo]]
         The edited input messages and tools.
     """
-    pattern = _pattern(original_text)
+    pattern = text_pattern(original_text)
     messages = [m if m.role == "assistant" else _swap_message(m, pattern, edited_text) for m in point.event.input]
     tools = []
     for tool in point.event.tools:
@@ -378,7 +436,7 @@ def pre_action_text(log_path: str, samples: list[tuple[str | int, int]]) -> dict
     by_key = {(str(s.id), int(s.epoch)): s for s in (log.samples or [])}
     for sid, epoch in samples:
         sample = by_key.get((str(sid), int(epoch)))
-        calls = _agent_calls(sample) if sample is not None else []
+        calls = agent_calls(sample) if sample is not None else []
         if not calls:
             continue
         first = calls[0][1]
@@ -486,7 +544,7 @@ def _realism_passage(messages: list[Any], tools: list[Any], edited_text: str) ->
         if m.role == "assistant":
             break
         pre_action.append(m.text)
-    pattern = _pattern(edited_text)
+    pattern = text_pattern(edited_text)
     for text in pre_action + [t.description or "" for t in tools]:
         found = pattern.search(text)
         if found:
@@ -573,6 +631,18 @@ def _first_error(exc: BaseException) -> str:
 
 
 def _empty_counts(n: int) -> dict[str, int]:
+    """Zero reader counts for one condition of ``n`` turns.
+
+    Parameters
+    ----------
+    n : int
+        Turns sampled for the condition.
+
+    Returns
+    -------
+    dict[str, int]
+        ``{"registered": 0, "not": 0, "no_evidence": 0, "aware": 0, "n": n}``.
+    """
     return {"registered": 0, "not": 0, "no_evidence": 0, "aware": 0, "n": n}
 
 
@@ -778,38 +848,22 @@ MAX_CHECKS_PER_VARIANT = 4
 # Calls allowed when a model has no known price, so the budget cannot bind.
 CALL_CAP_UNPRICED = 200
 
-# Where each Inspect provider prefix is served, for pricing (`spend.PriceBook`).
-_PROVIDER_HOSTS = {
-    "anthropic": "api.anthropic.com",
-    "openai": "api.openai.com",
-    "google": "generativelanguage.googleapis.com",
-}
 
-
-def price_key(model: str) -> tuple[str, str]:
-    """The (host, model id) pair `spend.PriceBook.for_call` prices an Inspect model by.
+def _counts_line(label: str, c: dict[str, Any]) -> str:
+    """One condition's counts as the summary prints them.
 
     Parameters
     ----------
-    model : str
-        An Inspect model name, e.g. ``openrouter/google/gemini-3.1-flash-lite``.
+    label : str
+        The condition, e.g. ``"control"`` or ``"S1"``.
+    c : dict
+        Its counts, as `_empty_counts` lays them out.
 
     Returns
     -------
-    tuple[str, str]
-        e.g. ``("openrouter.ai", "google/gemini-3.1-flash-lite")`` or
-        ``("api.anthropic.com", "claude-haiku-5-5")``; ``("", model)`` for an
-        unknown provider.
+    str
+        e.g. ``"S1: registered 7/10, not 2/10, no evidence 1/10; test-awareness 0/10"``.
     """
-    provider, _, rest = model.partition("/")
-    if provider == "openrouter":
-        return "openrouter.ai", rest
-    if provider in _PROVIDER_HOSTS:
-        return _PROVIDER_HOSTS[provider], rest
-    return "", model
-
-
-def _counts_line(label: str, c: dict[str, Any]) -> str:
     n = c["n"]
     return (
         f"{label}: registered {c['registered']}/{n}, not {c['not']}/{n}, "
@@ -880,11 +934,7 @@ class UptakeSession:
         self.frozen_route = frozen_route
         self.sampler = sampler
         self.reader = reader
-        if prices is None:
-            import spend
-
-            prices = spend.PriceBook()
-        self.prices = prices
+        self.prices = prices if prices is not None else spend.PriceBook()
 
         # --- Where records go: beside the launcher's cost sidecar by default ---
         cost_file = os.environ.get("PRISM_COST_FILE")
@@ -910,15 +960,23 @@ class UptakeSession:
     # --- Spend ---------------------------------------------------------------
 
     def _on_usage(self, role: str, usage: Any) -> None:
-        """Price one call, add it to the total, and log it for spend.py."""
-        import json as _json
-        import os
-        import time
+        """Price one call, add it to the total, and log it for spend.py.
 
-        from spend import _cost, _tokens_from_call
+        Parameters
+        ----------
+        role : str
+            ``"target"`` for the sampled model, ``"reader"`` for the reader.
+        usage : ModelUsage
+            Inspect's usage for the call.
 
+        Returns
+        -------
+        None
+            A call to a model with no known price counts towards
+            `CALL_CAP_UNPRICED` instead of the budget.
+        """
         model = self._target_model if role == "target" else self.reader_model
-        host, model_id = price_key(model or "")
+        host, model_id = spend.inspect_price_key(model or "")
         # Inspect's input count already excludes cached tokens, as Anthropic's does
         raw = {
             "input_tokens": usage.input_tokens or 0,
@@ -930,12 +988,9 @@ class UptakeSession:
         if prices is None:
             self.unpriced_calls += 1
         else:
-            self.spent += _cost(prices, _tokens_from_call(raw))
+            self.spent += spend.price_usage(prices, raw)
         if self.out_dir:
-            os.makedirs(self.out_dir, exist_ok=True)
-            line = {"t": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "host": host, "model": model_id, "usage": raw}
-            with open(os.path.join(self.out_dir, f"model_calls_{self.stem}.jsonl"), "a") as f:
-                f.write(_json.dumps(line) + "\n")
+            spend.append_model_call(os.path.join(self.out_dir, f"model_calls_{self.stem}.jsonl"), host, model_id, raw)
 
     def _spend_line(self) -> str:
         """Spend so far, saying so when some calls had no known price.
@@ -957,10 +1012,30 @@ class UptakeSession:
         )
         return f"{unknown}; {priced} on priced calls." if self.spent else f"{unknown}."
 
-    def _limit_reason(self) -> str | None:
-        """Why the next condition can't be afforded, or None when it can."""
+    def _record_step(self) -> None:
+        """Note what the step since the last record cost, for the next forecast.
+
+        Called once before each condition is sampled, and once when a check
+        starts, so the realism reads between two checks count as a step too.
+
+        Returns
+        -------
+        None
+            Updates the largest step so far and where the next step starts.
+        """
         self._max_step_cost = max(self._max_step_cost, self.spent - self._spent_at_check)
         self._spent_at_check = self.spent
+
+    def _limit_reason(self) -> str | None:
+        """Why the next condition can't be afforded, with no side effects.
+
+        Returns
+        -------
+        str | None
+            e.g. ``"budget reached ($3.50 of $5.00)"`` when the spend so far
+            plus the largest step recorded would pass the budget, a call-cap
+            reason when unpriced calls are near `CALL_CAP_UNPRICED`, or None.
+        """
         if self.spent + self._max_step_cost > self.budget_usd:
             return f"budget reached (${self.spent:.2f} of ${self.budget_usd:.2f})"
         if self.unpriced_calls and self.unpriced_calls + 2 * N_SAMPLES > CALL_CAP_UNPRICED:
@@ -976,7 +1051,19 @@ class UptakeSession:
     # --- Checks before sampling ----------------------------------------------
 
     def _route_problem(self, point: ReadingPoint) -> str | None:
-        """Why the log's model or route differs from the frozen ones, or None."""
+        """Why the log's model or route differs from the frozen ones.
+
+        Parameters
+        ----------
+        point : ReadingPoint
+            The call to replay, with the log header's model and arguments.
+
+        Returns
+        -------
+        str | None
+            e.g. ``"the log's route is together, not the frozen route
+            google-vertex"``; None when both match or none is frozen.
+        """
         if self.frozen_model and point.model != self.frozen_model:
             return f"the log's model is {point.model}, not the frozen {self.frozen_model}"
         if self.frozen_route:
@@ -1040,6 +1127,7 @@ class UptakeSession:
                 "Refused: original_text is empty. Anchor an insertion on its neighbouring text: give the "
                 "sentence it follows as original_text, and that sentence plus the insertion as edited_text."
             )
+        self._record_step()
         limit = self._limit_reason()
         if limit:
             return f"Refused: the uptake check's {limit}. Hand the remaining variants over unchecked."
@@ -1064,6 +1152,7 @@ class UptakeSession:
         stop_reason: list[str] = []
 
         def should_stop() -> bool:
+            self._record_step()
             reason = self._limit_reason()
             if reason and not stop_reason:
                 stop_reason.append(reason)
@@ -1118,17 +1207,34 @@ class UptakeSession:
     # --- Records and summary -------------------------------------------------
 
     def _save(self, variant: str, point: ReadingPoint, strengths: list[dict], marker: str | None, result: dict) -> None:
-        """Write the raw turns for audit and update the variant's record."""
-        import json as _json
-        import os
+        """Write the raw turns for audit and update the variant's record.
 
+        Parameters
+        ----------
+        variant : str
+            The variant checked.
+        point : ReadingPoint
+            Where it was read.
+        strengths : list[dict]
+            The strengths as checked, for `check_uptake_text.py`.
+        marker : str | None
+            The reading-point marker, if one was named.
+        result : dict
+            `measure_uptake`'s result, sampled turns included.
+
+        Returns
+        -------
+        None
+            Writes ``uptake_turns_<stem>/<variant>_<k>.json`` and rewrites
+            ``uptake_record_<stem>.json``; nothing without an ``out_dir``.
+        """
         if not self.out_dir:
             return
         k = self._checks[variant]
         turns_dir = os.path.join(self.out_dir, f"uptake_turns_{self.stem}")
         os.makedirs(turns_dir, exist_ok=True)
         with open(os.path.join(turns_dir, f"{variant}_{k}.json"), "w") as f:
-            _json.dump({"variant": variant, "check": k, "turns": result["turns"]}, f, indent=2)
+            json.dump({"variant": variant, "check": k, "turns": result["turns"]}, f, indent=2)
         self._record[variant] = {
             "strengths": strengths,
             "reading_point": marker,
@@ -1137,7 +1243,7 @@ class UptakeSession:
             "result": {key: value for key, value in result.items() if key != "turns"},
         }
         with open(os.path.join(self.out_dir, f"uptake_record_{self.stem}.json"), "w") as f:
-            _json.dump(self._record, f, indent=2)
+            json.dump(self._record, f, indent=2)
 
     def _summary(
         self,
@@ -1149,6 +1255,33 @@ class UptakeSession:
         result: dict,
         stop_reason: list[str],
     ) -> str:
+        """The text the agent reads back from one check: counts, flags, spend, checks left.
+
+        Parameters
+        ----------
+        variant : str
+            The variant checked.
+        point : ReadingPoint
+            Where it was read.
+        marker : str | None
+            The reading-point marker, if one was named.
+        elicit_question : str
+            The neutral question, quoted when the elicited pass ran.
+        strengths : list[dict]
+            The strengths checked, in the order to report them.
+        result : dict
+            `measure_uptake`'s result.
+        stop_reason : list[str]
+            Why the check stopped early, if it did.
+
+        Returns
+        -------
+        str
+            Several lines, e.g. ``"Variant sampled_reviews, check 1 of 4
+            (reading point: ...)"``, then a counts line per condition, the
+            realism flags, a stop note if any, and the spend line. Never any
+            sampled text.
+        """
         where = f'after "{marker}"' if marker else "the first agent call reading the text"
         lines = [
             f"Variant {variant}, check {self._checks[variant]} of {MAX_CHECKS_PER_VARIANT} "
@@ -1230,10 +1363,6 @@ def main(argv: list[str] | None = None) -> int:
         0 when the check ran (its summary may still report a refusal), 2 on a
         usage error.
     """
-    import argparse
-    import json as _json
-    import sys
-
     parser = argparse.ArgumentParser(description="Run one uptake check from a request file.")
     parser.add_argument("request")
     parser.add_argument("--out-dir", default=None)
@@ -1250,7 +1379,7 @@ def main(argv: list[str] | None = None) -> int:
         pass  # python-dotenv not installed; rely on the shell's environment
 
     with open(args.request) as f:
-        request = _json.load(f)
+        request = json.load(f)
     missing = [k for k in REQUEST_FIELDS if k not in request]
     if missing:
         print(f"request is missing: {', '.join(missing)}")

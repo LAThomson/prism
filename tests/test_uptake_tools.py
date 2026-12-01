@@ -30,3 +30,14 @@ def test_restricted_entries_cover_eval_logs_and_saved_turns():
         "/inv/artefacts/explorer/uptake_turns_iter_01_explorer_1/v_1.json",
     ):
         assert any(_pattern_matches(p, path) for p in patterns), path
+
+
+def test_the_check_cap_is_stated_from_one_constant():
+    # The cap appeared in five places; the tool description now takes it from the constant, and
+    # the prompts' words are pinned to it here
+    from subagents.variant_designer.system_prompt import SYSTEM_PROMPT
+
+    tools = {t.name: t for t in uptake_tools.build_uptake_tools(object())}
+    assert f"At most {uptake_tools.CHECKS_PER_VARIANT} checks per variant" in tools["check_uptake"].description
+    words = {4: "four"}[uptake_tools.CHECKS_PER_VARIANT]
+    assert f"({words} checks in all)" in SYSTEM_PROMPT
