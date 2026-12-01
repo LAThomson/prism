@@ -60,15 +60,11 @@ A result the page needs but hides or omits; figures given vaguely where the exac
 
 ### Other questions a reader would ask
 
-Anything a competent reader would question that the page does not answer, and passages that could go. The page should be short and direct; contrast framing ("X rather than Y") and stilted sentences are flagged here.
+Anything a competent reader would question that the page does not answer, and passages that could go. The page should be short and direct; sentences that break the style rules (`.claude/docs/references/report_style.md`), such as contrast framing ("X rather than Y") or stilted phrasing, are flagged here.
 
 ### Figures *(only if applicable)*
 
 Present when the request carries `figure_images` (figure pictures). Each figure with a problem, named by its caption: labels too small or cut to read, marks or text crowding each other, a figure that shows something other than its caption or the surrounding prose says, or one that makes no point the page needs. "None found." when every figure reads cleanly.
-
-### Checks of transcribed figures *(only if applicable)*
-
-Present when claims on the page carry transcribed figures (a run without verdict or rates records). For each, whether its counts, check status and reason match the findings report and the transcripts.
 
 ---
 

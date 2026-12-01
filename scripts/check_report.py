@@ -208,7 +208,6 @@ ROLE_HEADINGS: dict[str, dict[str | None, tuple[str, ...]]] = {
             "Buried or missing results",
             "Other questions a reader would ask",
             "Figures",
-            "Checks of transcribed figures",
         )
     },
     "report_line_editor": {None: ("Edits",)},
@@ -230,7 +229,7 @@ SUBSECTION_PREFIXES: dict[str, dict[str, tuple[str, ...]]] = {
 
 # Headings the contracts mark *(only if applicable)*: allowed in position,
 # not required.
-OPTIONAL_HEADINGS: frozenset[str] = frozenset({"Variant Dependencies", "Figures", "Checks of transcribed figures"})
+OPTIONAL_HEADINGS: frozenset[str] = frozenset({"Variant Dependencies", "Figures"})
 
 # All contracts specify level-3 headings for report sections.
 SECTION_LEVEL = 3

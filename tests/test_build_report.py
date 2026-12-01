@@ -608,6 +608,9 @@ def test_contracts_name_the_launchers_output_paths_and_the_re_asks(tmp_path, exa
 def test_writer_prompt_and_contract_document_counts_measures_and_percentages():
     """The writer is told about the count block, which measure a bare value reads, and "95%".
 
+    The block grammar (which measure a bare value reads) lives only in the
+    contract; the prompt carries the usage rules (counts, "95%").
+
     Returns
     -------
     None
@@ -615,9 +618,9 @@ def test_writer_prompt_and_contract_document_counts_measures_and_percentages():
     from subagents.report_writer.system_prompt import SYSTEM_PROMPT
 
     writer = (CONTRACTS / "report_writer_interface_contract.md").read_text()
+    assert "verdict measure" in writer and "claim's measure" in writer and "noise band" in writer
     for doc in (SYSTEM_PROMPT, writer):
         assert '<v k="rate|k|n|kappa"' in doc or '<v k="k" cond="c_xxxx"/>' in doc
-        assert "verdict" in doc and "claim's measure" in doc and "noise band" in doc
         assert "95%" in doc
     assert '<v k="k" cond="c_xxxx"/>' in SYSTEM_PROMPT and "of <v k=\"n\"" in SYSTEM_PROMPT
 

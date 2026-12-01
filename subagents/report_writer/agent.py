@@ -12,6 +12,11 @@ from subagents.runner import INVESTIGATION_REQUESTS, contract_section, reask_sec
 # so it never adds one.
 FIGURE_GUIDE = ".claude/docs/references/report_figure_guide.md"
 
+# The sentence-level style rules, shared with the line editor and the cold
+# reader so all three hold the page to one standard; embedded for the same
+# reason as the guide.
+STYLE_GUIDE = ".claude/docs/references/report_style.md"
+
 ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
 DISALLOWED_TOOLS = ["Edit", "Write", "Bash", "WebSearch", "WebFetch"]
 
@@ -189,6 +194,7 @@ async def run_report_writer(cwd: str | None = None, **data: Any) -> str:
     digest = read_embedded(data["digest_path"], "digest_path")
     example = read_embedded(data["example_path"], "example_path")
     guide = read_embedded(scaffold_doc(FIGURE_GUIDE), "figure guide")
+    style = read_embedded(scaffold_doc(STYLE_GUIDE), "style rules")
     # Every Writer opened these first, a turn per file, each turn re-reading
     # the whole conversation; in the request they cost one read.
     findings = _optional_file(os.path.join(data["investigation_path"], "FINDINGS-REPORT.md"))
@@ -248,6 +254,12 @@ The figures you can add with `<chart>`, when each earns its place, each
 kind's attributes and limits, and how to caption it.
 
 {guide}
+
+## Style Rules
+
+The standard for every sentence on the page.
+
+{style}
 """
 
     # A science-of-evals run keeps the same page, with its own vocabulary and,

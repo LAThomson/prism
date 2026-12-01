@@ -439,16 +439,33 @@ def test_predict_svg_rejects_impossible_directions_at_the_extremes(tmp_path):
     assert any("drop" in e for e in fill(src, run).errors)
 
 
-def test_writer_prompt_and_contract_list_every_check_state():
-    """The writer transcribes ``check`` for runs without records, so it must know every state the builder accepts."""
+def test_style_rules_live_in_one_file_all_three_report_roles_read():
+    """Writer, line editor and reader hold the page to one copy of the style rules."""
+    import inspect
+
     from conftest import REPO_ROOT
 
-    from _report_data import CHECKS
+    from subagents.report_line_editor import agent as editor
+    from subagents.report_reader import agent as reader
+    from subagents.report_writer import agent as writer
+
+    style = ".claude/docs/references/report_style.md"
+    assert (REPO_ROOT / style).is_file()
+    assert writer.STYLE_GUIDE == style and "{style}" in inspect.getsource(writer)
+    for module in (editor, reader):
+        assert style in inspect.getsource(module)
+    # The rules themselves are not restated in the prompts.
+    from subagents.report_line_editor.system_prompt import SYSTEM_PROMPT as EDITOR
+    from subagents.report_writer.system_prompt import SYSTEM_PROMPT as WRITER
+
+    for prompt in (WRITER, EDITOR):
+        assert "Make every pronoun's referent obvious" not in prompt
+
+
+def test_writer_prompt_names_the_no_check_tag():
+    """An edit run without a check gets a neutral tag, and the writer must say so plainly."""
     from subagents.report_writer.system_prompt import SYSTEM_PROMPT
 
-    contract = (REPO_ROOT / ".claude" / "docs" / "contracts" / "report_writer_interface_contract.md").read_text()
-    states = 'check="' + "|".join(CHECKS) + '"'
-    assert states in SYSTEM_PROMPT and states in contract
     assert '"no check"' in SYSTEM_PROMPT
 
 
@@ -823,15 +840,19 @@ def test_edit_text_without_base_folder_compares_with_the_rounds_control(tmp_path
 
 
 def test_writer_prompt_and_contract_document_labels_and_round_names():
-    """The writer must be told exactly what the renderers accept for names and rounds."""
+    """The writer must be told exactly what the renderers accept for names and rounds.
+
+    The grammar lives in the contract only; the prompt points the Writer to it.
+    """
     from conftest import REPO_ROOT
 
     from subagents.report_writer.system_prompt import SYSTEM_PROMPT
 
     contract = (REPO_ROOT / ".claude" / "docs" / "contracts" / "report_writer_interface_contract.md").read_text()
-    for doc in (SYSTEM_PROMPT, contract):
-        assert "<labels>" in doc and '<l cond="c_xxxx"' in doc and 'about="' in doc and '<l measure="' in doc and '<l round="N">' in doc
-        assert '<p round="report">' in doc
+    assert "<labels>" in contract and '<l cond="c_xxxx"' in contract and 'about="' in contract
+    assert '<l measure="' in contract and '<l round="N">' in contract and '<l model="' in contract
+    assert '<p round="report">' in contract
+    assert "contract's **Blocks** section" in SYSTEM_PROMPT and "<labels>" in SYSTEM_PROMPT
     # The old wording promised a "Predictions" entry the renderer never drew.
     assert "Start, each round, Predictions, Report" not in SYSTEM_PROMPT
 

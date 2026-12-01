@@ -68,6 +68,7 @@ bring it within size.
     prompt = (
         contract_section(
             ".claude/docs/contracts/report_line_editor_interface_contract.md",
+            ".claude/docs/references/report_style.md",
             ".claude/docs/references/report_reader_feedback.md",
         )
         + "\n\n"

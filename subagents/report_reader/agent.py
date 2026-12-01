@@ -117,6 +117,7 @@ warning against the run's files.
     prompt = (
         contract_section(
             ".claude/docs/contracts/report_reader_interface_contract.md",
+            ".claude/docs/references/report_style.md",
             ".claude/docs/references/report_reader_feedback.md",
         )
         + "\n\n"

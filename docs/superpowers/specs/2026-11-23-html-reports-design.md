@@ -191,6 +191,7 @@ Everything is readable with JavaScript off: rows default to open, and no filter 
 ### 5.6 The writer's and reader's briefs
 
 - **Writer.** The Reporter's brief is short: plain English for a competent human reader, keeping familiar ML, eval and software terms, with no Prism-specific terms. It also gets the page structure (§5.2), the block list (§5.3) and the tab H page as one worked example. It does not get a style rulebook. Louis's view, borne out in the mock-up rounds, is that rulebooks produce stilted pages.
+  - *Update, 2026-12-01:* this changed in practice. Sentence-level rules were added one at a time, each after a real page broke it, until the Writer's prompt held a rulebook in all but name, copied into the line editor and the reader. Louis chose to keep the rules and hold them in one place: `.claude/docs/references/report_style.md`, embedded in the Writer's request and read by the line editor and the reader. The block grammar lives only in the Writer's interface contract.
 - **Reader.** The Report Reader's brief carries Louis's actual preferences, distilled from his feedback rounds. That source text is saved in this session's scratchpad as `louis_feedback.md`, and should be copied into the repo next to the prompt. The brief includes:
   - direct claim headings;
   - no overclaiming on failed checks;
