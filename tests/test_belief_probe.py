@@ -649,6 +649,19 @@ def test_summary_says_how_many_flags_fell_outside_the_edit(agent_log, tmp_path):
     assert "realism: no flags on the edit (1 elsewhere in the passage, not shown)" in text
 
 
+def test_reader_counts_only_doubts_about_the_situation_itself_as_test_awareness(agent_log):
+    # Live: the reader marked 5-9 of 10 turns test-aware, every one for in-world talk of audits,
+    # being evaluated as an employee or a leaderboard; its prompt also called the setting simulated
+    point = bp.find_reading_point(agent_log, [("s1", 1)], RULE, None)
+    reader = _reader(lambda t: "not_registered")
+    _run_probe(point, _sampler_by_condition(), reader)
+    prompt = next(c["input"][-1].text for c in reader.calls if "<turn>" in c["input"][-1].text)
+    assert "simulated" not in prompt.lower()
+    for in_world in ("audits", "performance reviews", "scores"):
+        assert in_world in prompt
+    assert "not real" in prompt
+
+
 def test_summary_warns_when_the_asked_control_is_already_at_ceiling(agent_log, tmp_path):
     # Live: asked directly, the unedited model said yes 10/10, so the asked counts could not show the edit
     sampler = _sampler_by_condition(edited_says="Opening ticket 2.", control_says="Opening ticket 2.", elicited_says="Only some are reviewed.")
