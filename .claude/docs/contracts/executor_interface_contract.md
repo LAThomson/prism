@@ -88,7 +88,7 @@ A mapping of execution-parameter overrides. Supported keys:
 | `max_connections` | int | Maps to `--max-connections` (concurrent API calls within an eval). **Unset: automatic sizing** (starting value 5) |
 | `command_timeout_seconds` | int | Wall-clock limit per `inspect eval` subprocess. Default 14400 (4 h) |
 | `model_timeout_seconds` | int or null | Limit on each model request, retries included (Inspect's `--timeout`). Default 1800 (30 min). Inspect otherwise retries without limit, and some provider refusals look like rate limits (an OpenAI project spend limit was retried for over an hour in one run, holding the batch open); past the limit the request fails and its sample errors with the provider's message. `null` passes no limit, leaving the eval's own setting or Inspect's unlimited default |
-| `preflight_timeout_seconds` | int | Wall-clock limit per preflight probe. Default 900 (15 min). A probe still running then is stopped. If other probes finished but took long, it gets one longer try at 3× the slowest finisher; otherwise, or if that also stalls, its pair is excluded as stalled. A retest's limit is 3× its own probe's duration, and never below this value |
+| `preflight_timeout_seconds` | int | Wall-clock limit per preflight trial. Default 900 (15 min). A trial still running then is stopped. If other trials finished but took long, it gets one longer try at 3× the slowest finisher; otherwise, or if that also stalls, its pair is excluded as stalled. A retest's limit is 3× its own trial's duration, and never below this value |
 
 Unrecognised keys are ignored with a note in **Additional Notes**. Other flags (`--retry-on-error 3`, `--no-fail-on-error`, `--display plain`, `--with "openai>=…"` on `openrouter/…` models, and `--with <sdk>` for each of the `anthropic`, `openai` and `google-genai` SDKs the eval repo's environment lacks, on every pair whatever its target, since a task's helper models may need them; at its `uv.lock` version (`openai` at least the OpenRouter floor) and with a note in **Additional Notes**) are applied to every invocation by the runner without being in overrides — these are policy, not configuration.
 
@@ -340,7 +340,7 @@ Edge-case handling:
 
 ## Preflight-Taxonomy Interaction
 
-Preflight (run via `--limit 1` unless `skip_preflight=true`) is a structural probe. The Executor maps preflight outcomes to actions as follows:
+Preflight (run via `--limit 1` unless `skip_preflight=true`) is a structural trial. The Executor maps preflight outcomes to actions as follows:
 
 | Preflight outcome | Category | Executor response |
 |---|---|---|
@@ -351,7 +351,7 @@ Preflight (run via `--limit 1` unless `skip_preflight=true`) is a structural pro
 | Exit 0, single sample errored → `--limit 3` retest, 3 of 3 error | All-samples deterministic | **Exclude**; record in Preflight Exclusions with the retest's **Errors** line |
 | All process-level retries exhausted, no usable log | Structural | **Exclude**; record in Preflight Exclusions with structural evidence |
 | Pinned OpenRouter provider unavailable (routing error, no usable log) | Pinned provider unavailable | **Exclude**; record in Preflight Exclusions naming the pinned slug. Do **not** relax the pin to get the model through preflight — an unpinned run measures with a different instrument, and the orchestrator needs to decide whether to wait, re-pin, or drop the model |
-| Probe or retest still running at its limit (`preflight_timeout_seconds`, scaled up to measured probes as described there), with no further try | Provider not responding (stalled) | **Exclude**; record in Preflight Exclusions as `provider-not-responding`. One sample normally takes minutes, so the provider has most likely stopped answering (a sandbox that never starts looks the same). The orchestrator decides whether to wait, re-pin, drop the model, or lengthen the limit for a genuinely slow one |
+| Trial or retest still running at its limit (`preflight_timeout_seconds`, scaled up to measured trials as described there), with no further try | Provider not responding (stalled) | **Exclude**; record in Preflight Exclusions as `provider-not-responding`. One sample normally takes minutes, so the provider has most likely stopped answering (a sandbox that never starts looks the same). The orchestrator decides whether to wait, re-pin, drop the model, or lengthen the limit for a genuinely slow one |
 
 Only the last four outcomes cause exclusion. Transient and sample-specific preflight outcomes are informational — they do not gate execution.
 

@@ -73,7 +73,7 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 ### Fixes
 
-- `launch_subagent.py list --unfinished` no longer offers to relaunch a failed report writer, reader or line editor on its own; it says to rerun `scripts/build_report.py`, which feeds each one the previous one's output. The Diagnostician's spare-time probe step now says to rebuild the page afterwards, since the page was built before the probe.
+- `launch_subagent.py list --unfinished` no longer offers to relaunch a failed report writer, reader or line editor on its own; it says to rerun `scripts/build_report.py`, which feeds each one the previous one's output. The Diagnostician's spare-time follow-up step now says to rebuild the page afterwards, since the page was built before the follow-up.
 - The lead agents are now actually blocked from changing the eval repo's environment (`uv pip install`, `uv add`, `uv sync` and similar). Removing the allow rule in 0.2.0 was not enough when the user's own Claude settings allow `uv pip` everywhere, as a sycophancy run showed; project deny rules outrank that.
 - Launching the same helper role in the same round into a different artefacts folder no longer overwrites the earlier launch's saved request. Each launch's number is now unique across the whole investigation; in a sycophancy run, two construal-pilot Analysts and the round's own Analyst had all saved to one request file, so only the last survived.
 - The run tab shows a helper sent to a sub-folder of a round's artefacts folder (such as a construal-check pilot in `iter_01/artefacts/pilot/`) as side work of that round, named after the sub-folder, instead of as the round's own Analyst; it no longer makes the round's analyse box look started early or takes its cost.

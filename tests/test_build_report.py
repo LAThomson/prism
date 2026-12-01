@@ -654,10 +654,10 @@ def test_symlinked_builder_launches_from_the_target_repo(tmp_path):
     for name in ("build_report.py", "launch_subagent.py"):
         (target / "scripts" / name).symlink_to(Path(build_report.SCAFFOLD_ROOT) / "scripts" / name)
 
-    probe = "import launch_subagent; print('ROOT=' + launch_subagent.TARGET_ROOT)\n"
+    snippet = "import launch_subagent; print('ROOT=' + launch_subagent.TARGET_ROOT)\n"
     proc = subprocess.run(
         [sys.executable, "-q", "-i", str(target / "scripts" / "build_report.py"), "--help"],
-        input=probe, capture_output=True, text=True, timeout=120,
+        input=snippet, capture_output=True, text=True, timeout=120,
     )  # fmt: skip
     roots = [line.split("ROOT=", 1)[1].strip() for line in proc.stdout.splitlines() if "ROOT=" in line]
     assert roots == [str(target)], proc.stdout + proc.stderr

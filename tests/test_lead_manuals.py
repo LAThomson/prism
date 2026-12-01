@@ -233,10 +233,10 @@ def test_changelog_gives_both_run_types_the_page():
     assert "one panel per model" in entry
 
 
-def test_phase4_and_spare_time_probes_write_their_verdict_record():
+def test_phase4_and_spare_time_follow_up_writes_their_verdict_record():
     """Rounds outside the 3a-3d loop still get a verdict record (3d step 11).
 
-    Phase 4 and the spare-time probe each run "through the ordinary 3a-3c
+    Phase 4 and the spare-time follow-up each run "through the ordinary 3a-3c
     machinery", which stops before 3d, where the record is written; without
     it their rounds have no check tags or plotted rates on the page.
 

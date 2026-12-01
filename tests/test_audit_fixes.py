@@ -259,7 +259,7 @@ def test_spend_sums_every_attempt_and_falls_back_for_old_status_files(tmp_path):
 
 
 def test_preflight_and_retried_attempts_are_recorded(tmp_path, fake_eval_script, monkeypatch):
-    """Probe + failed first attempt + successful retry: three attempts' tokens, not one."""
+    """Trial + failed first attempt + successful retry: three attempts' tokens, not one."""
     monkeypatch.setenv("FAKE_EVAL_MODE", "transient_then_ok")
     path, _ = make_request(tmp_path, conditions={"c_1": {"task": "task.py", "args": {}}})
     run_dir, problems = ee.prepare_run(path)
@@ -268,7 +268,7 @@ def test_preflight_and_retried_attempts_are_recorded(tmp_path, fake_eval_script,
     ee.run_worker(run_dir)
     entry = ee.Status.load(run_dir).data["pairs"]
     (pair,) = entry.values()
-    # The probe's first attempt fails without usage, its retry succeeds; the
+    # The trial's first attempt fails without usage, its retry succeeds; the
     # full run succeeds first time — every attempt that spent tokens is kept.
     assert len(pair["usage_attempts"]) >= 2
     assert pair["usage_attempts"][-1] == pair["model_usage"]

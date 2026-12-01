@@ -622,7 +622,7 @@ def substitute_fake_eval(run_dir: str, fake_script: str, *, prefix: str = "") ->
         The `fake_eval_script` fixture's path.
     prefix : str
         Shell text placed before the main command only (not the preflight or
-        retest probes), e.g. a sentinel-file gate that holds the pair running.
+        retest trials), e.g. a sentinel-file gate that holds the pair running.
     """
     plan_path = Path(run_dir) / "plan.json"
     plan = json.loads(plan_path.read_text())

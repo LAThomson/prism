@@ -15,7 +15,7 @@ Sums four telemetry sources:
 - **Eval token usage** — per condition-model pair, recorded in each batch
   run's ``status.json`` by ``scripts/execute_evals.py`` from the eval log
   header's ``model_usage``: every attempt's (``usage_attempts`` — preflight
-  probe, retest, and each full-run attempt including retried ones), or the
+  trial, retest, and each full-run attempt including retried ones), or the
   final attempt's alone in a status file written before that field existed.
 - **The Analyst's own model calls** — ``model_calls_*.jsonl`` files, one line
   per call that the Transcript Analyst's scanner and validator scripts make,

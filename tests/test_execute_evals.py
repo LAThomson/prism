@@ -237,14 +237,14 @@ def test_build_pairs_renders_policy_flags_routing_and_defaults(tmp_path):
     assert f"--sample-id blackmail_none-none_replacement --epochs 30 --max-connections {ee.DEFAULT_MAX_CONNECTIONS}" in cmd
     # JSON (not Python) rendering of the -M object, lowercase false.
     assert "-M 'provider={\"order\": [\"novita\"], \"allow_fallbacks\": false}'" in cmd
-    # Pinned sample id: the probe is the pinned invocation without --epochs, no --limit.
+    # Pinned sample id: the trial is the pinned invocation without --epochs, no --limit.
     assert "--limit" not in pairs[1].preflight_command
     assert "--epochs" not in pairs[1].preflight_command
     assert "--sample-id" in pairs[1].preflight_command
     assert "/logs/_preflight/" in pairs[1].preflight_command
 
 
-def test_build_pairs_limit_probe_and_multi_model_log_dirs(tmp_path):
+def test_build_pairs_limit_trial_and_multi_model_log_dirs(tmp_path):
     _, req = make_request(tmp_path, models=["openai/gpt-5", "anthropic/claude-sonnet-4-5"], overrides={"sample_limit": 20})
     pairs = ee.build_pairs(req, 4)
     assert len(pairs) == 4
@@ -508,7 +508,7 @@ FOUR_CONDITIONS = {f"c{i}": {"task": "task.py", "args": {}} for i in range(4)}
 
 
 def _spy_on_execute(monkeypatch):
-    """Wrap ``ee.execute`` to record how many probes, and how many retests, ran at once.
+    """Wrap ``ee.execute`` to record how many trials, and how many retests, ran at once.
 
     Parameters
     ----------
@@ -532,7 +532,7 @@ def _spy_on_execute(monkeypatch):
         with lock:
             active[kind] += 1
             peak[kind] = max(peak[kind], active[kind])
-        time.sleep(0.3)  # long enough for side-by-side probes to overlap
+        time.sleep(0.3)  # long enough for side-by-side trials to overlap
         try:
             return real(commands, *args, **kwargs)
         finally:
@@ -543,46 +543,46 @@ def _spy_on_execute(monkeypatch):
     return peak
 
 
-def test_preflight_probes_run_side_by_side_up_to_the_batch_width(tmp_path, fake_eval_script, monkeypatch):
+def test_preflight_trials_run_side_by_side_up_to_the_batch_width(tmp_path, fake_eval_script, monkeypatch):
     seen = _spy_on_execute(monkeypatch)
     run_dir, _, code = run_foreground(
         tmp_path, fake_eval_script, monkeypatch, conditions=FOUR_CONDITIONS,
         overrides={"max_parallel": 1, "max_connections": 3},
     )
     assert code == 0
-    # Three samples in flight → three probes at once, never all four.
+    # Three samples in flight → three trials at once, never all four.
     assert seen == {"preflight": 3, "retest": 0}
     data = ee.Status.load(run_dir).data
     assert list(data["preflight"]["pairs"]) == data["pair_order"]
     assert {e["outcome"] for e in data["preflight"]["pairs"].values()} == {"passed"}
 
 
-def test_errored_probes_are_retested_a_third_as_wide(tmp_path, fake_eval_script, monkeypatch):
+def test_errored_trials_are_retested_a_third_as_wide(tmp_path, fake_eval_script, monkeypatch):
     seen = _spy_on_execute(monkeypatch)
     run_dir, _, _ = run_foreground(
         tmp_path, fake_eval_script, monkeypatch, mode="sample_error", conditions=FOUR_CONDITIONS,
         overrides={"max_parallel": 1, "max_connections": 3},
     )
     pf = ee.Status.load(run_dir).data["preflight"]["pairs"]
-    # Every probe errored, so every pair was retested and judged on the retest.
+    # Every trial errored, so every pair was retested and judged on the retest.
     assert all(e["retest"] is not None for e in pf.values())
     assert {e["outcome"] for e in pf.values()} == {"excluded-all-samples-deterministic"}
     # Retests are three samples each, so at three in flight they run one at a time.
     assert seen == {"preflight": 3, "retest": 1}
 
 
-def test_probes_of_several_pinned_ids_run_fewer_at_once(tmp_path, fake_eval_script, monkeypatch):
+def test_trials_of_several_pinned_ids_run_fewer_at_once(tmp_path, fake_eval_script, monkeypatch):
     seen = _spy_on_execute(monkeypatch)
     run_foreground(
         tmp_path, fake_eval_script, monkeypatch, conditions=FOUR_CONDITIONS,
         overrides={"max_parallel": 2, "max_connections": 3, "sample_id": "e1,e2", "epochs": 5},
     )
-    # Six samples in flight; each probe runs both pinned ids at once, so three
-    # probes fit, not six
+    # Six samples in flight; each trial runs both pinned ids at once, so three
+    # trials fit, not six
     assert seen["preflight"] == 3
 
 
-def test_a_probe_counts_its_pinned_ids():
+def test_a_trial_counts_its_pinned_ids():
     assert ee.pinned_id_count("e1, e2,e3") == 3
     assert ee.pinned_id_count(["a", "b"]) == 2
     assert ee.pinned_id_count("episode") == 1
@@ -739,7 +739,7 @@ def test_structural_failure_is_excluded_at_preflight_with_evidence(tmp_path, fak
     assert "accuracy" not in pf["evidence"]["output_tail"]
 
 
-def test_a_probe_that_exits_cleanly_but_fails_its_log_check_says_why(tmp_path, fake_eval_script, monkeypatch):
+def test_a_trial_that_exits_cleanly_but_fails_its_log_check_says_why(tmp_path, fake_eval_script, monkeypatch):
     # The eval runs and exits 0, but the log cannot be confirmed: the
     # evidence must carry the log's status and error, not just the build output.
     monkeypatch.setattr(ee, "verify_eval_log", lambda log_dir: {"log_path": None, "status": "verification_error", "error": "No module named 'inspect_ai'"})
@@ -759,18 +759,18 @@ def test_the_runner_refuses_to_start_without_inspect(tmp_path, monkeypatch):
 
 
 def test_a_stop_during_preflight_excludes_nothing(tmp_path, fake_eval_script, monkeypatch):
-    # The stop arrives while the first probe runs: that probe comes back
+    # The stop arrives while the first trial runs: that trial comes back
     # interrupted and the rest never start. None of it is the eval's fault.
     monkeypatch.setattr(ee, "_SHUTDOWN", threading.Event())
     real_execute = ee.execute
 
-    def stopped_mid_probe(commands, config, **kwargs):
+    def stopped_mid_trial(commands, config, **kwargs):
         if commands[0].id.startswith("preflight_"):
             ee._SHUTDOWN.set()
             return ee.ExecutionReport(status="interrupted", results=[ee.EvalResult(id=commands[0].id, status="interrupted")])
         return real_execute(commands, config, **kwargs)
 
-    monkeypatch.setattr(ee, "execute", stopped_mid_probe)
+    monkeypatch.setattr(ee, "execute", stopped_mid_trial)
     run_dir, _, code = run_foreground(tmp_path, fake_eval_script, monkeypatch, conditions=FOUR_CONDITIONS)
     data = ee.Status.load(run_dir).data
     assert data["preflight"]["pairs"] == {}
@@ -778,8 +778,8 @@ def test_a_stop_during_preflight_excludes_nothing(tmp_path, fake_eval_script, mo
     assert "structural" not in ee.render_report(data)
 
 
-def _stall_probes(monkeypatch, kind="preflight_"):
-    """Make every probe (or retest) of ``kind`` outlive its limit; return the limits each was given."""
+def _stall_trials(monkeypatch, kind="preflight_"):
+    """Make every trial (or retest) of ``kind`` outlive its limit; return the limits each was given."""
     real_run_single = ee.run_single
     limits: list[int] = []
 
@@ -793,10 +793,10 @@ def _stall_probes(monkeypatch, kind="preflight_"):
     return limits
 
 
-def test_a_stalled_probe_is_stopped_at_the_short_limit_and_excluded_as_not_responding(tmp_path, fake_eval_script, monkeypatch):
-    # A provider that never answers once held a probe for the full 4 hours,
+def test_a_stalled_trial_is_stopped_at_the_short_limit_and_excluded_as_not_responding(tmp_path, fake_eval_script, monkeypatch):
+    # A provider that never answers once held a trial for the full 4 hours,
     # retried thrice. Now: one try, at the preflight limit, and a plain reason.
-    limits = _stall_probes(monkeypatch)
+    limits = _stall_trials(monkeypatch)
     run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, conditions={"baseline": {"task": "task.py", "args": {}}})
     data = ee.Status.load(run_dir).data
     assert limits == [ee.DEFAULT_PREFLIGHT_TIMEOUT]
@@ -805,21 +805,21 @@ def test_a_stalled_probe_is_stopped_at_the_short_limit_and_excluded_as_not_respo
     assert pf["evidence"]["error_class"] == "stalled"
     assert data["pairs"]["baseline__openai-gpt-5"]["state"] == "excluded-at-preflight"
     # Its duration is the limit, not a measurement of the model's speed
-    assert "slowest preflight probe" not in (data["concurrency"].get("sandbox_evidence") or "")
+    assert "slowest preflight trial" not in (data["concurrency"].get("sandbox_evidence") or "")
     report = ee.render_report(data)
     assert "- **Reason**: `provider-not-responding (stalled)`" in report
     assert "after its 15-minute limit" in report
 
 
 def test_the_preflight_limit_can_be_lengthened_and_never_exceeds_the_command_limit(tmp_path, fake_eval_script, monkeypatch):
-    limits = _stall_probes(monkeypatch)
+    limits = _stall_trials(monkeypatch)
     run_foreground(tmp_path, fake_eval_script, monkeypatch, overrides={"preflight_timeout_seconds": 3600, "command_timeout_seconds": 1800}, conditions={"baseline": {"task": "task.py", "args": {}}})
     assert limits == [1800]
 
 
 def test_a_stalled_retest_excludes_the_pair_too(tmp_path, fake_eval_script, monkeypatch):
-    # The probe answers with a sample error, then the provider goes quiet
-    limits = _stall_probes(monkeypatch, kind="retest_")
+    # The trial answers with a sample error, then the provider goes quiet
+    limits = _stall_trials(monkeypatch, kind="retest_")
     run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, mode="sample_error", conditions={"baseline": {"task": "task.py", "args": {}}})
     data = ee.Status.load(run_dir).data
     assert limits == [ee.DEFAULT_PREFLIGHT_TIMEOUT]
@@ -827,8 +827,8 @@ def test_a_stalled_retest_excludes_the_pair_too(tmp_path, fake_eval_script, monk
     assert "provider-not-responding" in ee.render_report(data)
 
 
-def _measure_probes_as(monkeypatch, seconds: float, *, where: str = "_preflight") -> None:
-    """Make every finished probe whose log dir contains ``where`` report ``seconds`` as its duration."""
+def _measure_trials_as(monkeypatch, seconds: float, *, where: str = "_preflight") -> None:
+    """Make every finished trial whose log dir contains ``where`` report ``seconds`` as its duration."""
     real_verify = ee.verify_eval_log
 
     def slow(log_dir):
@@ -840,17 +840,17 @@ def _measure_probes_as(monkeypatch, seconds: float, *, where: str = "_preflight"
     monkeypatch.setattr(ee, "verify_eval_log", slow)
 
 
-def test_scaled_preflight_limit_grows_with_the_slowest_measured_probe():
+def test_scaled_preflight_limit_grows_with_the_slowest_measured_trial():
     assert ee.scaled_preflight_limit(900, []) == 900  # nothing measured
     assert ee.scaled_preflight_limit(900, [100.0, 250.0]) == 900  # quick: the limit stands
     assert ee.scaled_preflight_limit(900, [469.0, 729.0]) == 2187  # 3 x the slowest
 
 
-def test_a_stalled_probe_gets_one_longer_try_when_its_siblings_were_slow_but_finished(tmp_path, fake_eval_script, monkeypatch):
-    # The rule-breaking run: 100-turn episodes took 469-729 s to probe, and the
+def test_a_stalled_trial_gets_one_longer_try_when_its_siblings_were_slow_but_finished(tmp_path, fake_eval_script, monkeypatch):
+    # The rule-breaking run: 100-turn episodes took 469-729 s to trial, and the
     # slowest arm was cut off at the 900 s limit and excluded as stalled. On a
     # re-run it passed in 392 s.
-    _measure_probes_as(monkeypatch, 700.0, where="fast__")
+    _measure_trials_as(monkeypatch, 700.0, where="fast__")
     real_run_single = ee.run_single
     limits: list[int] = []
 
@@ -868,14 +868,14 @@ def test_a_stalled_probe_gets_one_longer_try_when_its_siblings_were_slow_but_fin
     assert limits == [ee.DEFAULT_PREFLIGHT_TIMEOUT, 2100]
     pf = data["preflight"]["pairs"]["slow__openai-gpt-5"]
     assert pf["outcome"] == "passed"
-    assert pf["reprobed_after_stall"] == {"first_limit_seconds": 900, "limit_seconds": 2100}
+    assert pf["retried_after_stall"] == {"first_limit_seconds": 900, "limit_seconds": 2100}
     assert data["pairs"]["slow__openai-gpt-5"]["state"] != "excluded-at-preflight"
     assert "a longer second try" in ee.render_report(data)
 
 
-def test_a_stall_stays_final_when_every_other_probe_was_quick(tmp_path, fake_eval_script, monkeypatch):
+def test_a_stall_stays_final_when_every_other_trial_was_quick(tmp_path, fake_eval_script, monkeypatch):
     # Quick siblings mean the stalled one is not just slow: no second try.
-    limits = _stall_probes(monkeypatch, kind="preflight_slow__")
+    limits = _stall_trials(monkeypatch, kind="preflight_slow__")
     conditions = {"fast": {"task": "task.py", "args": {}}, "slow": {"task": "task.py", "args": {}}}
     run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, conditions=conditions)
     data = ee.Status.load(run_dir).data
@@ -883,11 +883,11 @@ def test_a_stall_stays_final_when_every_other_probe_was_quick(tmp_path, fake_eva
     assert data["preflight"]["pairs"]["slow__openai-gpt-5"]["outcome"] == "excluded-stalled"
 
 
-def test_a_retest_limit_scales_with_its_own_probe(tmp_path, fake_eval_script, monkeypatch):
-    # The Gemini survey cell: an 857 s probe, then its three-sample retest cut
-    # off at 900 s. The retest now gets three times the probe's own duration.
-    _measure_probes_as(monkeypatch, 857.0)
-    limits = _stall_probes(monkeypatch, kind="retest_")
+def test_a_retest_limit_scales_with_its_own_trial(tmp_path, fake_eval_script, monkeypatch):
+    # The Gemini survey cell: an 857 s trial, then its three-sample retest cut
+    # off at 900 s. The retest now gets three times the trial's own duration.
+    _measure_trials_as(monkeypatch, 857.0)
+    limits = _stall_trials(monkeypatch, kind="retest_")
     run_foreground(tmp_path, fake_eval_script, monkeypatch, mode="sample_error", conditions={"baseline": {"task": "task.py", "args": {}}})
     assert limits == [2571]
 
