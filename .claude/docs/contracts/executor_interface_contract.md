@@ -180,6 +180,7 @@ For each excluded pair:
   - **Reason**: `structural` | `all-samples-deterministic-sample-error` | `pinned-provider-unavailable (routing)`
   - **Final exit code** (for structural): integer
   - **Command**: the exact `uv run inspect eval ...` invocation attempted
+  - **Likely cause, Docker's credential helper** (only when the runner found it broken): for a sandboxed eval, the runner asks Docker's credential helper to answer before preflight. A helper that doesn't answer fails or hangs every image pull although the network is fine, typically VS Code's dev-container helper after VS Code reconnected. The line names the helper and the fix; pass it on verbatim.
   - **Evidence**:
     - *structural*: output tail (up to ~50 lines) from the final attempt, combining stderr **and stdout** — Inspect reports prerequisite failures (missing API key, unresolvable model) on stdout
     - *all-samples-deterministic-sample-error*: the retest's error count, plus an **Errors** line grouping the errors by kind as under Sample-level (the full traces stay in `private/preflight_logs/`, which no one reads)

@@ -739,6 +739,59 @@ def test_structural_failure_is_excluded_at_preflight_with_evidence(tmp_path, fak
     assert "accuracy" not in pf["evidence"]["output_tail"]
 
 
+def test_docker_credential_problem_names_a_broken_helper_and_its_fix(tmp_path):
+    """Each helper in Docker's config is asked to `list`; one that fails is named with the fix."""
+    calls = []
+
+    def fake_run(result):
+        def run(cmd, **kw):
+            calls.append(cmd)
+            if isinstance(result, Exception):
+                raise result
+            return subprocess.CompletedProcess(cmd, result, "", "")
+        return run
+
+    cfg = tmp_path / "config.json"
+    # No config, or a config without a helper: nothing to check, nothing run.
+    assert ee.docker_credential_problem(str(tmp_path), run=fake_run(255)) is None
+    cfg.write_text("{}")
+    assert ee.docker_credential_problem(str(tmp_path), run=fake_run(255)) is None and not calls
+
+    # VS Code's helper failing: named, with both halves of the fix.
+    cfg.write_text(json.dumps({"credsStore": "dev-containers-b91a"}))
+    msg = ee.docker_credential_problem(str(tmp_path), run=fake_run(255))
+    assert calls[-1] == ["docker-credential-dev-containers-b91a", "list"]
+    assert "dev-containers-b91a (VS Code's)" in msg and "exit 255" in msg
+    assert "dev.containers.dockerCredentialHelper" in msg and str(cfg) in msg
+    # A helper that hangs, or isn't installed, is just as broken; one that answers is fine.
+    timeout = subprocess.TimeoutExpired("x", ee.CRED_HELPER_TIMEOUT)
+    assert f"no answer in {ee.CRED_HELPER_TIMEOUT} s" in ee.docker_credential_problem(str(tmp_path), run=fake_run(timeout))
+    assert ee.docker_credential_problem(str(tmp_path), run=fake_run(0)) is None
+
+    # Any other helper, default or per registry: the generic fix.
+    cfg.write_text(json.dumps({"credHelpers": {"ghcr.io": "pass"}}))
+    msg = ee.docker_credential_problem(str(tmp_path), run=fake_run(FileNotFoundError()))
+    assert "helper pass is not answering (not installed)" in msg and "VS Code" not in msg
+
+
+def test_a_broken_credential_helper_is_shown_beside_a_sandboxed_exclusion(tmp_path, fake_eval_script, monkeypatch):
+    """Checked only for sandboxed evals; the line rides on each exclusion, the status and the draft report."""
+    note = "Docker's credential helper dev-containers-x (VS Code's) is not answering (exit 255)"
+    asked = []
+    monkeypatch.setattr(ee, "docker_credential_problem", lambda: asked.append(1) or note)
+    # Without sandbox files the helper is never asked.
+    run_dir, _, _ = run_foreground(tmp_path / "plain", fake_eval_script, monkeypatch, mode="structural", conditions={"baseline": {"task": "task.py", "args": {}}})
+    assert not asked and "docker_credentials" not in ee.Status.load(run_dir).data["preflight"]
+
+    monkeypatch.setattr(ee, "_sandbox_hint", lambda *a, **k: True)
+    run_dir, _, _ = run_foreground(tmp_path / "boxed", fake_eval_script, monkeypatch, mode="structural", conditions={"baseline": {"task": "task.py", "args": {}}})
+    data = ee.Status.load(run_dir).data
+    assert asked and data["preflight"]["docker_credentials"] == note
+    assert data["preflight"]["pairs"]["baseline__openai-gpt-5"]["evidence"]["docker_credentials"] == note
+    assert f"- **Likely cause, Docker's credential helper**: {note}" in ee.render_report(data)
+    assert f"warning: {note}" in ee.render_status(data)
+
+
 def test_a_trial_that_exits_cleanly_but_fails_its_log_check_says_why(tmp_path, fake_eval_script, monkeypatch):
     # The eval runs and exits 0, but the log cannot be confirmed: the
     # evidence must carry the log's status and error, not just the build output.

@@ -1042,6 +1042,80 @@ def _kill_group(proc: subprocess.Popen) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Docker's credential helper
+# ---------------------------------------------------------------------------
+
+# Seconds a credential helper gets to answer `list`; a working one is instant.
+CRED_HELPER_TIMEOUT = 15
+# VS Code dev containers name their helper `dev-containers-<id>` and swap it
+# for a new one on every reconnect, so anything started before the latest
+# reconnect (a long run, an older terminal) calls a helper that no longer
+# answers, and every image pull fails ("error getting credentials") or hangs.
+_VSCODE_HELPER_PREFIX = "dev-containers-"
+
+
+def docker_credential_problem(config_dir: str | None = None, run: Any = subprocess.run) -> str | None:
+    """Say how Docker's credential helper is broken, if it is, and how to fix it.
+
+    Docker calls the helper named in its config before every image pull. A
+    helper that fails makes pulls fail or hang even though the network is
+    fine, which a run only sees later as a failed image build. Asking each
+    helper to `list` its credentials is quick, needs no network and sends
+    nothing anywhere.
+
+    Parameters
+    ----------
+    config_dir : str or None
+        Docker's config folder; default ``$DOCKER_CONFIG`` or ``~/.docker``.
+    run : Callable
+        Runs a command like `subprocess.run`; tests pass a stand-in.
+
+    Returns
+    -------
+    str or None
+        None when there is no helper or every helper answers; otherwise one
+        line naming the helper and the fix, e.g. "Docker's credential helper
+        dev-containers-b91a… (VS Code's) is not answering (exit 255) ...".
+    """
+    folder = config_dir or os.environ.get("DOCKER_CONFIG") or os.path.expanduser("~/.docker")
+    path = os.path.join(folder, "config.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        return None  # no config (or one Docker itself would reject): nothing to check
+
+    # The default helper, then any per-registry ones, each checked once
+    helpers = [cfg.get("credsStore")] + list((cfg.get("credHelpers") or {}).values())
+    for name in dict.fromkeys(h for h in helpers if isinstance(h, str) and h):
+        try:
+            out = run([f"docker-credential-{name}", "list"], capture_output=True, text=True, timeout=CRED_HELPER_TIMEOUT)
+            failure = None if out.returncode == 0 else f"exit {out.returncode}"
+        except FileNotFoundError:
+            failure = "not installed"
+        except subprocess.TimeoutExpired:
+            failure = f"no answer in {CRED_HELPER_TIMEOUT} s"
+        except OSError as exc:
+            failure = str(exc)
+        if failure is None:
+            continue
+
+        # --- Name the fix --------------------------------------------------
+        if name.startswith(_VSCODE_HELPER_PREFIX):
+            return (
+                f"Docker's credential helper {name} (VS Code's) is not answering ({failure}), so image pulls "
+                f"will fail or hang. VS Code replaces it on every reconnect. Fix: remove the credsStore line "
+                f"from {path}, and set dev.containers.dockerCredentialHelper to false in VS Code's settings "
+                f"so it isn't added back."
+            )
+        return (
+            f"Docker's credential helper {name} is not answering ({failure}), so image pulls will fail or "
+            f"hang. Fix: repair the helper, or remove it from {path} to pull public images anonymously."
+        )
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Leftover sandboxes
 # ---------------------------------------------------------------------------
 
@@ -2702,6 +2776,10 @@ def run_preflight(status: Status, pairs: list[PairPlan], config: ExecutionConfig
     """
     pf = status.data["preflight"]
     pf["state"] = "running"
+    # A sandboxed eval pulls images, and a broken credential helper fails
+    # every pull: say so up front rather than leave it to a build error.
+    if status.data["concurrency"].get("sandbox_files_present"):
+        pf["docker_credentials"] = docker_credential_problem()
     status.save()
     capture = os.path.join(_quarantine_dir(run_dir), "preflight_output")
     trial_config = ExecutionConfig(
@@ -2883,6 +2961,9 @@ def run_preflight(status: Status, pairs: list[PairPlan], config: ExecutionConfig
             }
             if cls == "stalled":
                 entry["evidence"]["limit_seconds"] = retried.get(p.id, {}).get("limit_seconds", base_limit)
+            # The likely cause of a sandbox failure, beside the failure itself
+            if pf.get("docker_credentials"):
+                entry["evidence"]["docker_credentials"] = pf["docker_credentials"]
 
         pf["pairs"][p.id] = entry
         if entry["outcome"].startswith("excluded"):
@@ -3514,6 +3595,8 @@ def render_status(data: dict[str, Any]) -> str:
         outcomes = [e.get("outcome") for e in pf.get("pairs", {}).values()]
         excluded = sum(1 for o in outcomes if o and o.startswith("excluded"))
         lines.append(f"preflight: {pf.get('state')} — {len(outcomes) - excluded} passed, {excluded} excluded")
+        if pf.get("docker_credentials"):
+            lines.append(f"  warning: {pf['docker_credentials']}")
         # Each pair's outcome and time: leads size timeouts from these and
         # used to dig them out of status.json by hand
         for key, e in pf.get("pairs", {}).items():
@@ -3986,6 +4069,9 @@ def render_report(data: dict[str, Any]) -> str:
             entry = pf.get("pairs", {}).get(next(pid for pid in data["pair_order"] if data["pairs"][pid] is e), {})
             ev = entry.get("evidence") or {}
             out.append(f"- **{_pair_label(e)}**")
+            # A broken credential helper fails every image pull: lead with it
+            if ev.get("docker_credentials"):
+                out.append(f"  - **Likely cause, Docker's credential helper**: {ev['docker_credentials']}")
             outcome = entry.get("outcome", "")
             if outcome == "excluded-all-samples-deterministic":
                 out.append("  - **Reason**: `all-samples-deterministic-sample-error`")

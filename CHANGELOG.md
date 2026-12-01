@@ -49,6 +49,7 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 ### Start-up checks
 
+- Before preflighting a sandboxed eval, the batch runner asks Docker's credential helper to answer. When it doesn't, the run's status warns, and each preflight exclusion leads with the helper as the likely cause and its fix. The usual culprit is VS Code's dev-container helper, which VS Code replaces on every reconnect, so anything started before the latest reconnect fails or hangs on every image pull although the network is fine. The rule-breaking run dropped its sandbox for that reason, after reading it as Docker Hub being unreachable. Both lead manuals now say to give the user the fix and re-run, rather than drop the sandbox.
 - `scripts/check_keys.py` now warns about three problems that cost a sycophancy run two wasted surveys and a model. These are a key that looks like another provider's (judged from its prefix; no value is ever shown), a direct route whose SDK is missing from the eval repo's environment, and little left on the OpenRouter key (its own limit or its workspace budget, whichever is tighter). `--offline` skips the OpenRouter lookup. Both lead agents now act on these warnings before running anything.
 
 ### Lead helpers
