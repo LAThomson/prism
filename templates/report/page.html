@@ -21,6 +21,8 @@
      the data-viz reference palette, an order whose neighbours stay distinct
      under colour-blindness); purple and blue stay reserved for control and edit. */
   --cat1: #eb6834; --cat2: #1baf7a; --cat3: #eda100; --cat4: #e87ba4;
+  /* Run kinds, as in the architecture diagrams: sand for science of evals, blue for model forensics */
+  --soe: #c4ad80; --mf: #8297cf;
   --f-body: "Source Serif 4", Georgia, "Times New Roman", serif;
   --f-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --f-code: "IBM Plex Mono", ui-monospace, Menlo, monospace;
@@ -34,6 +36,7 @@
     --ctl-bg: #34233a; --ctl-ink: #e5b5e1; --ctl: #c784c2;
     --open-bg: #252b35; --open-border: #77808f; --open-inner: #171a20; --axes-bg: #1b1f26;
     --cat1: #d95926; --cat2: #199e70; --cat3: #c98500; --cat4: #d55181;
+    --soe: #b39c6e; --mf: #7489c4;
     color-scheme: dark;
   }
 }
@@ -44,6 +47,7 @@
   --ctl-bg: #34233a; --ctl-ink: #e5b5e1; --ctl: #c784c2;
   --open-bg: #252b35; --open-border: #77808f; --open-inner: #171a20; --axes-bg: #1b1f26;
   --cat1: #d95926; --cat2: #199e70; --cat3: #c98500; --cat4: #d55181;
+  --soe: #b39c6e; --mf: #7489c4;
   color-scheme: dark;
 }
 
@@ -67,11 +71,15 @@ del { background: var(--del-bg); color: var(--del-ink); text-decoration: line-th
 ins { background: var(--ins-bg); color: var(--ins-ink); text-decoration: none; padding: 0 2px; border-radius: 2px; }
 a { color: var(--accent); }
 
-/* Back link to the report hub's list, above the title */
-.hub-back { font-family: var(--f-ui); font-size: 0.85rem; margin-bottom: 14px; }
+/* The row above the title: back link to the report hub's list on the left,
+   the kind of run on the right, underlined in that kind's colour */
+.page-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; font-family: var(--f-ui); font-size: 0.85rem; margin-bottom: 14px; }
 .hub-back a { color: var(--accent); text-decoration: none; }
 .hub-back a:hover { text-decoration: underline; }
 .hub-back[hidden] { display: none; }
+.run-kind { margin-left: auto; color: var(--ink-2); text-decoration: underline 2px; text-underline-offset: 4px; }
+.run-kind.mf { text-decoration-color: var(--mf); }
+.run-kind.soe { text-decoration-color: var(--soe); }
 
 /* Facts line under the title (the run-facts block) */
 .facts, .run-facts { font-family: var(--f-ui); font-size: 0.85rem; color: var(--ink-3); display: flex; flex-wrap: wrap; gap: 2px 18px; }
@@ -403,7 +411,10 @@ figure.chart figcaption { font-family: var(--f-ui); font-size: 0.8rem; color: va
 <body>
 <main class="wrap">
 <!-- Back to the report hub's list; shown only when the hub serves the page (see the script below). -->
+<div class="page-top">
 <nav class="hub-back" hidden><a href="../">&larr; All reports</a></nav>
+<span class="run-kind <!--KIND_CLASS-->">Prism <!--KIND--> Report</span>
+</div>
 <article class="report" id="report">
 <!--BODY-->
 </article>

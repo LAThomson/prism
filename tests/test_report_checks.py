@@ -210,6 +210,20 @@ def test_assembled_page_is_offline(tmp_path):
     assert assemble("<p>x</p>", run, "A & <B>").count("<title>A &amp; &lt;B&gt;</title>") == 1
 
 
+def test_assembled_page_names_the_kind_of_run_above_the_title(tmp_path):
+    """A right-hand label in the run kind's colour, beside the hub's back link."""
+    from dataclasses import replace as dc_replace
+
+    run = _run(tmp_path)
+    page = assemble("<p>x</p>", run, "T")
+    assert '<span class="run-kind mf">Prism Model Forensics Report</span>' in page
+    soe = assemble("<p>x</p>", dc_replace(run, run_type="science-of-evals"), "T")
+    assert '<span class="run-kind soe">Prism Science of Evals Report</span>' in soe
+    assert "<!--KIND" not in page and soe.index('class="hub-back"') < soe.index('class="run-kind') < soe.index("<p>x</p>")
+    css = page.split("</style>")[0]
+    assert ".run-kind.mf" in css and ".run-kind.soe" in css and "--mf:" in css and "--soe:" in css
+
+
 def test_assembled_page_links_the_full_findings_report(tmp_path):
     # The page leaves the full list of limitations to the markdown report, so
     # its footer links to it, relative, beside the page.
