@@ -19,7 +19,8 @@ that live here:
 Everything here is computation over values the Analyst already holds, with no
 Transect import: Transect needs newer Inspect versions than Prism's test suite
 pins, so the parts that call it live in `transect_tools.py` and run in their
-own environment. The statistics reuse `forensic_checks.wilson_ci`.
+own environment. The statistics reuse `forensic_checks.wilson_ci` and
+`forensic_checks.newcombe_ci`.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ import statistics
 from collections.abc import Iterable
 from pathlib import Path
 
-from subagents.transcript_analyst.forensic_checks import is_inspect_log_name, wilson_ci
+from subagents.transcript_analyst.forensic_checks import is_inspect_log_name, newcombe_ci, wilson_ci
 
 # --- Defaults -----------------------------------------------------------------
 # The auto decision's one threshold: the median tokens a scanner would read.
@@ -88,25 +89,19 @@ def episode_size(messages: Iterable) -> tuple[int, int]:
     return turns, chars // 4
 
 
-def should_enable(
-    turn_counts: list[int],
-    token_counts: list[int],
-    token_threshold: int = TOKEN_THRESHOLD,
-) -> tuple[bool, str]:
+def should_enable(token_counts: list[int], token_threshold: int = TOKEN_THRESHOLD) -> tuple[bool, str]:
     """Decide whether episodes are long enough for long-transcript handling.
 
     The median is used rather than the maximum so that a few runaway episodes
     do not switch the whole analysis over; the lead's `on` covers the case
-    where a long minority is what matters.
+    where a long minority is what matters. Turn counts play no part (see
+    `TOKEN_THRESHOLD`); the report states them beside the decision.
 
     Parameters
     ----------
-    turn_counts : list[int]
-        Assistant turns per episode, pooled across conditions; reported in the
-        reason line only.
     token_counts : list[int]
-        Tokens to read per episode, in the same order: :func:`episode_size`'s
-        estimate, never the log's cumulative token usage.
+        Tokens to read per episode, pooled across conditions:
+        :func:`episode_size`'s estimate, never the log's cumulative token usage.
     token_threshold : int
         Switch on when the median token count exceeds this.
 
@@ -117,19 +112,17 @@ def should_enable(
 
     Examples
     --------
-    >>> should_enable([60, 70, 10], [120_000] * 3)
-    (True, 'median 120000 tokens > 100000 (median 60 turns)')
-    >>> should_enable([100] * 3, [50_000] * 3)[0]  # many turns, but one call reads it
+    >>> should_enable([120_000] * 3)
+    (True, 'median 120000 tokens > 100000')
+    >>> should_enable([50_000] * 3)[0]  # however many turns, one call reads it
     False
     """
-    med_turns = statistics.median(turn_counts) if turn_counts else 0
     med_tokens = statistics.median(token_counts) if token_counts else 0
 
     # --- Long when a scanner could not read the median episode comfortably whole ---
     if med_tokens > token_threshold:
-        return True, f"median {med_tokens:g} tokens > {token_threshold} (median {med_turns:g} turns)"
-    return False, f"median {med_tokens:g} tokens ≤ {token_threshold} (median {med_turns:g} turns), read whole"
-
+        return True, f"median {med_tokens:g} tokens > {token_threshold}"
+    return False, f"median {med_tokens:g} tokens ≤ {token_threshold}, read whole"
 
 
 # --- Windows ------------------------------------------------------------------
@@ -350,7 +343,23 @@ def pooled_miss_rate(counts: dict[str, tuple[int, int, int, int]]) -> dict | Non
 
 
 def _check_counts(negatives: int, sampled: int, misses: int) -> None:
-    """Refuse counts that cannot come from sampling a condition's narrowed negatives."""
+    """Refuse counts that cannot come from sampling a condition's narrowed negatives.
+
+    Parameters
+    ----------
+    negatives : int
+        The condition's narrowed negatives.
+    sampled : int
+        How many of them were read exhaustively.
+    misses : int
+        How many of those turned out positive.
+
+    Returns
+    -------
+    None
+        Raises ValueError unless ``0 <= misses <= sampled <= negatives``, or
+        when there are negatives but none was sampled.
+    """
     if not 0 <= misses <= sampled <= negatives:
         raise ValueError(f"need 0 <= misses <= sampled <= negatives, got {misses}, {sampled}, {negatives}")
     if negatives > 0 and sampled == 0:
@@ -358,44 +367,45 @@ def _check_counts(negatives: int, sampled: int, misses: int) -> None:
 
 
 def _fraction_bounds(negatives: int, sampled: int, misses: int) -> tuple[float, float]:
-    """The sampled miss fraction's 95% bounds: Wilson's, or the fraction itself when every negative was read."""
+    """The sampled miss fraction's 95% bounds: Wilson's, or the fraction itself when every negative was read.
+
+    Parameters
+    ----------
+    negatives : int
+        The condition's narrowed negatives.
+    sampled : int
+        How many were read exhaustively (at least one).
+    misses : int
+        How many of those turned out positive.
+
+    Returns
+    -------
+    tuple[float, float]
+        ``(low, high)`` on the miss fraction; both equal ``misses / sampled``
+        when every negative was read, since the count is then exact.
+    """
     if sampled == negatives:
         return misses / sampled, misses / sampled
     return wilson_ci(misses, sampled)
 
 
 def _rate(positives: float, estimated_misses: float) -> float:
-    """Missed share of all positives: estimated misses ÷ (positives + estimated misses)."""
-    total = positives + estimated_misses
-    return estimated_misses / total if total else 0.0
-
-
-def newcombe_ci(k1: int, n1: int, k2: int, n2: int) -> tuple[float, float]:
-    """Newcombe's hybrid score interval for a difference of two proportions.
+    """Missed share of all positives: estimated misses ÷ (positives + estimated misses).
 
     Parameters
     ----------
-    k1, n1 : int
-        Successes and trials in the first group.
-    k2, n2 : int
-        Successes and trials in the second group.
+    positives : float
+        Narrowed positives.
+    estimated_misses : float
+        Positives the narrowing is estimated to have missed.
 
     Returns
     -------
-    tuple[float, float]
-        95% interval on ``k1/n1 − k2/n2`` (Newcombe 1998, method 10).
-
-    Examples
-    --------
-    >>> lo, hi = newcombe_ci(56, 70, 48, 80)
-    >>> round(lo, 4), round(hi, 4)
-    (0.0524, 0.3339)
+    float
+        The miss rate in ``[0, 1]``; 0.0 when there are no positives at all.
     """
-    p1, p2 = k1 / n1, k2 / n2
-    l1, u1 = wilson_ci(k1, n1)
-    l2, u2 = wilson_ci(k2, n2)
-    d = p1 - p2
-    return d - ((p1 - l1) ** 2 + (u2 - p2) ** 2) ** 0.5, d + ((u1 - p1) ** 2 + (p2 - l2) ** 2) ** 0.5
+    total = positives + estimated_misses
+    return estimated_misses / total if total else 0.0
 
 
 def drift(rates: dict[str, dict | None]) -> bool:

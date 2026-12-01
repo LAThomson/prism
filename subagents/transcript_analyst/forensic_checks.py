@@ -86,6 +86,35 @@ def wilson_ci(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     return ((centre - half) / denom, (centre + half) / denom)
 
 
+def newcombe_ci(k1: int, n1: int, k2: int, n2: int) -> tuple[float, float]:
+    """Newcombe's hybrid score interval for a difference of two proportions.
+
+    Parameters
+    ----------
+    k1, n1 : int
+        Successes and trials in the first group.
+    k2, n2 : int
+        Successes and trials in the second group.
+
+    Returns
+    -------
+    tuple[float, float]
+        95% interval on ``k1/n1 − k2/n2`` (Newcombe 1998, method 10), built
+        from each group's :func:`wilson_ci`.
+
+    Examples
+    --------
+    >>> lo, hi = newcombe_ci(56, 70, 48, 80)
+    >>> round(lo, 4), round(hi, 4)
+    (0.0524, 0.3339)
+    """
+    p1, p2 = k1 / n1, k2 / n2
+    l1, u1 = wilson_ci(k1, n1)
+    l2, u2 = wilson_ci(k2, n2)
+    d = p1 - p2
+    return d - ((p1 - l1) ** 2 + (u2 - p2) ** 2) ** 0.5, d + ((u1 - p1) ** 2 + (p2 - l2) ** 2) ** 0.5
+
+
 def floor_ceiling_marker(k: int, n: int) -> str:
     """The base contract's ``[floor]`` / ``[ceiling]`` marker for a rate.
 

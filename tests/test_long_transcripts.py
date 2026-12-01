@@ -20,7 +20,6 @@ from subagents.transcript_analyst.long_transcripts import (
     make_windows,
     miss_rate,
     misses_flag,
-    newcombe_ci,
     pooled_miss_rate,
     select_windows,
     should_enable,
@@ -43,19 +42,19 @@ def test_episode_size_measures_what_a_scanner_reads():
 
 
 def test_should_enable_uses_the_median_tokens():
-    assert should_enable([10, 20, 30], [150_000, 150_000, 1_000])[0] is True
-    on, reason = should_enable([10, 20, 30], [5_000, 200_000, 5_000])
+    assert should_enable([150_000, 150_000, 1_000])[0] is True
+    on, reason = should_enable([5_000, 200_000, 5_000])
     assert on is False and "median 5000 tokens" in reason  # one runaway episode does not switch it on
 
 
 def test_turn_counts_never_switch_it_on():
     # The long forensics run: about 100 turns and 50k tokens per episode, read
-    # whole in one call, with whole-episode checks that validated well
-    on, reason = should_enable([187] * 5, [69_800] * 5)
-    assert on is False
-    assert "69800 tokens" in reason and "187 turns" in reason
-    on, reason = should_enable([100] * 5, [120_000] * 5)
-    assert on is True and reason == "median 120000 tokens > 100000 (median 100 turns)"
+    # whole in one call, with whole-episode checks that validated well; the
+    # decision takes token counts only, so no turn count can sway it
+    on, reason = should_enable([69_800] * 5)
+    assert on is False and "69800 tokens" in reason
+    on, reason = should_enable([120_000] * 5)
+    assert on is True and reason == "median 120000 tokens > 100000"
 
 
 # --- Windows ------------------------------------------------------------------
@@ -125,12 +124,6 @@ def test_pooled_miss_rate_adds_the_conditions_estimates():
 
 def test_sample_size_is_thirty():
     assert MISS_SAMPLE_MIN == 30
-
-
-def test_newcombe_matches_the_published_example():
-    # Newcombe (1998), example (a): 56/70 vs 48/80 → 0.0524 to 0.3339
-    lo, hi = newcombe_ci(56, 70, 48, 80)
-    assert (round(lo, 4), round(hi, 4)) == (0.0524, 0.3339)
 
 
 def test_drift_uses_a_difference_test():

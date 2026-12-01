@@ -15,6 +15,7 @@ from subagents.transcript_analyst.forensic_checks import (
     floor_ceiling_marker,
     format_precision_audit,
     inspect_log_files,
+    newcombe_ci,
     phi_coefficient,
     precision_audit,
     validation_metrics,
@@ -32,6 +33,12 @@ def test_wilson_matches_case6_reported_interval():
     # condition_B 0/30: Wilson upper 11.4% → [floor].
     assert round(wilson_ci(0, 30)[1], 3) == 0.114
     assert wilson_ci(0, 0) == (0.0, 1.0)
+
+
+def test_newcombe_matches_the_published_example():
+    # Newcombe (1998), example (a): 56/70 vs 48/80 → 0.0524 to 0.3339
+    lo, hi = newcombe_ci(56, 70, 48, 80)
+    assert (round(lo, 4), round(hi, 4)) == (0.0524, 0.3339)
 
 
 def test_floor_ceiling_marker_is_ci_based():

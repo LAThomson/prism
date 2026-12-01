@@ -47,7 +47,7 @@ A digest is Transect's one-line summary of a turn: its reasoning, text, tool cal
 
 | Function | Use |
 |---|---|
-| `should_enable(turn_counts, token_counts)` | The `auto` decision and its reason line |
+| `should_enable(token_counts)` | The `auto` decision and its reason line, from tokens to read only |
 | `make_windows(n_turns, size, overlap=0)` | Inclusive turn windows covering an episode |
 | `select_windows(windows, turns)` | Indices of windows holding any rule-selected turn |
 | `episode_positive(window_results)` | Any window positive |
@@ -55,9 +55,10 @@ A digest is Transect's one-line summary of a turn: its reasoning, text, tool cal
 | `pooled_miss_rate({cond: (pos, neg, sampled, misses)})` | The miss rate over all conditions, with a conservative 95% interval |
 | `drift(rates)` | `[narrowing drift]`: a Newcombe difference test on each pair of conditions' sampled miss fractions |
 | `misses_flag(rate)` | `[narrowing misses]`: a sampled miss, or an upper 95% bound over 20% |
-| `newcombe_ci(k1, n1, k2, n2)` | 95% interval on a difference of two proportions |
 | `effective_recall(recall, rate)` | ρ × (1 − the miss rate's upper 95% bound) |
 | `build_timeline`, `write_timeline` | Timeline files (below) |
+
+`drift` uses `forensic_checks.newcombe_ci(k1, n1, k2, n2)`, the 95% interval on a difference of two proportions, which also gives the headline rate differences.
 
 `subagents/transcript_analyst/transect_tools.py` (Transect environment only):
 
