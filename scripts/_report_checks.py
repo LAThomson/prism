@@ -18,9 +18,10 @@ import html
 import itertools
 import re
 
-from _report_blocks import FillResult, _answer_label, _comparator_for
+from _report_blocks import FillResult, _answer_label, _base_dir, _comparator_for, _log_headers, env_text_files
 from _report_data import CELL_SEP, Mean, RunData, is_edit
 from _report_figkit import measure_fmt
+from _report_page import OPENING, SETTING_RE, plain_text
 from _report_logs import get_sample
 
 # Bare figures that must be value blocks: a percentage, "points" or "pp",
@@ -162,6 +163,8 @@ def _numbers_in(obj) -> list[float]:
 
 # Base environment files larger than this are data (question banks, logs), not
 # the setting's wording, and are skipped when collecting setting figures.
+# Larger than the Writer's setting view allows (``_report_views``), since
+# these files are only searched for numbers, never sent to a sub-agent.
 _SETTING_FILE_MAX_BYTES = 256_000
 
 
@@ -184,22 +187,12 @@ def _setting_text(run: RunData) -> str:
         the base environment (compiled and oversized files skipped), joined
         by newlines. Empty when neither can be read.
     """
-    # Imported here: the blocks module reads logs through Inspect, which the
-    # checks' own tests need not load.
-    from _report_blocks import _base_dir, _log_headers
-
     parts = sorted({h.eval.model for h in _log_headers(run) if getattr(h.eval, "model", None)})
     try:
         base = _base_dir(run)
     except Exception:  # noqa: BLE001 - a run without a base folder has no setting files
         return "\n".join(parts)
-    for path in sorted(base.rglob("*")):
-        if not path.is_file() or "__pycache__" in path.parts or path.stat().st_size > _SETTING_FILE_MAX_BYTES:
-            continue
-        try:
-            parts.append(path.read_text())
-        except (UnicodeDecodeError, OSError):
-            continue
+    parts += env_text_files(base, _SETTING_FILE_MAX_BYTES).values()
     return "\n".join(parts)
 
 
@@ -331,12 +324,13 @@ def _answer_warnings(source: str, run: RunData) -> list[str]:
 # spec's "Length" rule sets it (section 5.2 of
 # docs/superpowers/specs/2026-11-23-html-reports-design.md). Each entry is
 # (what, pattern for each part, most words, the worked example's own length).
-# Value blocks count as one word; quoted blocks don't count.
+# Value blocks count as one word; quoted blocks don't count. The opening's
+# parts use the page's shared patterns (``_report_page.OPENING``).
 _LENGTH_BUDGETS = (
-    ("the title", re.compile(r"<h1\b[^>]*>(.*?)</h1\s*>", re.S), 16, "11"),
-    ("the summary", re.compile(r'<p class="lede"[^>]*>(.*?)</p\s*>', re.S), 170, "about 150"),
-    ("the main finding's statement", re.compile(r'<p class="ftext"[^>]*>(.*?)</p\s*>', re.S), 40, "about 30"),
-    ("the main finding's firmness line", re.compile(r'<p class="firm"[^>]*>(.*?)</p\s*>', re.S), 40, "about 35"),
+    ("the title", OPENING["title"], 16, "11"),
+    ("the summary", OPENING["summary"], 170, "about 150"),
+    ("the main finding's statement", OPENING["finding"], 40, "about 30"),
+    ("the main finding's firmness line", OPENING["firmness"], 40, "about 35"),
     ("an evidence card", re.compile(r"<claim\b[^>]*>(.*?)</claim\s*>", re.S), 165, "120 to 160"),
     ("a next-step card", re.compile(r'<li class="test\b[^>]*>(.*?)</li\s*>', re.S), 120, "about 110"),
     ("a round paragraph", re.compile(r'<p round="[^"]*"(?![^>]*severity)[^>]*>(.*?)</p\s*>', re.S), 130, "60 to 125"),
@@ -380,7 +374,10 @@ def _length_warnings(source: str) -> list[str]:
     warnings = []
     for what, pattern, most, example in _LENGTH_BUDGETS:
         for m in pattern.finditer(source):
-            n = _word_count(m.group(1))
+            # The whole element is counted (its own tag adds no words): the
+            # firmness line's budget includes the strength label, which the
+            # shared pattern keeps out of its editable group.
+            n = _word_count(m.group(0))
             if n > most:
                 # Name a card by its heading so the writer can find it.
                 head = re.search(r"<h3\b[^>]*>(.*?)</h3\s*>|<span class=\"tt\">(.*?)</span>", m.group(1), re.S)
@@ -422,7 +419,6 @@ def _regions(source: str) -> list[tuple[int, int]]:
     return [s for s in spans if s[1] > s[0]]
 
 
-_SETTING_RE = re.compile(r"<h2[^>]*>\s*Setting\s*</h2>(.*?)(?=<h2\b|</section>|$)", re.S | re.I)
 _COND_LABEL_RE = re.compile(r'<l\b[^>]*\bcond="([^"@|/]+)"[^>]*>(.*?)</l>', re.S)
 # Words that tell a reader a row is the comparison every other is read against.
 _CONTROL_WORD_RE = re.compile(r"\b(control|baseline)\b", re.I)
@@ -443,7 +439,7 @@ def _setting_quote_errors(source: str) -> list[str]:
         none: a reader should see the lines the results turn on, not only a
         paraphrase of them.
     """
-    m = _SETTING_RE.search(source)
+    m = SETTING_RE.search(source)
     if m is None or "<env-quote" in m.group(1):
         return []
     return [
@@ -482,7 +478,7 @@ def _control_name_errors(source: str, run: RunData) -> list[str]:
         cells = [cid] if cid in run.conditions else [c for c in run.conditions if run.conditions[c].base == cid]
         if not cells or not any(c in compared for c in cells):
             continue
-        name = html.unescape(re.sub(r"<[^>]+>", "", name)).strip()
+        name = plain_text(name)
         if not _CONTROL_WORD_RE.search(name):
             out.append(
                 f"'{name}' names {cid}, an unmodified control: put 'Control' (or 'Baseline' for the first draw) in its "

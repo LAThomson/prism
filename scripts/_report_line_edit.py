@@ -19,7 +19,6 @@ are), or "" to delete them.
 
 from __future__ import annotations
 
-import html as html_lib
 import json
 import re
 from dataclasses import dataclass
@@ -27,25 +26,12 @@ from typing import Callable
 
 from _report_blocks import FillResult
 from _report_checks import _V_RE, _word_count
+from _report_page import OPENING_PARTS, SETTING_RE, plain_text
 
 # --- finding the opening ---------------------------------------------------------
 
-# The opening's single-element parts, as (id, what a reader sees it as, pattern).
-# Group 1 is the editable text. The firmness line's strength label ("Fairly
-# well supported") is a judgement on the evidence, not wording, so it sits
-# outside the editable group.
-_SINGLE_PARTS = (
-    ("title", "Title", re.compile(r"<h1\b[^>]*>(.*?)</h1>", re.S)),
-    ("summary", "Summary", re.compile(r'<p class="lede"[^>]*>(.*?)</p>', re.S)),
-    ("scope", "Scope note", re.compile(r'<p class="scope"[^>]*>(.*?)</p>', re.S)),
-    ("finding", "Main finding", re.compile(r'<p class="ftext"[^>]*>(.*?)</p>', re.S)),
-    (
-        "firmness",
-        "Firmness line (after its strength label)",
-        re.compile(r'<p class="firm"[^>]*>\s*(?:<span class="strength"[^>]*>.*?</span>)?\s*(.*?)</p>', re.S),
-    ),
-)
-_SETTING_RE = re.compile(r"<section\b[^>]*>\s*<h2>\s*Setting\s*</h2>(.*?)</section>", re.S)
+# The opening's single-element parts and the Setting section are found with the
+# page's shared patterns (``_report_page``), the ones the length checks use.
 # Inside Setting: a prose paragraph (editable), or a quote from the run's files
 # (an env-quote in the source, a div.doc once filled; shown, never edited).
 _SETTING_CHILD_RE = re.compile(
@@ -97,11 +83,11 @@ def opening_parts(source: str) -> list[Part]:
         ``setting-<n>`` parts.
     """
     parts = []
-    for pid, label, pattern in _SINGLE_PARTS:
+    for pid, label, pattern in OPENING_PARTS:
         m = pattern.search(source)
         if m:
             parts.append(Part(pid, label, m.start(1), m.end(1)))
-    setting = _SETTING_RE.search(source)
+    setting = SETTING_RE.search(source)
     if setting:
         n = 0
         for child in _SETTING_CHILD_RE.finditer(setting.group(1)):
@@ -110,11 +96,6 @@ def opening_parts(source: str) -> list[Part]:
                 offset = setting.start(1) + child.start(1)
                 parts.append(Part(f"setting-{n}", f"Setting, paragraph {n}", offset, offset + len(child.group(1))))
     return sorted(parts, key=lambda p: p.start)
-
-
-def _text(fragment: str) -> str:
-    """Filled html as the plain text a reader sees, whitespace collapsed."""
-    return " ".join(html_lib.unescape(re.sub(r"<[^>]+>", "", fragment)).split())
 
 
 def opening_view(source: str, filled: str) -> str:
@@ -138,11 +119,11 @@ def opening_view(source: str, filled: str) -> str:
         Markdown, one ``#### <part id>`` per part, in page order.
     """
     out = []
-    for pid, label, pattern in _SINGLE_PARTS:
+    for pid, label, pattern in OPENING_PARTS:
         src, page = pattern.search(source), pattern.search(filled)
         if src and page:
-            out.append(_part_block(pid, label, _text(page.group(1)), src.group(1)))
-    src_setting, page_setting = _SETTING_RE.search(source), _SETTING_RE.search(filled)
+            out.append(_part_block(pid, label, plain_text(page.group(1)), src.group(1)))
+    src_setting, page_setting = SETTING_RE.search(source), SETTING_RE.search(filled)
     if src_setting and page_setting:
         out.append("### Setting section")
         src_paras = [m.group(1) for m in _SETTING_CHILD_RE.finditer(src_setting.group(1)) if m.group(0).startswith("<p>")]
@@ -150,12 +131,12 @@ def opening_view(source: str, filled: str) -> str:
         for child in _SETTING_CHILD_RE.finditer(page_setting.group(1)):
             if child.group(0).startswith("<p>") and n < len(src_paras):
                 n += 1
-                out.append(_part_block(f"setting-{n}", f"Setting, paragraph {n}", _text(child.group(1)), src_paras[n - 1]))
+                out.append(_part_block(f"setting-{n}", f"Setting, paragraph {n}", plain_text(child.group(1)), src_paras[n - 1]))
             elif child.group(2) is not None:
                 # A quote: the filled block leads with its file name.
                 m = re.match(r'\s*<span class="s">(.*?)</span>(.*)', child.group(2), re.S)
                 name, quote = (m.group(1), m.group(2)) if m else ("the run's files", child.group(2))
-                out.append(f"> Quoted from {_text(name)} (fixed, not editable): {_text(quote)}")
+                out.append(f"> Quoted from {plain_text(name)} (fixed, not editable): {plain_text(quote)}")
     return "\n\n".join(out)
 
 

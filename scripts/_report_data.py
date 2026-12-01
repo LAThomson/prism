@@ -47,6 +47,33 @@ class ReportDataError(Exception):
     """A run's records are inconsistent (unknown scope, label or measure)."""
 
 
+def wilson(k: int, n: int) -> tuple[float, float]:
+    """Wilson 95% score interval for ``k`` of ``n``, as proportions (0-1): the report's one copy.
+
+    Wilson rather than the normal approximation because the rates here are
+    often near 0 or 100% with small ``n``, where the normal interval escapes
+    [0, 1]. The tables, the digest and the figures all read it, so a rate's
+    interval is the same wherever the page shows it.
+
+    Parameters
+    ----------
+    k, n : int
+        Count and total.
+
+    Returns
+    -------
+    tuple[float, float]
+        Lower and upper bound; ``(0.0, 0.0)`` when ``n`` is 0, e.g.
+        ``wilson(0, 20)`` gives about ``(0.0, 0.161)``.
+    """
+    if not n:
+        return (0.0, 0.0)
+    p, z2 = k / n, _Z95**2
+    centre = (p + z2 / (2 * n)) / (1 + z2 / n)
+    half = _Z95 * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / (1 + z2 / n)
+    return (max(0.0, centre - half), min(1.0, centre + half))
+
+
 @dataclass(frozen=True)
 class Rate:
     """A count out of a total: ``k`` positive episodes of ``n``."""
@@ -67,23 +94,15 @@ class Rate:
 
     @property
     def wilson95(self) -> tuple[float, float]:
-        """Wilson 95% score interval, in percent (same units as ``pct``).
-
-        Wilson rather than the normal approximation because the rates here are
-        often near 0 or 100 with small ``n``, where the normal interval
-        escapes [0, 100].
+        """Wilson 95% score interval (see ``wilson``), in percent (same units as ``pct``).
 
         Returns
         -------
         tuple[float, float]
             Lower and upper bound, 0-100; ``(0.0, 0.0)`` when ``n`` is 0.
         """
-        if not self.n:
-            return (0.0, 0.0)
-        p, n, z2 = self.k / self.n, self.n, _Z95**2
-        centre = (p + z2 / (2 * n)) / (1 + z2 / n)
-        half = _Z95 * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / (1 + z2 / n)
-        return (100 * max(0.0, centre - half), 100 * min(1.0, centre + half))
+        lo, hi = wilson(self.k, self.n)
+        return (100 * lo, 100 * hi)
 
     # A figure that plots either kind of measure reads these two.
     @property

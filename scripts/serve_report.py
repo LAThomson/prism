@@ -55,6 +55,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from _report_page import RUN_KINDS, plain_text
 from launch_subagent import _pid_alive, _pid_start_time
 
 HOST = "127.0.0.1"
@@ -208,8 +209,9 @@ def page_facts(page: Path) -> dict[str, str]:
     text = page.read_text(encoding="utf-8", errors="replace")
 
     def first(pattern: str) -> str:
+        """The plain text of the pattern's first match (group 1), or ``""``."""
         m = re.search(pattern, text, re.S)
-        return html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip() if m else ""
+        return plain_text(m.group(1)) if m else ""
 
     return {
         "title": first(r"<title>(.*?)</title>"),
@@ -266,19 +268,21 @@ def run_kind(inv: Path) -> str | None:
     Returns
     -------
     str | None
-        ``"mf"`` (model forensics: rounds under ``iterations/``), ``"soe"``
-        (science of evals: top-level ``iter_NN/`` rounds), or None when the
-        layout shows neither.
+        The kind's colour class from ``RUN_KINDS``: ``"mf"`` (model
+        forensics: rounds under ``iterations/``), ``"soe"`` (science of
+        evals: top-level ``iter_NN/`` rounds), or None when the layout shows
+        neither.
     """
     if (inv / "iterations").is_dir():
-        return "mf"
+        return RUN_KINDS["forensics"][0]
     if any(p.is_dir() and re.fullmatch(r"iter_\d+", p.name) for p in inv.glob("iter_*")):
-        return "soe"
+        return RUN_KINDS["science-of-evals"][0]
     return None
 
 
-# Each kind's name on the index, in the colours of the architecture diagrams
-RUN_KINDS = {"soe": "Science of evals", "mf": "Model forensics"}
+# Each kind's name by its colour class, as the report page's label names it
+# (the colours are the architecture diagrams'), e.g. "mf" -> "Model Forensics".
+KIND_NAMES = dict(RUN_KINDS.values())
 
 
 def _index_html(reg: dict[str, str]) -> str:
@@ -315,13 +319,14 @@ def _index_html(reg: dict[str, str]) -> str:
         meta = " · ".join(x for x in (f["model"], f["dates"] and f"run {f['dates']}", f["cost"]) if x)
         kind = run_kind(inv)
         # The stripe gives the kind at a glance; the title attribute names it on hover
-        attrs = f' class="{kind}" title="{RUN_KINDS[kind]}"' if kind else ""
+        attrs = f' class="{kind}" title="{KIND_NAMES[kind]}"' if kind else ""
         items.append(
             f'<li{attrs}><a href="/{urllib.parse.quote(slug)}/">{html.escape(f["title"] or inv.name)}</a>'
             f'<span class="meta">{html.escape(meta)}</span>'
             f'<span class="where">{html.escape(f"{inv.parent.parent.name}/investigations/{inv.name}")} · page built {built}</span></li>'
         )
     body = f'<ol class="runs">{"".join(items)}</ol>' if items else '<p class="empty">No report pages yet.</p>'
+    legend = "".join(f'<span class="{c}">{html.escape(KIND_NAMES[c])}</span>' for c in ("soe", "mf"))
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Prism reports</title>
@@ -348,7 +353,7 @@ h1 {{ font-size: 1.5rem; margin: 0 0 4px; }}
 .meta {{ font-size: 0.88rem; }}
 .where, .empty {{ font-size: 0.8rem; color: var(--ink-3); overflow-wrap: anywhere; }}
 </style></head>
-<body><main><h1>Prism reports</h1><p class="sub">Every run that has served its report page on this machine, most recent run first.<span class="legend"><span class="soe">Science of evals</span><span class="mf">Model forensics</span></span></p>{body}</main></body></html>
+<body><main><h1>Prism reports</h1><p class="sub">Every run that has served its report page on this machine, most recent run first.<span class="legend">{legend}</span></p>{body}</main></body></html>
 """
 
 

@@ -497,26 +497,58 @@ def render_run_facts(block: Block, run: RunData) -> str:
     return f'<div class="run-facts">{items}</div>'
 
 
-def _tree_files(root: Path) -> dict[str, Path]:
-    """Map relative path to file for every file under a folder.
+def env_files(root: Path, max_bytes: int | None = None) -> dict[str, Path]:
+    """Every file of an environment folder, by relative path: the one walk the report uses.
 
     Parameters
     ----------
     root : Path
-        Folder to walk.
+        An environment folder (``base/`` or a condition's tree).
+    max_bytes : int or None
+        Leave out files larger than this (data such as question banks and
+        logs, not wording); None keeps every size.
 
     Returns
     -------
     dict[str, Path]
-        Posix relative path to absolute path. Python bytecode caches are left
-        out: an eval run writes ``__pycache__/`` into the condition's tree but
-        not into ``base/``, and it is not part of the edit.
+        Posix relative path to absolute path, sorted. Python bytecode caches
+        are left out: an eval run writes ``__pycache__/`` into the
+        condition's tree but not into ``base/``, and it is not part of the edit.
     """
-    return {
-        p.relative_to(root).as_posix(): p
-        for p in sorted(root.rglob("*"))
-        if p.is_file() and "__pycache__" not in p.relative_to(root).parts and p.suffix != ".pyc"
-    }
+    files = {}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root)
+        if not path.is_file() or "__pycache__" in rel.parts or path.suffix == ".pyc":
+            continue
+        if max_bytes is not None and path.stat().st_size > max_bytes:
+            continue
+        files[rel.as_posix()] = path
+    return files
+
+
+def env_text_files(root: Path, max_bytes: int) -> dict[str, str]:
+    """The readable text of an environment folder's files, by relative path.
+
+    Parameters
+    ----------
+    root : Path
+        An environment folder.
+    max_bytes : int
+        Leave out files larger than this; each caller sets its own cap.
+
+    Returns
+    -------
+    dict[str, str]
+        Relative path -> text, sorted, for every file from ``env_files`` that
+        reads as UTF-8 text (anything else is skipped).
+    """
+    texts = {}
+    for rel, path in env_files(root, max_bytes).items():
+        try:
+            texts[rel] = path.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue
+    return texts
 
 
 def _diff_spans(old: str, new: str) -> str:
@@ -628,7 +660,7 @@ def render_edit_text(block: Block, run: RunData) -> str:
     base = _before_dir(run, cond)
     if base is None or not base.is_dir():
         return f'<div class="diff vdiff">{_draft_diff(run, cid)}</div>'
-    old, new = _tree_files(base), _tree_files(cond.env_dir)
+    old, new = env_files(base), env_files(cond.env_dir)
     only = block.attrs.get("file")
     out = []
     for rel in sorted(set(old) | set(new)):

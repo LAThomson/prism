@@ -37,7 +37,7 @@ from _report_block_kit import (
     noise_for,
     round_label,
 )
-from _report_text_blocks import _before_dir, _short_change, _tree_files
+from _report_text_blocks import _before_dir, _short_change, env_files
 from _report_data import CHECKS, Condition, Mean, Rate, ReportDataError, RunData, is_edit
 from _report_figkit import MeasureFmt, measure_fmt
 from _report_svg import bar_chart_svg, dot_plot_svg, predict_svg, round_chart_svg
@@ -778,7 +778,7 @@ def _wording(run: RunData, cond: Condition, find: str | None = None) -> tuple[st
     base = _before_dir(run, cond)
     if base is None or not base.is_dir():
         return "–", "–"
-    old, new = _tree_files(base), _tree_files(cond.env_dir)
+    old, new = env_files(base), env_files(cond.env_dir)
     regions = []  # (size in words, order, control text, edited text)
     for rel in sorted(set(old) | set(new)):
         a = old[rel].read_text(errors="replace").splitlines() if rel in old else []
@@ -1115,7 +1115,9 @@ def rates_only(run: RunData, m: str, figure: str) -> str:
 
 
 def measure_desc(run: RunData, m: str) -> str:
-    """What a measure counts, for axis titles and hover tips.
+    """What a measure counts in full, for hover tips beside its short name.
+
+    (The scatter and split figures also title their axes with it.)
 
     Parameters
     ----------
@@ -1131,6 +1133,26 @@ def measure_desc(run: RunData, m: str) -> str:
         cleaned key, without a trailing full stop.
     """
     return (run.measure_text.get(m) or _label("measure", m) or _clean_name(m)).strip().rstrip(".")
+
+
+def measure_axis(run: RunData, m: str) -> str:
+    """What a measure is called on a chart's value axis.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+    m : str
+        Measure name.
+
+    Returns
+    -------
+    str
+        The writer's name for it (as the writer chose it for the page), else
+        the Analyst's description, else the cleaned key, without a trailing
+        full stop; e.g. ``"Concealment among note-readers"``.
+    """
+    return (_label("measure", m) or run.measure_text.get(m) or _clean_name(m)).strip().rstrip(".")
 
 
 def shown_names(run: RunData, cids: list[str]) -> dict[str, str]:
@@ -1304,8 +1326,7 @@ def render_round_chart(block: Block, run: RunData) -> str:
         return groups
 
     # The axis says what the measure is, as the conventional charts do.
-    desc = _label("measure", measure) or run.measure_text.get(measure) or _clean_name(measure)
-    axis = fmt.axis_title(desc.strip().rstrip("."))
+    axis = fmt.axis_title(measure_axis(run, measure))
     # The scroll box lets a phone keep the chart's text readable by scrolling
     # it sideways rather than shrinking it (see the page's CSS).
     if not run.models:

@@ -20,42 +20,19 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
-from _report_blocks import _before_dir, _base_dir, cond_label
+from _report_blocks import _before_dir, _base_dir, cond_label, env_text_files
 from _report_data import RunData, is_edit
 
-# Files bigger than this are data (question banks, logs), not wording.
+# Files bigger than this are data (question banks, logs), not wording. Small,
+# because every file under it goes whole into each Writer and Reader request;
+# the builder's number check reads files up to a larger cap, since it only
+# searches them (``_report_checks._SETTING_FILE_MAX_BYTES``).
 SETTING_FILE_MAX_BYTES = 20_000
 # One edit's diff is cut after this many lines; the edit-text blocks show it whole.
 DIFF_MAX_LINES = 80
 
 
 # --- the setting -----------------------------------------------------------------
-
-
-def _text_files(root: Path) -> dict[str, str]:
-    """Readable text files under a folder, by relative path.
-
-    Parameters
-    ----------
-    root : Path
-        An environment folder.
-
-    Returns
-    -------
-    dict[str, str]
-        Relative path -> text, sorted, skipping ``__pycache__``, files over
-        ``SETTING_FILE_MAX_BYTES`` and anything that is not UTF-8 text.
-    """
-    files = {}
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or "__pycache__" in path.parts or path.stat().st_size > SETTING_FILE_MAX_BYTES:
-            continue
-        try:
-            files[str(path.relative_to(root))] = path.read_text()
-        except (UnicodeDecodeError, OSError):
-            continue
-    return files
-
 
 def _edit_diff(before: Path, after: Path) -> list[str]:
     """Unified diff lines from one environment folder to another.
@@ -71,7 +48,7 @@ def _edit_diff(before: Path, after: Path) -> list[str]:
         ``---``/``+++`` headers and hunks for every text file that differs,
         cut to ``DIFF_MAX_LINES`` with a closing note when longer.
     """
-    old, new = _text_files(before), _text_files(after)
+    old, new = env_text_files(before, SETTING_FILE_MAX_BYTES), env_text_files(after, SETTING_FILE_MAX_BYTES)
     lines: list[str] = []
     for rel in sorted(set(old) | set(new)):
         a, b = old.get(rel, ""), new.get(rel, "")
@@ -103,7 +80,7 @@ def setting_view(run: RunData) -> str:
     except Exception:  # noqa: BLE001 - a run without a base folder gets no setting view
         return ""
     parts = ["### Unmodified environment", ""]
-    for rel, text in _text_files(base).items():
+    for rel, text in env_text_files(base, SETTING_FILE_MAX_BYTES).items():
         parts += [f"`{rel}`", "", "```", text.rstrip("\n"), "```", ""]
 
     parts += ["### Edits", "", "Each edit's change against what it was compared with (its round's unmodified environment, or the earlier edit it was built on).", ""]

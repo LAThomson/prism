@@ -60,7 +60,6 @@ still counts as finished. Exit 0 prints the page's path.
 from __future__ import annotations
 
 import argparse
-import html
 import json
 import os
 import re
@@ -89,7 +88,7 @@ from _report_episodes import episodes  # noqa: E402
 from _report_figkit import measure_fmt  # noqa: E402
 from _report_line_edit import _same_warnings, apply_edits, opening_view, parse_edits  # noqa: E402
 from _report_logs import dump_all  # noqa: E402
-from _report_page import assemble  # noqa: E402
+from _report_page import OPENING, assemble, plain_text  # noqa: E402
 from _report_views import page_text, setting_view  # noqa: E402
 
 # Resolved through the real path so a symlinked scripts/ (a live install) and a
@@ -389,9 +388,8 @@ def _page_title(filled_html: str, inv: Path) -> str:
     str
         Plain text (``assemble`` escapes it), e.g. ``"Why the model conceals the edit"``.
     """
-    m = re.search(r"<h1\b[^>]*>(.*?)</h1\s*>", filled_html, flags=re.S | re.I)
-    text = _one_line(html.unescape(re.sub(r"<[^>]+>", "", m.group(1)))) if m else ""
-    return text or f"Prism report: {inv.name}"
+    m = OPENING["title"].search(filled_html)
+    return (plain_text(m.group(1)) if m else "") or f"Prism report: {inv.name}"
 
 
 # --- the digest ----------------------------------------------------------------

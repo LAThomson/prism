@@ -22,10 +22,9 @@ from __future__ import annotations
 
 from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, RATE_FMT, Key, Linear, MeasureFmt, cut, esc, figure, hit, label, legend, marker,
-    measure_fmt, nice_ticks, num, pct, role_key, text_w, tipped, vwhisker, wilson, wrap, y_axis,
+    FIG_W, LEGEND_ROW, LEGEND_TIPS, RATE_FMT, Key, Linear, MeasureFmt, cut, esc, figure, hit, label, legend,
+    marker, measure_fmt, nice_ticks, num, pct, role_key, text_w, tipped, vwhisker, wilson, wrap, y_axis,
 )  # fmt: skip
-from _report_svg import LEGEND_TIPS
 
 
 def _names(block, attr: str) -> list[str]:

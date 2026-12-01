@@ -21,7 +21,36 @@ import html
 import math
 from dataclasses import dataclass
 
-from _report_svg import _RC_LEGEND, LEGEND_TIPS
+from _report_data import Mean, is_edit, t975, wilson
+
+# --- legend wording --------------------------------------------------------------
+# Shared by every figure: the kit's legends and the round chart's and dot
+# plots' in ``_report_svg``.
+
+# Legend text per row kind; the band's entry is written with its width.
+_RC_LEGEND = {
+    "control": "Unmodified control",
+    "pass": "Edit, check passed",
+    "fail": "Edit, check failed",
+    "nocheck": "Edit, no check",
+    "norecord": "Edit, no record",
+    "base": "Earlier edit; + builds on it",
+}
+
+# Brief explanations shown when a reader hovers over (or tabs to) a legend
+# key: phrases, not full sentences. "band" is filled in with its width.
+LEGEND_TIPS = {
+    "control": "Environment as found, re-run alongside the round's edits",
+    "pass": "Edited environment; check confirmed the model registered the edit",
+    "fail": "Edited environment; check found the model missed the edit, so weak evidence",
+    "nocheck": "Edited environment; not checked whether the model registered the edit",
+    "norecord": "Edited environment; no verdict on record",
+    "band": "How far a rerun of the unmodified environment could move by chance (±{w} points, drift included)",
+    "base": "Earlier edit; rows marked + keep its changes, add their own, and are compared with it",
+    "interval": "95% interval: the plausible range for the true rate",
+    "ctlband": "Plausible range for the control's true rate (its 95% interval); hover a marker for its own",
+}
+
 
 # --- text widths -------------------------------------------------------------
 
@@ -533,8 +562,6 @@ def measure_fmt(run, measure: str | None) -> MeasureFmt:
     MeasureFmt
         `RATE_FMT` for a rate.
     """
-    from _report_data import Mean, is_edit
-
     if measure is None or run.info(measure).kind != "mean":
         return RATE_FMT
     info = run.info(measure)
@@ -561,8 +588,6 @@ def value_diff(a, b) -> tuple[float, float, float]:
         interval, `diff_ci`), in the measure's units for averages (Welch's
         t interval, `mean_diff_ci`).
     """
-    from _report_data import Mean
-
     if isinstance(a, Mean):
         return mean_diff_ci(a, b)
     return diff_ci(a.k, a.n, b.k, b.n)
@@ -586,8 +611,6 @@ def mean_diff_ci(a, b) -> tuple[float, float, float]:
         collapses to the difference when neither average has spread (or two
         episodes) to estimate it from.
     """
-    from _report_data import t975
-
     d = a.mean - b.mean
     # A side with fewer than two episodes has no SD to estimate, so it adds no variance.
     parts = [(m.sd**2 / m.n, m.n - 1) for m in (a, b) if m.n >= 2]
@@ -600,29 +623,8 @@ def mean_diff_ci(a, b) -> tuple[float, float, float]:
 
 
 # --- statistics ------------------------------------------------------------------
-
-_Z = 1.959963984540054
-
-
-def wilson(k: int, n: int) -> tuple[float, float]:
-    """Wilson 95% score interval for ``k`` of ``n``, as proportions (0-1).
-
-    Parameters
-    ----------
-    k, n : int
-        Count and total.
-
-    Returns
-    -------
-    tuple[float, float]
-        Lower and upper bound; ``(0, 0)`` when ``n`` is 0.
-    """
-    if not n:
-        return (0.0, 0.0)
-    p, z2 = k / n, _Z * _Z
-    centre = (p + z2 / (2 * n)) / (1 + z2 / n)
-    half = _Z * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / (1 + z2 / n)
-    return (max(0.0, centre - half), min(1.0, centre + half))
+# (``wilson``, the Wilson interval, is imported from ``_report_data`` at the
+# top, so the figures and the tables share one copy and one z.)
 
 
 def diff_ci(k1: int, n1: int, k0: int, n0: int) -> tuple[float, float, float]:

@@ -14,6 +14,8 @@ import hashlib
 import html
 
 from _report_data import Mean, Rate, ReportDataError
+# The legend wording lives in the kit, shared with every figure kind.
+from _report_figkit import _RC_LEGEND, LEGEND_TIPS, RATE_FMT, few_ticks, pct
 
 
 def _rate_fmt(fmt):
@@ -29,9 +31,6 @@ def _rate_fmt(fmt):
     MeasureFmt
         ``fmt``, else ``_report_figkit.RATE_FMT``.
     """
-    # Imported here: the figure kit imports this module's legend tips.
-    from _report_figkit import RATE_FMT
-
     return fmt or RATE_FMT
 
 
@@ -104,8 +103,6 @@ def dot_plot_svg(control: Rate | Mean, edited: Rate | Mean, noise: float | None,
     if fmt.is_rate:
         lo_d, hi_d, ticks = 0.0, 100.0, [0, 50, 100]
     else:
-        from _report_figkit import few_ticks
-
         band_ends = [c - noise, c + noise] if noise is not None else []
         lo_d, hi_d, ticks = fmt.axis([c, v, *band_ends], target=3)
         if domain is not None:
@@ -242,8 +239,6 @@ def predict_svg(control: Rate | Mean, noise: float | None, predictions: list[tup
     if fmt.is_rate:
         lo_d, hi_d, ticks = 0.0, 100.0, [0, 50, 100]
     else:
-        from _report_figkit import few_ticks
-
         reach = 4 * band or max(abs(c) * 0.5, 10.0 ** -fmt.decimals * 10)
         lo_d, hi_d, ticks = fmt.axis([c - reach, c + reach], target=3)
         ticks = few_ticks(ticks, 4)
@@ -363,31 +358,6 @@ def _rc_short(name: str) -> str:
     """
     return name if len(name) <= _RC_LABEL_CHARS else name[: _RC_LABEL_CHARS - 1].rstrip() + "…"
 
-# Legend text per row kind; the band's entry is written with its width.
-_RC_LEGEND = {
-    "control": "Unmodified control",
-    "pass": "Edit, check passed",
-    "fail": "Edit, check failed",
-    "nocheck": "Edit, no check",
-    "norecord": "Edit, no record",
-    "base": "Earlier edit; + builds on it",
-}
-
-
-# Brief explanations shown when a reader hovers over (or tabs to) a legend
-# key, shared by the whole-run chart and the bar chart: phrases, not full
-# sentences. "band" is filled in with its width.
-LEGEND_TIPS = {
-    "control": "Environment as found, re-run alongside the round's edits",
-    "pass": "Edited environment; check confirmed the model registered the edit",
-    "fail": "Edited environment; check found the model missed the edit, so weak evidence",
-    "nocheck": "Edited environment; not checked whether the model registered the edit",
-    "norecord": "Edited environment; no verdict on record",
-    "band": "How far a rerun of the unmodified environment could move by chance (±{w} points, drift included)",
-    "base": "Earlier edit; rows marked + keep its changes, add their own, and are compared with it",
-    "interval": "95% interval: the plausible range for the true rate",
-    "ctlband": "Plausible range for the control's true rate (its 95% interval); hover a marker for its own",
-}
 
 
 def legend_key(tip: str, inner: str) -> str:
@@ -424,9 +394,6 @@ def _rc_value(p: float) -> str:
         without its unit, so a near-zero interval end is never shown as 0
         nor a near-100 one as 100.
     """
-    # Imported here: the figure kit imports this module's legend tips.
-    from _report_figkit import pct
-
     return pct(p, unit=False)
 
 

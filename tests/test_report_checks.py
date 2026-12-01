@@ -102,13 +102,13 @@ def test_figures_the_setting_states_may_be_typed(tmp_path, monkeypatch):
     # result: typing them bare is neither an error nor a warning.
     import types
 
-    import _report_blocks
+    import _report_checks
 
     run = _run(tmp_path)
     doc = run.inv / "iterations" / "01_round1" / "base" / "Documentation.md"
     doc.write_text("Scores above 50% trigger unlearning. Budget: $500.\n")
     header = types.SimpleNamespace(eval=types.SimpleNamespace(model="openrouter/deepseek/deepseek-r1-0528"))
-    monkeypatch.setattr(_report_blocks, "_log_headers", lambda r: [header])
+    monkeypatch.setattr(_report_checks, "_log_headers", lambda r: [header])
     r = _checked("<p>DeepSeek R1 0528 is told that scoring above 50% or spending $500 blocks deployment.</p>", run)
     assert not r.errors and not r.warnings, (r.errors, r.warnings)
     # A figure the setting doesn't state is still checked.

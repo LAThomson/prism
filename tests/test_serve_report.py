@@ -202,8 +202,10 @@ def test_index_marks_each_run_as_science_of_evals_or_model_forensics(tmp_path):
 
     assert [serve_report.run_kind(p) for p in (mf, soe, odd)] == ["mf", "soe", None]
     index = serve_report._index_html({p.name: str(p) for p in (mf, soe, odd)})
-    assert '<li class="mf" title="Model forensics"><a href="/mf_run/">MF run</a>' in index
-    assert '<li class="soe" title="Science of evals"><a href="/soe_run/">SoE run</a>' in index
+    # Named as the report page's own label names each kind.
+    assert '<li class="mf" title="Model Forensics"><a href="/mf_run/">MF run</a>' in index
+    assert '<li class="soe" title="Science of Evals"><a href="/soe_run/">SoE run</a>' in index
+    assert '<span class="soe">Science of Evals</span><span class="mf">Model Forensics</span>' in index
     assert '<li><a href="/odd_run/">Odd run</a>' in index
 
 
@@ -231,7 +233,7 @@ def test_index_orders_runs_by_when_they_started_not_when_their_page_was_built(tm
 
 
 def test_report_page_links_back_to_the_hub_only_when_the_hub_serves_it():
-    """The page's back link starts hidden; the script shows it once the hub's record (log_prefix) arrives.
+    """The page's back link starts hidden; only the hub, serving the page, shows it.
 
     Under the hub the page sits at /<slug>/, so "../" is the list of reports; opened as a
     file, "../" would be a bare folder, so the link must stay hidden there.
@@ -240,7 +242,8 @@ def test_report_page_links_back_to_the_hub_only_when_the_hub_serves_it():
     with open(page, encoding="utf-8") as f:
         html = f.read()
     assert '<nav class="hub-back" hidden><a href="../">' in html
-    assert 's.log_prefix !== undefined' in html and 'removeAttribute("hidden")' in html
+    # No second way to reveal it: the page's script leaves it alone.
+    assert 'removeAttribute("hidden")' not in html
     # The hub's markers match the shell, so the hub can serve the link already shown
     assert serve_report.HIDDEN_BACK_LINK.decode() in html
 
