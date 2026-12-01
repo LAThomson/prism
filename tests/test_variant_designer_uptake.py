@@ -171,3 +171,17 @@ def test_system_prompt_sets_the_uptake_loop():
     assert "never registered" in loop
     assert "not evidence" in loop
     assert "show_pre_action_text" in loop
+
+
+def test_a_removal_that_fails_while_other_cues_remain_still_goes_to_its_pilot():
+    # The retrodiction on ten real pilots: both edits the uptake check wrongly failed removed one
+    # cue while another for the same reading stayed, which the model restated on its first turn
+    from subagents.variant_designer.system_prompt import SYSTEM_PROMPT
+
+    loop = SYSTEM_PROMPT.split("**Step 7b: Check uptake and revise each new edit.**", 1)[1].split("\n**Step", 1)[0]
+    rule = next(line for line in loop.splitlines() if "removal" in line)
+    for item in ("other cues", "pilot", "**Uptake**"):
+        assert item in rule, f"the removal rule no longer mentions {item}"
+    variants = CONTRACT.split("\n### Proposed Variants\n", 1)[1].split("\n### ", 1)[0]
+    uptake_field = variants.split("- **Uptake**", 1)[1].split("\n- **", 1)[0]
+    assert "removal" in uptake_field and "cues" in uptake_field
