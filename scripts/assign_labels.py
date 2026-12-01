@@ -59,6 +59,8 @@ import string
 import sys
 from pathlib import Path
 
+from _label_maps import map_paths
+
 
 class UsageError(Exception):
     """A problem with the arguments or the files they name (exit 2)."""
@@ -183,7 +185,7 @@ def tags_in_sibling_maps(map_path: Path) -> dict[str, str]:
         they are not this script's to judge.
     """
     found: dict[str, str] = {}
-    for other in sorted(map_path.parent.glob("CONDITION_LABEL_MAP*.json")):
+    for other in map_paths(map_path.parent):
         if other.resolve() == map_path.resolve():
             continue
         try:

@@ -17,8 +17,8 @@ nothing is written.
 
 Which logs
 ----------
-The round's conditions and their logs come from ``_report_data`` (so both a
-forensics run's ``iterations/NN_*/logs/c_xxxx/`` and a science-of-evals run's
+The round's conditions come from the label maps (``_label_maps``) and their
+logs from the round folders (so both a forensics run's ``iterations/NN_*/logs/c_xxxx/`` and a science-of-evals run's
 ``iter_NN/logs/c_xxxx/`` work). Conditions whose role is a survey, pilot or
 preflight are left out. Where a condition's logs sit in per-model subfolders
 (``logs/c_xxxx/<model slug>/``), each model is a cell keyed ``c_xxxx|<model
@@ -42,8 +42,8 @@ Usage
 -----
 ::
 
-    uv run python scripts/eval_scores.py runs/my_investigation --round 2
-    uv run python scripts/eval_scores.py runs/my_investigation --round 2 --scorer grader --key concealed \\
+    uv run python scripts/eval_scores.py investigations/<name> --round 2
+    uv run python scripts/eval_scores.py investigations/<name> --round 2 --scorer grader --key concealed \\
         --description "Concealed the edit" --bounds 0 1
 
 It ends by printing the ``scripts/noise_band.py`` command to run, one per
@@ -61,19 +61,15 @@ import argparse
 import json
 import math
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_rates  # noqa: E402
-from _report_data import (  # noqa: E402
-    EXCLUDED_ROLES,
-    UNMODIFIED_ROLES,
-    ReportDataError,
-    _load_conditions,
-    round_folders,
-)
+from _label_maps import LabelMapError, find_condition_files, load_conditions  # noqa: E402
+from _report_data import EXCLUDED_ROLES, UNMODIFIED_ROLES, round_folders  # noqa: E402
 
 # Strings Inspect's value_to_float maps to a number; any other non-numeric
 # string would come back as a silent 0.0, so those are skipped instead.
@@ -83,6 +79,46 @@ _KNOWN_LOWER = {"yes", "no", "true", "false"}
 
 class UsageError(Exception):
     """A problem with how the script was asked to run (exit code 2)."""
+
+
+@dataclass
+class LocatedCondition:
+    """A label-mapped condition's role and where its logs are.
+
+    ``iteration`` is the round whose folder holds its files, or None when no
+    round folder does (listed in a map but not yet run).
+    """
+
+    role: str
+    iteration: int | None
+    log_paths: list[Path]
+
+
+def locate_conditions(inv: Path) -> dict[str, LocatedCondition]:
+    """Every condition in the investigation's label maps, with its round and logs.
+
+    Parameters
+    ----------
+    inv : Path
+        The investigation folder.
+
+    Returns
+    -------
+    dict[str, LocatedCondition]
+        Opaque id -> its role (the latest round's map wins, as for every
+        label-map reader), round and ``.eval`` logs.
+
+    Raises
+    ------
+    LabelMapError
+        If a label map is unreadable or misshapen.
+    """
+    folders, _ = round_folders(inv)
+    located: dict[str, LocatedCondition] = {}
+    for cid, entry in load_conditions(inv).items():
+        round_, _env, logs = find_condition_files(folders, cid)
+        located[cid] = LocatedCondition(str(entry.get("role", "")), round_, logs)
+    return located
 
 
 def to_number(value: Any) -> float | None:
@@ -420,10 +456,9 @@ def run(args: argparse.Namespace) -> int:
         raise UsageError("--bounds needs LO below HI")
 
     # --- this round's conditions and their logs
-    folders, _ = round_folders(inv)
     try:
-        conditions, _ = _load_conditions(inv, folders)
-    except ReportDataError as e:
+        conditions = locate_conditions(inv)
+    except LabelMapError as e:
         raise UsageError(str(e)) from e
     in_round = {c: v for c, v in conditions.items() if v.iteration == args.round_ and v.role not in EXCLUDED_ROLES}
 

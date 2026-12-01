@@ -27,11 +27,12 @@ requested than remain free).
 from __future__ import annotations
 
 import argparse
-import glob
 import os
 import re
 import secrets
 import sys
+
+from _label_maps import map_paths
 
 # The id shape `check_blinding.py` treats as opaque.
 # Lookarounds rather than `\b`, because `_` is a word character: `iter_c_3f9a`
@@ -63,7 +64,7 @@ def used_ids(paths: list[str]) -> set[str]:
     files: list[str] = []
     for p in paths:
         if os.path.isdir(p):
-            files.extend(sorted(glob.glob(os.path.join(p, "CONDITION_LABEL_MAP*.json"))))
+            files.extend(str(f) for f in map_paths(p))
         else:
             files.append(p)
     found: set[str] = set()

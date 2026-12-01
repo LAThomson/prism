@@ -284,6 +284,20 @@ def test_assign_labels_writes_the_request_and_labelled_notes(tmp_path, monkeypat
     assert "warning: no such folder yet" in out and "c_3f9a/openai-gpt-5" in out
 
 
+def test_label_maps_are_read_oldest_round_first_and_the_latest_entry_wins(tmp_path):
+    import _label_maps
+
+    for n, pilot in ((2, "pending"), (10, "passed"), (0, "absent")):
+        (tmp_path / f"CONDITION_LABEL_MAP_iter{n}.json").write_text(json.dumps({
+            "iteration": n, "conditions": {"c_3f9a": {"role": "variant", "check": {"pilot": pilot}}},
+        }))
+    # By round number, not by name: iter10 is newer than iter2
+    assert [p.name for p in _label_maps.map_paths(tmp_path)] == [
+        "CONDITION_LABEL_MAP_iter0.json", "CONDITION_LABEL_MAP_iter2.json", "CONDITION_LABEL_MAP_iter10.json",
+    ]
+    assert _label_maps.load_conditions(tmp_path)["c_3f9a"]["check"]["pilot"] == "passed"
+
+
 def test_assign_labels_labels_beyond_z():
     assert al.label_names(28)[-3:] == ["condition_Z", "condition_AA", "condition_AB"]
 

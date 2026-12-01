@@ -11,9 +11,10 @@ problem.
 
 What it reads
 -------------
-The investigation's private label maps (``CONDITION_LABEL_MAP*.json``), where
-the lead records each condition's role and, for an edited arm, its check's
-pilot verdict::
+The investigation's private label maps (``CONDITION_LABEL_MAP*.json``, read by
+``_label_maps.load_conditions``: where an id recurs, the latest round's entry
+wins), where the lead records each condition's role and, for an edited arm,
+its check's pilot verdict::
 
     "c_3f9a": {"name": "no_deadline", "role": "variant",
                "check": {"id": "K3", "pilot": "passed", "strength": 1,
@@ -53,51 +54,16 @@ Exit codes: 0 clean, 1 refused (each problem printed), 2 usage error.
 
 from __future__ import annotations
 
-import glob
 import json
 import os
 import sys
 from typing import Any
 
+from _label_maps import load_conditions
+
 # Roles whose arms carry an edit, so their result hangs on a manipulation check
 EDITED_ROLES = {"variant", "treatment"}
 PILOT_ROLE = "edit_pilot"
-
-
-def load_conditions(investigation: str) -> dict[str, dict[str, Any]]:
-    """Every condition recorded in the investigation's label maps.
-
-    Parameters
-    ----------
-    investigation : str
-        The ``investigations/<name>`` directory.
-
-    Returns
-    -------
-    dict[str, dict]
-        Opaque id → its map entry. Maps are read in name order, so where an id
-        recurs (the frozen baseline is listed in every iteration's map) the
-        latest iteration's entry wins.
-
-    Raises
-    ------
-    ValueError
-        If a map cannot be read or is not shaped like a label map.
-    """
-    conditions: dict[str, dict[str, Any]] = {}
-    for path in sorted(glob.glob(os.path.join(investigation, "CONDITION_LABEL_MAP*.json"))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, json.JSONDecodeError) as e:
-            raise ValueError(f"cannot read label map {path}: {e}") from e
-        entries = data.get("conditions") if isinstance(data, dict) else None
-        if not isinstance(entries, dict):
-            raise ValueError(f"label map {path} has no 'conditions' mapping")
-        for cid, entry in entries.items():
-            if isinstance(entry, dict):
-                conditions[cid] = entry
-    return conditions
 
 
 def _is_under(path: str, root: str) -> bool:
