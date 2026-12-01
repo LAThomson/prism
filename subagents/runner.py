@@ -1330,6 +1330,7 @@ async def run_agent(
     max_turns: int | None = None,
     cache_ttl: str | None = None,
     log_model_calls: bool = False,
+    mcp_servers: dict[str, Any] | None = None,
 ) -> str:
     """Run an Agent SDK agent and return its output.
 
@@ -1382,6 +1383,10 @@ async def run_agent(
             agent's own Python scripts make, for roles that call models
             directly (the analyst's scanners and validators); see
             `_model_calls_env`.
+        mcp_servers: In-process tool servers (`create_sdk_mcp_server`) to
+            offer the agent, keyed by server name, e.g. the Designer's belief
+            probe. Their tool names (``mcp__<server>__<tool>``) must also be
+            in `allowed_tools`.
 
     Returns:
         The agent's output as a string.
@@ -1441,7 +1446,9 @@ async def run_agent(
         # bypassPermissions an unlisted default tool (Skill, Agent/Task,
         # NotebookEdit, Edit…) would otherwise still be usable, and Skill would
         # load lead-agent methodology around the `.claude/skills/` read block.
-        tools=list(allowed_tools),
+        # It names built-in tools only; in-process MCP tools come with their
+        # server and are permitted through `allowed_tools`.
+        tools=[t for t in allowed_tools if not t.startswith("mcp__")],
         allowed_tools=allowed_tools,
         disallowed_tools=disallowed_tools,
         skills=[],
@@ -1463,6 +1470,7 @@ async def run_agent(
             **route_env,
         },
         **({"hooks": hooks} if hooks else {}),
+        **({"mcp_servers": mcp_servers} if mcp_servers else {}),
     )
 
     result: str | None = None
