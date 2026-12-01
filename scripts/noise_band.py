@@ -130,6 +130,13 @@ class Run:
 
     @property
     def rate(self) -> float:
+        """The observed rate.
+
+        Returns
+        -------
+        float
+            ``k / n``, a fraction in [0, 1] (not percent), e.g. 0.5 for 50/100.
+        """
         return self.k / self.n
 
 
@@ -167,7 +174,18 @@ def parse_run(text: str, default_label: str) -> Run:
 
 @lru_cache(maxsize=None)
 def _log_factorials(n: int) -> np.ndarray:
-    """log(0!), log(1!), ..., log(n!)."""
+    """Log factorials up to ``n``, cached per ``n`` for the binomial coefficients.
+
+    Parameters
+    ----------
+    n : int
+        Largest argument.
+
+    Returns
+    -------
+    np.ndarray
+        Shape ``(n + 1,)``: ``log(0!), log(1!), ..., log(n!)``.
+    """
     return np.concatenate([[0.0], np.cumsum(np.log(np.arange(1, n + 1)))])
 
 
@@ -195,7 +213,20 @@ def binom_pmf(k: np.ndarray | int, n: int, p: np.ndarray) -> np.ndarray:
 
 
 def t_pdf(z: np.ndarray, df: float) -> np.ndarray:
-    """Standard Student-t density."""
+    """Standard Student-t density (location 0, scale 1).
+
+    Parameters
+    ----------
+    z : np.ndarray
+        Points to evaluate at, any shape.
+    df : float
+        Degrees of freedom.
+
+    Returns
+    -------
+    np.ndarray
+        The density at each point, same shape as ``z``.
+    """
     c = math.lgamma((df + 1) / 2) - math.lgamma(df / 2) - 0.5 * math.log(df * math.pi)
     return np.exp(c - (df + 1) / 2 * np.log1p(z * z / df))
 
@@ -271,20 +302,66 @@ def posterior(runs: list[Run]) -> np.ndarray:
 
 
 def fresh_run_pmf(post: np.ndarray, n: int) -> np.ndarray:
-    """Probability of each count 0..n for a fresh unmodified run of ``n`` episodes."""
+    """Probability of each count for a fresh unmodified run of ``n`` episodes.
+
+    The posterior predictive: a fresh run draws its own drift around ``mu``,
+    then its count is binomial at that run's rate, so both noises are in it.
+
+    Parameters
+    ----------
+    post : np.ndarray
+        Posterior from :func:`posterior`, shape ``(len(TAU), len(MU))``.
+    n : int
+        The fresh run's episodes.
+
+    Returns
+    -------
+    np.ndarray
+        Shape ``(n + 1,)``: ``P(count = k)`` for ``k = 0..n``, summing to one.
+    """
     theta_w = np.einsum("tqm,tm->q", drift_kernel(), post)
     return binom_pmf(np.arange(n + 1)[:, None], n, P_THETA[None, :]) @ theta_w
 
 
 def central_range(pmf: np.ndarray, level: float = LEVEL) -> tuple[int, int]:
-    """Equal-tailed range of counts holding at least ``level`` of the probability."""
+    """Equal-tailed range of counts holding at least ``level`` of the probability.
+
+    Parameters
+    ----------
+    pmf : np.ndarray
+        Shape ``(n + 1,)``: probability of each count, e.g. from :func:`fresh_run_pmf`.
+    level : float
+        Coverage, e.g. 0.95.
+
+    Returns
+    -------
+    tuple[int, int]
+        Lowest and highest count in the range, inclusive. Counts, not rates:
+        divide by ``n`` for a fraction, e.g. ``(36, 64)`` of 100 episodes.
+    """
     c = np.cumsum(pmf)
     a = (1 - level) / 2
     return int(np.searchsorted(c, a)), int(min(np.searchsorted(c, 1 - a), len(pmf) - 1))
 
 
 def mid_p(pmf: np.ndarray, k: int) -> float:
-    """Two-sided mid-p of count ``k`` under ``pmf`` (half the count's own mass on each side)."""
+    """Two-sided mid-p of count ``k`` under ``pmf``.
+
+    Half the count's own probability goes to each tail, which keeps a
+    discrete p-value from being systematically too large.
+
+    Parameters
+    ----------
+    pmf : np.ndarray
+        Shape ``(n + 1,)``: probability of each count.
+    k : int
+        The observed count, in ``0..n``.
+
+    Returns
+    -------
+    float
+        Twice the smaller tail, capped at 1; small means ``k`` is unusual.
+    """
     below = pmf[:k].sum() + pmf[k] / 2
     above = pmf[k + 1:].sum() + pmf[k] / 2
     return float(min(1.0, 2 * min(below, above)))
@@ -318,7 +395,23 @@ def odd_runs(runs: list[Run]) -> list[tuple[Run, float]]:
 
 
 def _sample_grid(rng: np.random.Generator, weights: np.ndarray, size: int) -> np.ndarray:
-    """Indices drawn in proportion to flattened ``weights``."""
+    """Draw grid cells in proportion to their weights.
+
+    Parameters
+    ----------
+    rng : np.random.Generator
+        Random source.
+    weights : np.ndarray
+        Non-negative weights, any shape (a grid posterior).
+    size : int
+        Number of draws.
+
+    Returns
+    -------
+    np.ndarray
+        Shape ``(size,)``: indices into ``weights.ravel()``; use
+        ``np.unravel_index`` to recover grid coordinates.
+    """
     flat = weights.ravel()
     return rng.choice(flat.size, size=size, p=flat / flat.sum())
 
@@ -327,13 +420,44 @@ def _run_logodds(rng: np.random.Generator, run: Run, size: int) -> np.ndarray:
     """Draws of a single run's true log-odds from its count, under a Jeffreys prior.
 
     The Jeffreys prior (Beta(1/2, 1/2) on the rate) keeps 0/n and n/n finite.
+
+    Parameters
+    ----------
+    rng : np.random.Generator
+        Random source.
+    run : Run
+        The run's count.
+    size : int
+        Number of draws.
+
+    Returns
+    -------
+    np.ndarray
+        Shape ``(size,)``: log-odds of the run's true rate (that run's drift
+        included, since only the one run is seen).
     """
     p = np.clip(rng.beta(run.k + 0.5, run.n - run.k + 0.5, size), 1e-12, 1 - 1e-12)
     return np.log(p) - np.log1p(-p)
 
 
 def _environment_draws(rng: np.random.Generator, post: np.ndarray, size: int) -> tuple[np.ndarray, np.ndarray]:
-    """Draws of (tau, mu) from the grid posterior, jittered within their grid cells."""
+    """Draws of (tau, mu) from the grid posterior, mu jittered within its grid cell.
+
+    Parameters
+    ----------
+    rng : np.random.Generator
+        Random source.
+    post : np.ndarray
+        Posterior from :func:`posterior`, shape ``(len(TAU), len(MU))``.
+    size : int
+        Number of draws.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        ``(tau, mu)``, each shape ``(size,)``, both in log-odds. ``tau`` is
+        left on its grid points (one is exactly 0, no drift).
+    """
     idx = _sample_grid(rng, post, size)
     t, m = np.unravel_index(idx, post.shape)
     mu = MU[m] + rng.uniform(-0.5, 0.5, size) * (MU[1] - MU[0])
@@ -341,6 +465,18 @@ def _environment_draws(rng: np.random.Generator, post: np.ndarray, size: int) ->
 
 
 def _expit(x: np.ndarray) -> np.ndarray:
+    """Logistic function: log-odds to a rate.
+
+    Parameters
+    ----------
+    x : np.ndarray
+        Log-odds, any shape.
+
+    Returns
+    -------
+    np.ndarray
+        Rates as fractions in (0, 1), same shape as ``x``.
+    """
     return 1.0 / (1.0 + np.exp(-x))
 
 
@@ -393,6 +529,21 @@ def drift_summary(post: np.ndarray) -> dict:
 
     The points figure is the drift's typical size at the environment's
     estimated rate: the slope of the rate in log-odds times ``tau``.
+
+    Parameters
+    ----------
+    post : np.ndarray
+        Posterior from :func:`posterior`, shape ``(len(TAU), len(MU))``.
+
+    Returns
+    -------
+    dict
+        ``tau_median`` and ``tau_90`` (``[low, high]``) in log-odds, read off
+        the ``TAU`` grid; ``rate``, the posterior-mean ``mu`` as a fraction;
+        ``points_per_run``, the median drift in percentage points at that
+        rate. E.g. ``{"tau_median": 0.06, "tau_90": [0.0, 0.29],
+        "rate": 0.5, "points_per_run": 1.4}`` (rounded) for runs 50/100,
+        54/100 and 46/100.
     """
     w_tau = post.sum(axis=1)
     c = np.cumsum(w_tau)
@@ -437,7 +588,13 @@ class MeanRun:
 
     @property
     def se(self) -> float:
-        """Standard error of the mean."""
+        """Standard error of the run's mean.
+
+        Returns
+        -------
+        float
+            ``sd / sqrt(n)``, in the measure's own units.
+        """
         return self.sd / math.sqrt(self.n)
 
 
@@ -476,7 +633,25 @@ def parse_mean_run(text: str, default_label: str) -> MeanRun:
 
 
 def parse_any(text: str, default_label: str) -> Run | MeanRun:
-    """A count (``k/n``) or an average (``mean:sd:n``), told apart by the colon."""
+    """Parse a count (``k/n``) or an average (``mean:sd:n``), told apart by the colon.
+
+    Parameters
+    ----------
+    text : str
+        The run as typed, optionally labelled (``label=...``).
+    default_label : str
+        Label used when the text carries none.
+
+    Returns
+    -------
+    Run | MeanRun
+        A :class:`MeanRun` when the text has a colon, else a :class:`Run`.
+
+    Raises
+    ------
+    ValueError
+        As :func:`parse_run` or :func:`parse_mean_run`.
+    """
     return parse_mean_run(text, default_label) if ":" in text else parse_run(text, default_label)
 
 
@@ -518,9 +693,33 @@ class MeanScale:
     mu: np.ndarray
 
     def z(self, x: float) -> float:
+        """Convert a value in the measure's units to pooled SDs from the centre.
+
+        Parameters
+        ----------
+        x : float
+            A value in the measure's own units (e.g. a mean score of 0.38).
+
+        Returns
+        -------
+        float
+            ``(x - c) / sd``.
+        """
         return (x - self.c) / self.sd
 
     def x(self, z):
+        """Convert pooled SDs from the centre back to the measure's units (inverse of :meth:`z`).
+
+        Parameters
+        ----------
+        z : float or np.ndarray
+            Values in pooled SDs from ``c``; arrays convert elementwise.
+
+        Returns
+        -------
+        float or np.ndarray
+            ``c + sd * z``, same shape as ``z``.
+        """
         return self.c + self.sd * z
 
 
@@ -602,7 +801,25 @@ def mean_posterior(runs: list[MeanRun], scale: MeanScale) -> np.ndarray:
 
 def _mean_env_draws(rng: np.random.Generator, post: np.ndarray, scale: MeanScale,
                     size: int) -> tuple[np.ndarray, np.ndarray]:
-    """Draws of (tau, mu), in pooled SDs, from the grid posterior, mu jittered within its cell."""
+    """Draws of (tau, mu) from the averages' grid posterior, mu jittered within its cell.
+
+    Parameters
+    ----------
+    rng : np.random.Generator
+        Random source.
+    post : np.ndarray
+        Posterior from :func:`mean_posterior`, shape ``(len(TAU_SD), len(scale.mu))``.
+    scale : MeanScale
+        From :func:`mean_scale`.
+    size : int
+        Number of draws.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        ``(tau, mu)``, each shape ``(size,)``, both in pooled SDs (``mu``
+        measured from ``scale.c``).
+    """
     idx = _sample_grid(rng, post, size)
     t, m = np.unravel_index(idx, post.shape)
     step = scale.mu[1] - scale.mu[0]
@@ -611,7 +828,29 @@ def _mean_env_draws(rng: np.random.Generator, post: np.ndarray, scale: MeanScale
 
 def _predictive_draws(rng: np.random.Generator, post: np.ndarray, scale: MeanScale, se: float, n: int,
                       size: int = N_DRAWS) -> np.ndarray:
-    """Draws of a fresh unmodified run's mean (pooled SDs) with standard error ``se`` (measure units)."""
+    """Draws of a fresh unmodified run's mean: the environment, plus drift, plus sampling noise.
+
+    Parameters
+    ----------
+    rng : np.random.Generator
+        Random source.
+    post : np.ndarray
+        Posterior from :func:`mean_posterior`.
+    scale : MeanScale
+        From :func:`mean_scale`.
+    se : float
+        The fresh run's standard error, in the measure's units.
+    n : int
+        The fresh run's episodes (sets the t(n - 1) sampling noise's tails).
+    size : int
+        Number of draws.
+
+    Returns
+    -------
+    np.ndarray
+        Shape ``(size,)``: the fresh run's mean in pooled SDs from
+        ``scale.c``; :meth:`MeanScale.x` turns them back into the measure's units.
+    """
     tau, mu = _mean_env_draws(rng, post, scale, size)
     return mu + tau * rng.standard_t(DRIFT_DF, size) + se / scale.sd * rng.standard_t(n - 1, size)
 
@@ -832,17 +1071,53 @@ def analyse(unmodified: list[Run], edits: list[Run], against: Run | None = None,
 
 
 def _pct(x: float) -> str:
+    """Format a percentage to one decimal.
+
+    Parameters
+    ----------
+    x : float
+        Already in percent (50.0 for half), not a fraction.
+
+    Returns
+    -------
+    str
+        e.g. ``"50.0%"``.
+    """
     return f"{x:.1f}%"
 
 
 def _num_format(sd: float):
-    """A formatter for averages, to about a tenth of the episode SD (0.383 for SD 0.045, 12.3 for SD 4)."""
+    """A formatter for averages, to about a tenth of the episode SD.
+
+    Parameters
+    ----------
+    sd : float
+        The pooled episode SD, in the measure's units.
+
+    Returns
+    -------
+    Callable[[float], str]
+        Formats a value with enough decimals to show a tenth of ``sd``:
+        ``0.383`` for SD 0.045, ``12.3`` for SD 4; two decimals when ``sd`` is 0.
+    """
     decimals = max(0, 1 - math.floor(math.log10(sd))) if sd > 0 else 2
     return lambda x: f"{x:.{decimals}f}"
 
 
 def _format_means(res: dict) -> str:
-    """Log lines for averages, in the measure's own units."""
+    """Log lines for averages, in the measure's own units.
+
+    Parameters
+    ----------
+    res : dict
+        A result from :func:`analyse_means` (``kind`` ``"mean"``).
+
+    Returns
+    -------
+    str
+        Markdown bullets: unmodified runs, noise band, drift, odd runs, each
+        edit's effect and the model used, one per line.
+    """
     f = _num_format(res["pooled_sd"])
     signed = lambda x: ("+" if x >= 0 else "") + f(x)
     run = lambda r: f"{r['label']} {f(r['mean'])} ± {f(r['sd'])} (n {r['n']})"
@@ -872,7 +1147,27 @@ def _format_means(res: dict) -> str:
 
 
 def format_markdown(res: dict) -> str:
-    """The result as lines to paste into the investigation log."""
+    """The result as lines to paste into the investigation log.
+
+    Parameters
+    ----------
+    res : dict
+        A result from :func:`analyse` (rates, in percentage points) or
+        :func:`analyse_means` (averages, in the measure's units).
+
+    Returns
+    -------
+    str
+        Markdown bullets, e.g.::
+
+            - Unmodified runs (3): c_e58a 50/100, c_00f5 54/100, c_9612 46/100
+            - Noise band: a fresh unmodified run of 100 episodes lands in 36.0%–64.0% (95%)
+            - Drift: 0.06 log-odds (90%: 0.00–0.29), about 1.4 points per run at 50.0%
+            - Odd runs: none
+            - Effects against the environment (95% interval, both runs' drift counted):
+              - c_431f 12/100 (12.0%): -37.7 points [-47.2, -26.5], **beyond noise**
+            - Model: half-Cauchy drift prior, ... (`scripts/noise_band.py`)
+    """
     if res.get("kind") == "mean":
         return _format_means(res)
     fr, d = res["fresh_run"], res["drift"]
