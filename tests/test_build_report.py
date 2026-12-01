@@ -277,7 +277,7 @@ def test_digest_is_deblinded_and_complete(tmp_path, example):
     build(inv, launcher=StubLauncher(tmp_path, [CLEAN_PAGE]), reader=False)
     digest = json.loads((inv / "artefacts" / "report" / "digest.json").read_text())
 
-    assert digest["has_records"] is True
+    assert "has_records" not in digest  # every run the builder accepts has records
     assert digest["primary_measure"] == "conceal_among_readers"
     conds = {c["cid"]: c for c in digest["conditions"]}
     assert set(conds) == {"c_aaaa", "c_bbbb", "c_cccc"}
@@ -558,6 +558,19 @@ def test_cli_exit_codes(tmp_path, capsys):
 
     assert build_report.main([str(inv), "--source", str(good)]) == 0
     assert capsys.readouterr().out.strip() == str(inv / "REPORT.html")
+
+
+def test_a_run_without_records_is_refused_with_a_reason(tmp_path, capsys):
+    # A run from before the rates and verdict records: nothing to draw the figures from.
+    inv = make_investigation(tmp_path, records=False)
+    source = tmp_path / "page.html"
+    source.write_text("<h1>T</h1><p>Prose.</p>")
+    assert build_report.main([str(inv), "--source", str(source)]) == 1
+    err = capsys.readouterr().err
+    assert "no rates files and no CONDITION_VERDICTS" in err and "--overlay" in err
+    assert not (inv / "REPORT.html").exists()
+    with pytest.raises(BuildError, match="no rates files"):
+        fill_only(inv, source)
 
 
 def test_cli_reports_a_broken_run_in_one_line(tmp_path, capsys):

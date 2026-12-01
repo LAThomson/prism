@@ -66,12 +66,10 @@ from _report_claim_blocks import (  # noqa: F401 - re-exported names
     _list,
     _order_card,
     _plain_reason,
-    _prescan_claims,
     _prescan_labels,
     _record_figures,
     _signed,
     _TopLevel,
-    _transcribed_figures,
     _wording,
     check_caption,
     chart_conds,
@@ -111,7 +109,6 @@ from _report_text_blocks import (  # noqa: F401 - re-exported names
     _read_base_file,
     _short_change,
     _strip_dump_markers,
-    _transcribed_rate,
     env_files,
     env_text_files,
     render_cost_table,
@@ -303,13 +300,11 @@ def fill(source: str, run: RunData) -> FillResult:
     spans, errors = _scan(source)
     outer = _kit._CTX
     if outer is None:
-        # A top-level fill: rebuild the transcribed state and the display
-        # names from this page alone, so nothing carries over from an earlier
-        # fill and block order is free.
-        run.transcribed.clear()
-        ctx = _FillContext(errors, _prescan_claims(spans, run), _prescan_labels(spans, run))
+        # A top-level fill: read the display names from this page alone, so
+        # nothing carries over from an earlier fill and block order is free.
+        ctx = _FillContext(errors, _prescan_labels(spans, run))
     else:
-        ctx = _FillContext(errors, outer.transcribed, outer.labels, outer.claim_measure, outer.claim_base)
+        ctx = _FillContext(errors, outer.labels, outer.claim_measure, outer.claim_base)
     _kit._CTX = ctx  # nested blocks report into this call's errors
     out, pos = [], 0
     for start, end, block in spans:

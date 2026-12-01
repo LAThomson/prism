@@ -188,8 +188,7 @@ def _claim_measure() -> str | None:
     Returns
     -------
     str or None
-        The enclosing claim's measure, or None outside a claim (or when the
-        claim's figures were transcribed and name no measure).
+        The enclosing claim's measure, or None outside a claim.
     """
     return _CTX.claim_measure if _CTX is not None else None
 
@@ -233,8 +232,7 @@ def noise_for(run: RunData, measure: str | None, cid: str | None = None) -> floa
     run : RunData
         The run.
     measure : str | None
-        A measure key, or None for a figure with no measure (a transcribed
-        claim), which gets the run's primary band.
+        A measure key, or None for the run's primary band.
     cid : str | None
         A condition or cell the band is drawn for: in a multi-model run each
         model has its own band, taken from that cell's model.
@@ -257,10 +255,9 @@ class _FillContext:
     """State of one top-level ``fill`` call, shared by the blocks it fills.
 
     ``errors`` is the error list nested blocks report into (so a block inside
-    a claim fails loudly too); ``transcribed`` holds the figures taken from
-    the page's own claim attributes, and ``labels`` the writer's display
-    names from its ``<labels>`` block, both found by a pre-scan so block
-    order does not matter. ``claim_measure`` is the measure of the claim
+    a claim fails loudly too); ``labels`` holds the writer's display names
+    from its ``<labels>`` block, found by a pre-scan so block order does not
+    matter. ``claim_measure`` is the measure of the claim
     whose card is being filled, so a control's value block inside it reads
     the same measure; ``claim_base`` is that claim's comparator when it is an
     earlier edit, whose figures then read the claim's measure too. Both live
@@ -268,7 +265,6 @@ class _FillContext:
     """
 
     errors: list[str]
-    transcribed: dict[str, _Figures] = field(default_factory=dict)
     labels: dict[tuple[str, str], str] = field(default_factory=dict)
     claim_measure: str | None = None
     claim_base: str | None = None  # the claim's comparator, when it is an earlier edit
@@ -528,7 +524,7 @@ class _Figures:
     reason: str | None = None
     note: str = ""
     kappa: float | None = None
-    measure: str | None = None  # the measure both values are on; None for transcribed figures (rates)
+    measure: str | None = None  # the measure both values are on; None means the run's primary measure
 
 
 def _control_for(run: RunData, cond: Condition) -> Condition | None:

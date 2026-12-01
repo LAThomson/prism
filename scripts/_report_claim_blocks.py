@@ -38,7 +38,7 @@ from _report_block_kit import (
     round_label,
 )
 from _report_text_blocks import _before_dir, _short_change, env_files
-from _report_data import CHECKS, Condition, Mean, Rate, ReportDataError, RunData, is_edit
+from _report_data import Condition, Mean, Rate, ReportDataError, RunData, is_edit
 from _report_figkit import MeasureFmt, measure_fmt
 from _report_svg import bar_chart_svg, dot_plot_svg, predict_svg, round_chart_svg
 
@@ -99,9 +99,8 @@ def _record_figures(run: RunData, cid: str) -> _Figures | None:
     -------
     _Figures or None
         ``None`` only when the run has no verdict for this condition (or no
-        control in its round), so transcribed attributes may stand in. A
-        verdict that names a measure or rate the run lacks is an error, never
-        a silent fallback.
+        control in its round). A verdict that names a measure or rate the run
+        lacks is an error, never a silent fallback.
     """
     verdict = run.verdicts.get(cid)
     ctl = _comparator_for(run, _condition(run, cid))
@@ -118,7 +117,7 @@ def _record_figures(run: RunData, cid: str) -> _Figures | None:
 
 
 def _figures(run: RunData, cid: str) -> _Figures | None:
-    """Best available figures for a condition: records, then transcribed, then bare rates.
+    """Best available figures for a condition: its verdict record, else its bare rates.
 
     Parameters
     ----------
@@ -130,12 +129,10 @@ def _figures(run: RunData, cid: str) -> _Figures | None:
     Returns
     -------
     _Figures or None
-        ``None`` when nothing is known. Transcribed figures come from the
-        claims of the page being filled, wherever they sit in it.
+        From ``_record_figures``; else the primary measure's rates with no
+        check (an edit without a verdict); ``None`` when nothing is known.
     """
     if fig := _record_figures(run, cid):
-        return fig
-    if _kit._CTX is not None and (fig := _kit._CTX.transcribed.get(cid)):
         return fig
     ctl = _comparator_for(run, _condition(run, cid))
     rates = run.rates.get(run.primary_measure or "", {})
@@ -144,61 +141,10 @@ def _figures(run: RunData, cid: str) -> _Figures | None:
     return None
 
 
-def _transcribed_figures(block: Block) -> _Figures:
-    """Figures the writer transcribed on a claim, for runs without records.
-
-    Parameters
-    ----------
-    block : Block
-        ``<claim check k n ctl-k ctl-n [kappa] [reason]>``.
-
-    Returns
-    -------
-    _Figures
-        The figures the attributes describe.
-    """
-    check, k, n, ck, cn = _need(block, "check", "k", "n", "ctl-k", "ctl-n")
-    if check not in CHECKS:
-        raise ReportDataError(f"check must be 'passed', 'failed' or 'none', not '{check}'")
-    try:
-        edited, control = Rate(int(k), int(n)), Rate(int(ck), int(cn))
-        kappa = float(block.attrs["kappa"]) if block.attrs.get("kappa") else None
-    except ValueError as e:
-        raise ReportDataError(f"k, n, ctl-k, ctl-n must be whole numbers and kappa a number ({e})") from e
-    for r in (edited, control):
-        if not 0 <= r.k <= r.n or r.n == 0:
-            raise ReportDataError(f"impossible count {r.k} of {r.n}")
-    return _Figures(check, control, edited, block.attrs.get("reason") or None, "", kappa)
-
-
-def _prescan_claims(spans: list[tuple[int, int, Block]], run: RunData) -> dict[str, _Figures]:
-    """Collect the transcribed figures of every claim on the page.
-
-    Parameters
-    ----------
-    spans : list[tuple[int, int, Block]]
-        The page's outermost blocks.
-    run : RunData
-        The run.
-
-    Returns
-    -------
-    dict[str, _Figures]
-        Condition id to the figures its claim's attributes give, for claims the
-        records do not cover. Claims whose attributes are invalid are left
-        out; their own renderer reports the error.
-    """
-    found: dict[str, _Figures] = {}
-    for _, _, block in spans:
-        cid = block.attrs.get("cond", "")
-        if block.tag != "claim" or cid not in run.conditions:
-            continue
-        try:
-            if _record_figures(run, cid) is None:
-                found[cid] = _transcribed_figures(block)
-        except ReportDataError:
-            continue
-    return found
+# Claim attributes a writer once typed its figures into, for runs without
+# verdict and rates files. That fallback is gone: the figures always come
+# from the records, so these are refused with a reason.
+_RETIRED_CLAIM_ATTRS = ("check", "k", "n", "ctl-k", "ctl-n", "kappa", "reason")
 
 
 # The verdict record's failure reasons, as a reader should see them.
@@ -365,9 +311,9 @@ def render_claim(block: Block, run: RunData) -> str:
     Parameters
     ----------
     block : Block
-        ``<claim cond="c_xxxx"><h3>heading</h3>...</claim>``. Without records
-        it also needs ``check``, ``k``, ``n``, ``ctl-k``, ``ctl-n`` (optional
-        ``kappa``, ``reason``); using them marks the claim as transcribed.
+        ``<claim cond="c_xxxx"><h3>heading</h3>...</claim>``. Its figures,
+        check and measure come from the condition's verdict record and the
+        rates files; ``cond`` is its only attribute.
     run : RunData
         The run.
 
@@ -387,13 +333,18 @@ def render_claim(block: Block, run: RunData) -> str:
         default to that measure.
     """
     (cid,) = _need(block, "cond")
+    typed = [a for a in _RETIRED_CLAIM_ATTRS if a in block.attrs]
+    if typed:
+        raise ReportDataError(
+            f"a claim takes only cond, not {', '.join(typed)}: its figures and check come from the run's "
+            "verdict and rates files"
+        )
     # A multi-model run's claim names the condition and shows each model's
     # cell; a single-model run's names the condition itself.
     cells = [] if cid in run.conditions else cells_of(run, cid)
     cond = _condition(run, cells[0] if cells else cid)
     if not is_edit(cond):
         raise ReportDataError(f"{cid} is a {cond.role} condition; a claim is about an edited condition")
-    source = "records"
     if cells:
         per_model = [(model_label(run.conditions[c].model), _record_figures(run, c), c) for c in cells]
         missing = [c for _, f, c in per_model if f is None]
@@ -403,7 +354,10 @@ def render_claim(block: Block, run: RunData) -> str:
     else:
         fig = _record_figures(run, cid)
         if fig is None:
-            fig, source = _transcribed_figures(block), "transcribed"
+            raise ReportDataError(
+                f"no verdict record for {cid} (or no control in its round): a claim's figures come from the "
+                "run's verdict and rates files"
+            )
         per_model = [(None, fig, cid)]
 
     # --- the writer's card: heading to the row, the rest to the body. While
@@ -448,10 +402,6 @@ def render_claim(block: Block, run: RunData) -> str:
     at = diffs[-1].end() if diffs else first_p.end() if first_p else 0
     body = body[:at] + plot + body[at:]
 
-    # Only a transcribed claim is recorded, and only once it has filled cleanly.
-    if source == "transcribed" and cid not in run.transcribed:
-        run.transcribed.append(cid)
-
     # The row's small plot: one per model, stacked, each titled by its model.
     # When the models' checks differ, each plot carries its own tag beside it.
     def small_one(n: str | None, f: _Figures, c: str) -> str:
@@ -463,7 +413,7 @@ def render_claim(block: Block, run: RunData) -> str:
     small = "".join(small_one(n, f, c) for n, f, c in per_model)
     plot_cls = "plot" + (" mstack" if cells else "") + (" mixed" if mixed else "")
     return (
-        f'<li class="claim{" failed" if failed else ""} is-open" data-source="{source}">'
+        f'<li class="claim{" failed" if failed else ""} is-open">'
         f'<button type="button" class="claim-row" aria-expanded="true"><span class="chev">▸</span>'
         f'<span class="ch">{heading}</span>'
         f'<span class="{plot_cls}" data-small>{small}</span>'

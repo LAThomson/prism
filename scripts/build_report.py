@@ -41,8 +41,8 @@ Everything the build produces is kept under ``<inv>/artefacts/report/``:
 ``digest.json``, ``transcripts/``, ``page_source_<n>.html`` (one per Writer
 reply, then one after the line edit), ``reader_notes.md``, ``draft.html`` (the
 page the reader saw), ``opening.md`` (what the line editor saw), the
-sub-agents' own outputs, and ``build_log.json`` (each pass's errors, warnings
-and transcribed claims), written on success and on failure. A ``--source``
+sub-agents' own outputs, and ``build_log.json`` (each pass's errors and
+warnings), written on success and on failure. A ``--source``
 refill writes ``build_log_source.json`` instead, leaving the full build's log
 as it was.
 
@@ -50,7 +50,9 @@ Both kinds of run are read: forensics runs keep their rounds under
 ``iterations/``, science-of-evals (Orchestrator) runs in top-level
 ``iter_NN/`` folders, often with every condition run on several models (each
 condition and model then a cell of its own). A folder with neither exits 1
-before anything is written.
+before anything is written. A run with no rates files and no verdict records
+(one from before they existed) exits 1 too: the page's figures come only from
+them, so backfill them and pass the folder with ``--overlay``.
 
 The page is extra, never a gate: any failure exits 1 with a one-line message,
 writes no ``REPORT.html`` and leaves ``FINDINGS-REPORT.md`` as it was; the run
@@ -373,6 +375,34 @@ def _require_rounds(inv: Path) -> None:
         raise BuildError("no rounds found: neither iterations/ (a forensics run) nor iter_NN/ (a science-of-evals run)")
 
 
+def _require_records(run: RunData) -> None:
+    """Refuse a run with no rates files and no verdict records.
+
+    The page's figures, checks and measures come only from those records; a
+    run from before they existed has none to show (``--overlay`` can supply
+    backfilled ones).
+
+    Parameters
+    ----------
+    run : RunData
+        The loaded run.
+
+    Returns
+    -------
+    None
+
+    Raises
+    ------
+    BuildError
+        When the run has neither.
+    """
+    if not run.has_records:
+        raise BuildError(
+            "the run has no rates files and no CONDITION_VERDICTS_iter<N>.json records, which the page's figures "
+            "come from; backfill them and pass the folder with --overlay"
+        )
+
+
 def _page_title(filled_html: str, inv: Path) -> str:
     """The page title: the text of the page's first ``<h1>``, else the run's name.
 
@@ -577,7 +607,6 @@ def make_digest(run: RunData, transcripts: Path) -> dict:
         # A multi-model run's models; each condition then appears once per
         # model, as a cell "<cid>@<model>".
         "models": run.models,
-        "has_records": run.has_records,
         "primary_measure": run.primary_measure,
         # An average's band is in its own units (not points), at its precision.
         "noise_points": _digest_band(run, run.primary_measure, run.noise),
@@ -651,12 +680,13 @@ def fill_only(inv: Path, source: Path, overlay: Path | None = None) -> FillResul
     ReportDataError
         If the run's records are inconsistent.
     BuildError
-        If the folder holds no rounds.
+        If the folder holds no rounds, or the run no records.
     """
     inv = Path(inv)
     _require_rounds(inv)
     spend, _ = spend_json(inv)
     run = load_run(inv, spend_json=spend, overlay=overlay)
+    _require_records(run)
     return fill_and_check(Path(source).read_text(encoding="utf-8"), run, need_heading=False)[1]
 
 
@@ -763,7 +793,6 @@ class _Build:
                     "writer_report": receipt["report"],
                     "errors": result.errors,
                     "warnings": result.warnings,
-                    "transcribed": list(self.run.transcribed),
                 }
             )
             if not result.errors:
@@ -825,7 +854,7 @@ class _Build:
         (self.dir / name).write_text(trimmed + "\n", encoding="utf-8")
         self.log["passes"].append(
             {"stage": "trim", "attempt": 0, "page_source": name, "writer_report": receipt["report"],
-             "errors": new.errors, "warnings": new.warnings, "transcribed": list(self.run.transcribed)}
+             "errors": new.errors, "warnings": new.warnings}
         )  # fmt: skip
 
         # --- keep it only if it is strictly better
@@ -888,7 +917,7 @@ class _Build:
         self.log["line_edits"] = record
         self.log["passes"].append(
             {"stage": "line_edit", "attempt": 0, "page_source": name, "editor_report": receipt["report"],
-             "errors": result.errors, "warnings": result.warnings, "transcribed": list(self.run.transcribed)}
+             "errors": result.errors, "warnings": result.warnings}
         )  # fmt: skip
         return source, result
 
@@ -986,13 +1015,14 @@ def build(
         # --- the run, de-blinded
         spend, log["spend_error"] = spend_json(inv)
         run = load_run(inv, spend_json=spend, overlay=overlay)
+        _require_records(run)
 
         # --- a page source in hand: no sub-agents
         if source is not None:
             src, result = fill_and_check(Path(source).read_text(encoding="utf-8"), run, need_heading=False)
             log["passes"].append(
                 {"stage": "source", "attempt": 0, "page_source": str(source), "errors": result.errors,
-                 "warnings": result.warnings, "transcribed": list(run.transcribed)}
+                 "warnings": result.warnings}
             )  # fmt: skip
             if result.errors:
                 n = len(result.errors)

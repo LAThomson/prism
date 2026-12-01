@@ -555,7 +555,7 @@ def measure_fmt(run, measure: str | None) -> MeasureFmt:
     run : RunData
         The run.
     measure : str or None
-        A measure key; None (a transcribed claim) is a rate.
+        A measure key; None (no measure named) is a rate.
 
     Returns
     -------

@@ -75,7 +75,7 @@ def _abs(relpath: str) -> str:
 def _requests(tmp_path) -> dict:
     # The report roles embed these files' content, so they must exist.
     digest = tmp_path / "digest.json"
-    digest.write_text('{"conditions": {"c_cccc": {"name": "control", "role": "control"}}, "has_records": true}')
+    digest.write_text('{"conditions": {"c_cccc": {"name": "control", "role": "control"}}}')
     example = tmp_path / "example_page.html"
     example.write_text("<h1>Worked example page</h1>\n<p>An example paragraph.</p>\n")
     page = tmp_path / "REPORT.html"

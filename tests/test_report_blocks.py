@@ -191,12 +191,6 @@ def test_no_check_chip_and_edits_row_are_neutral(tmp_path):
     assert '<tr class="none">' in table and "<td>No check</td>" in table and "Passed" not in table
 
 
-def test_claim_fallback_accepts_no_check(tmp_path):
-    run = load_run(make_investigation(tmp_path, records=False))
-    out = fill('<claim cond="c_cccc" check="none" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>', run)
-    assert not out.errors and '<span class="tag none">no check</span>' in out.html
-
-
 def test_claim_fills_nested_blocks_and_reports_their_errors(tmp_path):
     run = _run(tmp_path)
     src = '<claim cond="c_cccc"><h3>T</h3><p>rate <v k="rate" cond="c_cccc"/></p><edit-text cond="c_cccc"/></claim>'
@@ -214,21 +208,15 @@ def test_claim_needs_heading_and_variant(tmp_path):
     assert fill('<claim cond="c_bbbb"><h3>T</h3></claim>', run).errors
 
 
-def test_claim_fallback_uses_transcribed_attributes(tmp_path):
-    run = load_run(make_investigation(tmp_path, records=False))
-    src = '<claim cond="c_cccc" check="failed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>'
-    out = fill(src, run)
-    assert not out.errors
-    assert 'data-source="transcribed"' in out.html and "c_cccc" in run.transcribed
-    assert "50.0%" in out.html and "5.3%" in out.html and "check failed" in out.html
-
-
-def test_claim_fallback_missing_attributes_is_error(tmp_path):
-    run = load_run(make_investigation(tmp_path, records=False))
-    out = fill('<claim cond="c_cccc" check="passed"><h3>T</h3></claim>', run)
-    assert any("missing" in e and "ctl-k" in e for e in out.errors) and "c_cccc" not in run.transcribed
-    bad = fill('<claim cond="c_cccc" check="maybe" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>', run)
-    assert any("check" in e for e in bad.errors)
+def test_claim_refuses_typed_figures_and_needs_a_verdict(tmp_path):
+    # The figures once typed onto a claim for runs without records are refused, by name.
+    run = _run(tmp_path)
+    out = fill('<claim cond="c_cccc" check="failed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>', run)
+    assert any("a claim takes only cond, not check, k, n, ctl-k, ctl-n" in e for e in out.errors), out.errors
+    assert any("not kappa, reason" in e for e in fill('<claim cond="c_cccc" kappa="0.3" reason="x"><h3>T</h3></claim>', run).errors)
+    # An edit with no verdict has no figures to show: an error, never a guess.
+    del run.verdicts["c_cccc"]
+    assert any("no verdict record for c_cccc" in e for e in fill('<claim cond="c_cccc"><h3>T</h3></claim>', run).errors)
 
 
 def test_dot_plot_band_spans_noise():
@@ -329,13 +317,12 @@ def test_rounds_lists_every_round_with_chips(tmp_path):
     assert 'class="prob major"' in out.html and "The scanner was weak." in out.html
 
 
-def test_rounds_failed_chip_and_writer_summary_without_records(tmp_path):
-    run = load_run(make_investigation(tmp_path, records=False))
-    src = (
-        '<claim cond="c_cccc" check="failed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>'
-        '<rounds><p round="1">Writer summary.</p></rounds>'
-    )
-    out = fill(src, run)
+def test_rounds_failed_chip_and_writer_summary_without_a_record_line(tmp_path):
+    run = _run(tmp_path)
+    run.verdicts["c_cccc"].check = "failed"
+    for rnd in run.rounds:
+        rnd.summary = None  # a round whose verdict file has no summary
+    out = fill('<rounds><p round="1">Writer summary.</p></rounds>', run)
     assert not out.errors and 'chip fail">✗' in out.html and "Writer summary." in out.html
     assert '<p class="ro">Writer summary.</p>' in out.html  # with no record line, the writer's leads
 
@@ -401,27 +388,10 @@ def test_verdict_naming_a_missing_measure_is_an_error_not_a_fallback(tmp_path):
     run = _run(tmp_path)
     # The loader already rejects this; the renderers must not paper over it if it slips through.
     run.verdicts["c_cccc"].measure = "no_such_measure"
-    # Even with transcribed attributes to hand, the claim must not quietly use them.
-    claim = '<claim cond="c_cccc" check="passed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>'
+    claim = '<claim cond="c_cccc"><h3>T</h3></claim>'
     for src in (claim, '<rate-plot cond="c_cccc"/>', "<rounds/>", "<edits-table/>"):
         out = fill(src, run)
         assert any("unknown measure 'no_such_measure'" in e for e in out.errors), src
-    assert run.transcribed == []
-
-
-def test_rounds_before_claims_still_get_transcribed_chips(tmp_path):
-    run = load_run(make_investigation(tmp_path, records=False))
-    src = '<rounds/><claim cond="c_cccc" check="passed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>'
-    out = fill(src, run)
-    assert not out.errors and 'chip pass">✓' in out.html and "−44.7" in out.html
-
-
-def test_second_fill_drops_figures_of_a_removed_claim(tmp_path):
-    run = load_run(make_investigation(tmp_path, records=False))
-    claim = '<claim cond="c_cccc" check="passed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>'
-    assert "chip pass" in fill("<rounds/>" + claim, run).html and run.transcribed == ["c_cccc"]
-    again = fill("<rounds/>", run)
-    assert "chip" not in again.html.replace('class="chips"', "") and run.transcribed == []
 
 
 def test_predict_svg_rejects_impossible_directions_at_the_extremes(tmp_path):
@@ -614,16 +584,6 @@ def test_edits_table_and_tag_show_failed_reason_in_plain_words(tmp_path):
     assert "Failed: the scanner often disagreed with a second model" in fill("<edits-table/>", run).html
 
 
-def test_v_uses_transcribed_claim_figures_without_records(tmp_path):
-    run = load_run(make_investigation(tmp_path, records=False))
-    claim = '<claim cond="c_cccc" check="failed" k="2" n="38" ctl-k="20" ctl-n="40" kappa="0.3"><h3>T</h3></claim>'
-    src = '<p><v k="rate" cond="c_bbbb"/>|<v k="rate" cond="c_cccc"/>|<v k="n" cond="c_cccc"/>|<v k="kappa" cond="c_cccc"/></p>'
-    out = fill(src + claim, run)
-    assert not out.errors and "<p>50.0%|5.3%|38|0.30</p>" in out.html
-    # A named measure the run has no record of is still an error, never a transcribed stand-in.
-    assert fill('<v k="rate" cond="c_cccc" measure="other"/>' + claim, run).errors
-
-
 # --- final fix wave: each figure on its own measure, counts, no-record edits ---
 
 
@@ -710,11 +670,6 @@ def test_count_value_block(tmp_path):
                '<v k="k" cond="c_bbbb"/> of <v k="n" cond="c_bbbb"/>|'
                '<v k="k" cond="c_cccc" measure="conceal_among_readers"/>', run)  # fmt: skip
     assert not out.errors and out.html == "4 of 38|20 of 40|2"
-    # Without records, a transcribed claim's counts stand in, as for rates.
-    bare = load_run(make_investigation(tmp_path / "bare", records=False))
-    claim = '<claim cond="c_cccc" check="passed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>T</h3></claim>'
-    out = fill('<p><v k="k" cond="c_cccc"/> of <v k="n" cond="c_cccc"/>, <v k="k" cond="c_bbbb"/></p>' + claim, bare)
-    assert not out.errors and "<p>2 of 38, 20</p>" in out.html
 
 
 def test_edit_with_no_record_is_not_shown_as_passed(tmp_path):

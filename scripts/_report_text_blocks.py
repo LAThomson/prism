@@ -16,13 +16,11 @@ from pathlib import Path
 
 from inspect_ai.log import read_eval_log
 
-import _report_block_kit as _kit
 from _report_block_kit import (
     _CHANGE_CONTEXT_WORDS,
     _LONG_CHANGE_WORDS,
     Block,
     _claim_measure,
-    _comparator_for,
     _condition,
     _control_for,
     _highlight,
@@ -31,7 +29,7 @@ from _report_block_kit import (
     model_label,
     noise_for,
 )
-from _report_data import Condition, Mean, Rate, ReportDataError, RunData, is_edit
+from _report_data import Condition, Mean, ReportDataError, RunData, is_edit
 from _report_figkit import measure_fmt
 from _report_logs import GRADE_WORDS, get_sample
 
@@ -325,17 +323,11 @@ def render_v(block: Block, run: RunData) -> str:
     if k == "kappa":
         verdict = run.verdicts.get(cid)
         kappa = verdict.kappa if verdict else None
-        if kappa is None and _kit._CTX is not None and cid in _kit._CTX.transcribed:
-            kappa = _kit._CTX.transcribed[cid].kappa
         if kappa is None:
             raise ReportDataError(f"no kappa recorded for {cid}")
         return f"{kappa:.2f}"
     measure = _value_measure(run, block, cid)
     rate = run.rates.get(measure or "", {}).get(cid)
-    if rate is None and not block.attrs.get("measure"):
-        # A run without records: the page's own transcribed claims are the
-        # only figures there are. A named measure never falls back.
-        rate = _transcribed_rate(run, cid)
     if rate is None:
         raise ReportDataError(f"no rate for {cid} on measure '{measure}'")
     # A rate gives rate, k and n; an average mean, sd and n, in its own units.
@@ -347,33 +339,6 @@ def render_v(block: Block, run: RunData) -> str:
     if k not in ("rate", "k", "n"):
         raise ReportDataError(f"'{measure}' is a rate, so it has no {k}: use k=\"rate\", \"k\" or \"n\"")
     return {"rate": f"{rate.pct:.1f}%", "k": str(rate.k), "n": str(rate.n)}[k]
-
-
-def _transcribed_rate(run: RunData, cid: str) -> Rate | None:
-    """A condition's rate as the page's transcribed claims give it.
-
-    Parameters
-    ----------
-    run : RunData
-        The run.
-    cid : str
-        An edited condition with a transcribed claim, or the control of one.
-
-    Returns
-    -------
-    Rate or None
-        The claim's edited figure, or its control figure when ``cid`` is that
-        claim's control; None when no transcribed claim covers ``cid``.
-    """
-    if _kit._CTX is None:
-        return None
-    if cid in _kit._CTX.transcribed:
-        return _kit._CTX.transcribed[cid].edited
-    for edited, fig in _kit._CTX.transcribed.items():
-        ctl = _comparator_for(run, run.conditions[edited])
-        if ctl is not None and ctl.cid == cid:
-            return fig.control
-    return None
 
 
 _PROVIDERS = {"openrouter": "OpenRouter", "openai": "OpenAI", "anthropic": "Anthropic", "google": "Google"}

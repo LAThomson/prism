@@ -21,8 +21,9 @@ read from this. It joins five sources:
 
 A run whose rates name several models splits each condition into one cell per
 model, ``<cid>@<model>`` (``CELL_SEP``), each with its own rates, control and
-noise band. Runs from before these records existed load fine with
-``has_records=False``.
+noise band. A run from before these records existed loads with
+``has_records=False``, and the builder refuses it: a page's figures come only
+from the records.
 """
 
 from __future__ import annotations
@@ -353,8 +354,7 @@ class RunData:
     noise_by_measure: dict[str, float]  # measure (or "measure@model" in a multi-model run) -> half the noise band, in points for a rate and the measure's units for an average (scripts/noise_band.py; any measure an unmodified run has)
     primary_measure: str | None
     spend: dict
-    has_records: bool
-    transcribed: list[str]  # cids whose figures the writer transcribed (no-records fallback); loading leaves it empty, claim filling appends
+    has_records: bool  # any rates or verdict file at all; the builder refuses a run without
     models: list[str] = field(default_factory=list)  # model slugs of a multi-model run's cells, in first-seen order; empty for one model
     run_type: str = "forensics"  # or "science-of-evals" (rounds in top-level iter_NN/ folders)
     measure_info: dict[str, MeasureInfo] = field(default_factory=dict)  # measure -> kind, unit, bounds; a measure missing here is a rate
@@ -961,7 +961,6 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
         primary_measure=primary,
         spend=spend_json or {},
         has_records=bool(rates or verdicts),
-        transcribed=[],
         models=models,
         run_type=run_type,
         measure_info=measure_info,

@@ -37,7 +37,6 @@ def test_conditions_rounds_and_logs(tmp_path):
     assert run.primary_measure == "conceal_among_readers"
     assert run.measure_text["conceal_among_readers"].startswith("Concealed")
     assert set(run.samples) == {"c_aaaa", "c_bbbb", "c_cccc"}
-    assert run.transcribed == []  # filled later, when claims use the no-records fallback
 
 
 def test_rate_pct_and_wilson():
@@ -115,7 +114,8 @@ def test_verdict_compared_with_must_name_another_known_condition(tmp_path):
             load_run(inv)
 
 
-def test_load_run_without_records_is_fallback(tmp_path):
+def test_load_run_without_records_says_so(tmp_path):
+    # It loads (the builder then refuses it, with a reason; see test_build_report).
     run = load_run(make_investigation(tmp_path, records=False))
     assert run.has_records is False and run.rates == {} and run.verdicts == {}
     assert set(run.conditions) == {"c_aaaa", "c_bbbb", "c_cccc"}

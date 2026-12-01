@@ -5,9 +5,7 @@ mock-up rewritten in block form. It is also the Report Writer's worked example
 (``build_report.EXAMPLE_PATH`` resolves to it). The tampering run predates the
 verdict records and rates files, so ``backfill/`` holds hand-written ones,
 transcribed from the run's log and Analyst results (provenance in each file's
-``source`` field). ``transcribed_claims.json`` holds the same claims' figures
-as a writer would transcribe them for a run without records, which exercises
-the fallback path. ``write_page.py`` assembles the golden page for a browser
+``source`` field). ``write_page.py`` assembles the golden page for a browser
 check (a development aid, never installed).
 
 The tests that read the run skip on machines without it; the rest check the
@@ -79,7 +77,7 @@ def _visible(page: str) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", text))
 
 
-def _fill(monkeypatch, source: Path, overlay: Path | None):
+def _fill(monkeypatch, source: Path, overlay: Path):
     """Fill a page source against the tampering run with the fixed spend.
 
     Parameters
@@ -88,8 +86,8 @@ def _fill(monkeypatch, source: Path, overlay: Path | None):
         Fixture, to stand in for ``spend.py``.
     source : Path
         Page source file.
-    overlay : Path | None
-        Records folder read as part of the run, or None for the fallback path.
+    overlay : Path
+        Records folder read as part of the run (the run predates them).
 
     Returns
     -------
@@ -115,27 +113,6 @@ def _raw_names() -> list[str]:
     for path in BACKFILL.glob("rates_*.json"):
         names |= set(json.loads(path.read_text())["measures"])
     return sorted(n for n in names if "_" in n)
-
-
-def _claim_figures(page: str) -> list[tuple[str, ...]]:
-    """Each claim row's heading, plotted rates and check tag.
-
-    Parameters
-    ----------
-    page : str
-        Filled html.
-
-    Returns
-    -------
-    list[tuple[str, ...]]
-        ``(heading, control label, edited label, tag)`` per claim, in page order.
-    """
-    rows = []
-    for row in re.findall(r'<li class="claim[^"]*".*?</button>', page, flags=re.S):
-        get = lambda pat: (re.search(pat, row, flags=re.S) or [None, ""])[1]  # noqa: E731
-        rows.append((get(r'<span class="ch">(.*?)</span>'), get(r'class="c-lab"[^>]*>([^<]*)<'),
-                     get(r'class="v-lab"[^>]*>([^<]*)<'), get(r'class="tag \w+"[^>]*>([^<]*)<')))  # fmt: skip
-    return rows
 
 
 def _claim_order(source: str) -> list[str]:
@@ -178,14 +155,13 @@ def test_claim_rows_read_failed_claims_by_structure(tmp_path):
     from _report_data import load_run
     from report_fixture import make_investigation
 
-    run = load_run(make_investigation(tmp_path, records=False))
-    src = (
-        '<claim cond="c_cccc" check="passed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>A</h3><p>check failed</p></claim>'
-        '<claim cond="c_cccc" check="failed" k="2" n="38" ctl-k="20" ctl-n="40"><h3>B</h3></claim>'
-    )
-    # Prose saying "check failed" is not a failed claim.
-    assert _claim_order(src) == ["c_cccc", "c_cccc"]
-    assert _claim_rows(fill(src, run).html) == [("claim is-open", "passed"), ("claim failed is-open", "failed")]
+    run = load_run(make_investigation(tmp_path))
+    src = '<claim cond="c_cccc"><h3>A</h3><p>check failed</p></claim>'
+    # Prose saying "check failed" is not a failed claim; the verdict decides.
+    assert _claim_order(src) == ["c_cccc"]
+    assert _claim_rows(fill(src, run).html) == [("claim is-open", "passed")]
+    run.verdicts["c_cccc"].check = "failed"
+    assert _claim_rows(fill(src, run).html) == [("claim failed is-open", "failed")]
 
 
 def test_write_page_assembles_a_full_page(tmp_path):
@@ -290,34 +266,3 @@ def test_golden_tampering_page(monkeypatch):
     for raw in _raw_names():
         assert raw not in text, raw
     assert "<reasoning" not in r.html and "reasoning&gt;" not in r.html
-
-
-@needs_run
-def test_golden_tampering_page_fallback(monkeypatch, tmp_path):
-    # The page's claims rebuilt with the figures a writer transcribes when the
-    # run has no records: the same figures must come out without the backfill.
-    src = PAGE.read_text(encoding="utf-8")
-    transcribed = json.loads((GOLDEN / "transcribed_claims.json").read_text())["claims"]
-    claims = []
-    for m in re.finditer(r'<claim cond="(c_\w+)">\s*(<h3>.*?</h3>)', src, flags=re.S):
-        attrs = " ".join(f'{k}="{html.escape(str(v), quote=True)}"' for k, v in transcribed[m.group(1)].items())
-        claims.append(f'<claim cond="{m.group(1)}" {attrs}>{m.group(2)}</claim>')
-    assert len(claims) == len(transcribed) == src.count("<claim ")
-    labels = re.search(r"<labels>.*?</labels>", src, flags=re.S).group(0)
-    rounds = re.search(r"<rounds>.*?</rounds>", src, flags=re.S).group(0)
-    # The round notes quote the baseline's counts, which only the records
-    # hold (no transcribed claim covers the baseline); the chips are compared.
-    rounds = re.sub(r"<v\b[^>]*/>", "N", rounds)
-    page = tmp_path / "claims_only.html"
-    page.write_text(labels + '<ol class="claims">' + "".join(claims) + "</ol>" + rounds, encoding="utf-8")
-
-    with_records = _fill(monkeypatch, page, BACKFILL)
-    without = _fill(monkeypatch, page, None)
-    assert not with_records.errors and not without.errors, (with_records.errors, without.errors)
-    assert without.html.count('data-source="transcribed"') == len(claims)
-    assert with_records.html.count('data-source="records"') == len(claims)
-    assert _claim_figures(without.html) == _claim_figures(with_records.html)
-
-    # Chips for the claimed edits match; edits no claim transcribes have no chip without records.
-    chips = lambda p: set(re.findall(r'<span class="chip[^"]*">([^<]*)</span>', p))  # noqa: E731
-    assert chips(without.html) and chips(without.html) <= chips(with_records.html)
