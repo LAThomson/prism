@@ -1201,3 +1201,80 @@ def test_live_counter_updates_running_pairs_only(tmp_path):
     assert saved["pairs"]["b"]["samples_completed"] == 7
     assert "samples_planned" not in saved["pairs"]["b"]
     assert_no_leak(json.dumps(saved), "status.json")
+
+
+# ---------------------------------------------------------------------------
+# `status`: preflight per pair, durations, last errors, every run in a folder
+# ---------------------------------------------------------------------------
+
+
+def _status_data(run_dir: Path, run_id: str, state: str = "completed") -> dict:
+    """A finished three-pair status file: one failed, one excluded at preflight, one fine.
+
+    Parameters
+    ----------
+    run_dir : Path
+        Where ``status.json`` is written.
+    run_id : str
+        The run id (ends in a UTC timestamp, as the runner's do).
+    state : str
+        The run's state.
+
+    Returns
+    -------
+    dict
+        The status data as written.
+    """
+    data = {
+        "run_id": run_id, "run_dir": str(run_dir), "state": state, "pid": None,
+        "concurrency": {"max_parallel": 2, "max_parallel_source": "runner default"},
+        "preflight": {"state": "done", "pairs": {
+            "c_1__m": {"outcome": "passed", "duration_seconds": 729.0, "retest": None, "evidence": None},
+            "c_2__m": {"outcome": "excluded-stalled", "duration_seconds": 897.0, "retest": None,
+                       "evidence": {"output_tail": "starting\n[stalled] Process timed out after 900s"}},
+            "c_3__m": {"outcome": "sample-deterministic", "duration_seconds": 30.0,
+                       "retest": {"samples": 10, "sample_errors": 1}, "evidence": None},
+        }},
+        "pair_order": ["c_1__m", "c_2__m", "c_3__m"],
+        "pairs": {
+            "c_1__m": {"condition": "c_1", "model": "m", "state": "failed", "attempts": 2,
+                       "samples_completed": 3, "samples_total": 20, "duration_seconds": 4000.0,
+                       "sample_errors": 2, "errors": ["first", "Traceback\nRateLimitError: slow down"]},
+            "c_2__m": {"condition": "c_2", "model": "m", "state": "excluded-at-preflight", "attempts": 0,
+                       "error_class": "stalled", "errors": []},
+            "c_3__m": {"condition": "c_3", "model": "m", "state": "success", "attempts": 1,
+                       "samples_completed": 20, "samples_total": 20, "duration_seconds": 42.0, "errors": []},
+        },
+    }
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "status.json").write_text(json.dumps(data))
+    return data
+
+
+def test_status_shows_preflight_pairs_durations_and_last_errors(tmp_path):
+    text = ee.render_status(_status_data(tmp_path / "runs" / "r_20261126T004914Z", "r_20261126T004914Z"))
+    assert "  c_1 / m   passed   12m09s" in text
+    assert "  c_2 / m   excluded-stalled   14m57s   ([stalled] Process timed out after 900s)" in text
+    assert "  c_3 / m   sample-deterministic   30s   retest: 10 sample(s), 1 error(s)" in text
+    assert "  c_1 / m   failed   samples 3/20   attempts 2   1h06m  2 sample error(s)" in text
+    assert "      last error: RateLimitError: slow down" in text
+    assert "  c_3 / m   success   samples 20/20   attempts 1   42s" in text
+
+
+def test_status_takes_a_folder_and_reports_every_run_under_it(tmp_path, capsys):
+    """One command over an investigation: runs in time order, exit 3 while any runs."""
+    inv = tmp_path / "inv"
+    runs1 = inv / "iter_01" / "artefacts" / "executor" / "runs"
+    _status_data(inv / "iter_02" / "artefacts" / "executor" / "runs" / "iter_02_20261126T012636Z", "iter_02_20261126T012636Z", state="running")
+    _status_data(runs1 / "iter_01_20261126T004914Z", "iter_01_20261126T004914Z")
+    # A status file under private/ is raw output, never a run to report
+    _status_data(runs1 / "iter_01_20261126T004914Z" / "private" / "runs" / "x_1", "x_1")
+
+    assert [Path(r).name for r in ee.find_runs(str(inv))] == ["iter_01_20261126T004914Z", "iter_02_20261126T012636Z"]
+    assert ee.main(["status", str(inv)]) == 3
+    out = capsys.readouterr().out
+    assert out.index("run: iter_01_") < out.index("run: iter_02_") and "run: x_1" not in out
+
+    assert ee.main(["status", str(inv / "iter_01")]) == 0
+    capsys.readouterr()
+    assert ee.main(["status", str(tmp_path / "empty")]) == 1

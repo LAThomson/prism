@@ -50,6 +50,7 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 ### Lead agent
 
 - New `launch_subagent.py wait-any <investigation>`: one background wait over every open sub-agent, returning as soon as any of them ends with its status, the Summary section of its report, the investigation's spend so far and what is still running. Both lead agents now use it whenever two or more sub-agents are open, instead of one wait per receipt, and a launch receipt's `next` command names it when others are still running. A profile of eight past lead runs found 30 of 111 wake-ups only restarted a wait.
+- `execute_evals.py status` now also shows each pair's time taken, sample errors and last error, and the preflight's outcome and time per pair, and takes an investigation or iteration folder to report every run under it at once. Past leads read `status.json` with inline Python 14 times across three runs for exactly these fields; the lead docs now point at the command instead.
 
 ### Fixes
 

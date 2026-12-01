@@ -3400,6 +3400,80 @@ def _pid_alive(pid: int | None, start_time: str | None = None) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _duration(seconds: float | None) -> str:
+    """A duration as ``15m15s`` (or ``-`` when unknown).
+
+    Parameters
+    ----------
+    seconds : float | None
+        Seconds.
+
+    Returns
+    -------
+    str
+        e.g. ``42s``, ``15m15s``, ``2h03m``.
+    """
+    if seconds is None:
+        return "-"
+    s = int(round(seconds))
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m{s % 60:02d}s"
+    return f"{s // 3600}h{(s % 3600) // 60:02d}m"
+
+
+def _one_line(text: str, limit: int = 200) -> str:
+    """The last non-empty line of a message, cut to ``limit`` characters.
+
+    Parameters
+    ----------
+    text : str
+        An error or output tail, possibly multi-line.
+    limit : int
+        Characters kept, after which ``…`` marks the cut.
+
+    Returns
+    -------
+    str
+        One line.
+    """
+    lines = [ln.strip() for ln in str(text).splitlines() if ln.strip()]
+    last = lines[-1] if lines else ""
+    return last if len(last) <= limit else last[: limit - 1] + "…"
+
+
+def find_runs(folder: str) -> list[str]:
+    """Every batch run under a folder, oldest first.
+
+    Lets ``status`` take an investigation or iteration folder, so a lead
+    checking several runs at once needs one command rather than a loop over
+    their ``status.json`` files.
+
+    Parameters
+    ----------
+    folder : str
+        A run directory, or any folder above runs (an investigation, an
+        iteration, an ``artefacts/executor/runs`` directory).
+
+    Returns
+    -------
+    list[str]
+        Run directories (each holding a ``status.json``), sorted by the UTC
+        timestamp that ends each run id, then path. A run directory itself
+        gives just itself.
+    """
+    if os.path.isfile(os.path.join(folder, "status.json")):
+        return [folder]
+    runs = []
+    for root, dirs, files in os.walk(folder):
+        # Raw score-bearing output lives under private/: never walk into it
+        dirs[:] = [d for d in dirs if d != "private"]
+        if "status.json" in files and os.path.basename(os.path.dirname(root)) == "runs":
+            runs.append(root)
+    return sorted(runs, key=lambda r: (os.path.basename(r).rsplit("_", 1)[-1], r))
+
+
 def render_status(data: dict[str, Any]) -> str:
     """Render a compact, score-free status summary.
 
@@ -3415,9 +3489,12 @@ def render_status(data: dict[str, Any]) -> str:
 
             run: iter_00_20260917T120000Z  state: running  pid: 4242 (alive)
             concurrency: max_parallel=2 (runner default) max_connections=5 (runner default)
-            preflight: done — 2 passed, 0 excluded
+            preflight: done — 1 passed, 1 excluded
+              c_0e4d / openai/gpt-5   passed   12m09s
+              c_8b21 / openai/gpt-5   excluded-stalled   14m57s   ([stalled] Process timed out after 900s)
             pairs:
-              c_0e4d / openai/gpt-5   running   samples -/-   attempts 1
+              c_0e4d / openai/gpt-5   running   samples 12/20   attempts 1   9m02s
+              c_8b21 / openai/gpt-5   excluded-at-preflight   samples -/-   attempts 0  [stalled]
             zero-sample pairs: none
     """
     pid = _worker_pid(data)
@@ -3447,6 +3524,19 @@ def render_status(data: dict[str, Any]) -> str:
         outcomes = [e.get("outcome") for e in pf.get("pairs", {}).values()]
         excluded = sum(1 for o in outcomes if o and o.startswith("excluded"))
         lines.append(f"preflight: {pf.get('state')} — {len(outcomes) - excluded} passed, {excluded} excluded")
+        # Each pair's outcome and time: leads size timeouts from these and
+        # used to dig them out of status.json by hand
+        for key, e in pf.get("pairs", {}).items():
+            pair = data.get("pairs", {}).get(key, {})
+            name = f"{pair['condition']} / {pair['model']}" if pair else key
+            line = f"  {name}   {e.get('outcome')}   {_duration(e.get('duration_seconds'))}"
+            if isinstance(e.get("retest"), dict):
+                rt = e["retest"]
+                line += f"   retest: {rt.get('samples', 0)} sample(s), {rt.get('sample_errors', 0)} error(s)"
+            ev = e.get("evidence") or {}
+            if (e.get("outcome") or "").startswith("excluded") and ev.get("output_tail"):
+                line += f"   ({_one_line(ev['output_tail'])})"
+            lines.append(line)
     lines.append("pairs:")
     for pid in data.get("pair_order", []):
         e = data["pairs"][pid]
@@ -3456,7 +3546,13 @@ def render_status(data: dict[str, Any]) -> str:
         extra = f"  [{e['error_class']}]" if e.get("error_class") else ""
         if e.get("credential_sample_errors"):
             extra += f"  {CREDENTIALS_TAG} {e['credential_sample_errors']} sample error(s)"
-        lines.append(f"  {e['condition']} / {e['model']}   {e['state']}   samples {samples}   attempts {e.get('attempts', 0)}{extra}")
+        if e.get("sample_errors"):
+            extra += f"  {e['sample_errors']} sample error(s)"
+        took = f"   {_duration(e['duration_seconds'])}" if e.get("duration_seconds") is not None else ""
+        lines.append(f"  {e['condition']} / {e['model']}   {e['state']}   samples {samples}   attempts {e.get('attempts', 0)}{took}{extra}")
+        if e.get("errors"):
+            # The latest error says why a pair failed; status.json is score-free
+            lines.append(f"      last error: {_one_line(e['errors'][-1])}")
     zs = data.get("zero_sample_pairs") or []
     if zs:
         pretty = ", ".join(f"{data['pairs'][p]['condition']} / {data['pairs'][p]['model']}" for p in zs)
@@ -4104,7 +4200,7 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--quarantine-existing-logs", action="store_true")
 
     p_status = sub.add_parser("status", help="print the run's score-free status")
-    p_status.add_argument("run_dir")
+    p_status.add_argument("run_dir", help="a run directory, or a folder above runs (investigation, iteration): every run under it")
     p_status.add_argument("--json", action="store_true")
 
     p_wait = sub.add_parser("wait", help="block until the run is terminal or --timeout elapses")
@@ -4156,9 +4252,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "status":
-        data = Status.load(args.run_dir).data
-        print(json.dumps(data, indent=2) if args.json else render_status(data))
-        return 0 if data.get("state") in TERMINAL_STATES else 3
+        runs = find_runs(args.run_dir)
+        if not runs:
+            print(f"no batch runs (status.json under a runs/ folder) found in {args.run_dir}", file=sys.stderr)
+            return 1
+        datas = [Status.load(r).data for r in runs]
+        if args.json:
+            print(json.dumps(datas[0] if len(datas) == 1 else datas, indent=2))
+        else:
+            print("\n\n".join(render_status(d) for d in datas))
+        # Terminal only when every run is: one still going means keep waiting
+        return 0 if all(d.get("state") in TERMINAL_STATES for d in datas) else 3
 
     if args.cmd == "wait":
         data = wait_for(args.run_dir, args.timeout, args.interval)
