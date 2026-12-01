@@ -135,6 +135,18 @@ def test_a_removal_that_fails_while_other_cues_remain_still_goes_to_its_pilot():
         assert item in rule, f"the removal rule no longer mentions {item}"
 
 
+def test_each_variant_is_checked_and_reported_under_a_unique_name():
+    # Final review: the check keys its cap and its record by the `variant` argument, and the
+    # text check looks strengths up by that name and label. Explorer variants had no name, so
+    # "A" at two sites would share a cap and overwrite each other's record.
+    naming = next(line for line in _loop().splitlines() if "unique across the whole report" in line)
+    assert "`variant`" in naming and "`S1`" in naming
+    sites = CONTRACT.split("\n### Modification Sites\n", 1)[1].split("\n### ", 1)[0]
+    assert "unique across the whole report" in sites.split("- **Variants**", 1)[1].split("\n- **", 1)[0]
+    uptake_field = sites.split("- **Uptake**", 1)[1].split("\n- **", 1)[0]
+    assert "its name" in uptake_field
+
+
 def test_contract_documents_the_uptake_check_request():
     section = CONTRACT.split("### Uptake check (optional)", 1)[1].split("\n### ", 1)[0]
     for key in ("log", "samples", "reader_model", "budget_usd", "model", "route"):

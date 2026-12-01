@@ -468,3 +468,28 @@ def test_orchestrator_sends_the_uptake_check_and_checks_its_text_before_piloting
     step_2d = step("### Step 2d: Construct Executor Input and Launch Executor")
     for item in ("`check_uptake_text.py`", "`uptake_text`"):
         assert item in step_2d, f"Step 2d no longer mentions {item}"
+
+
+def test_orchestrator_names_the_explorer_records_and_log_it_will_find():
+    """The text check's arguments match what the launcher and the Explorer actually write.
+
+    Final review: the guides named ``uptake_record_<tag>.json``, but the launcher's stem is
+    ``<tag>_explorer_<n>``; ``<variant>`` was left to guesswork; and the first iteration's log
+    was the headroom survey's even when the iteration runs the environment differently.
+
+    Returns
+    -------
+    None
+    """
+    text = (MANUALS / "orchestrator_responsibilities.md").read_text()
+
+    def step(heading: str) -> str:
+        return text.split(f"\n{heading}\n", 1)[1].split("\n### ", 1)[0]
+
+    step_2d = step("### Step 2d: Construct Executor Input and Launch Executor")
+    assert "uptake_record_<tag>_explorer_<n>.json" in step_2d
+    assert "name from its **Uptake** field" in step_2d
+    assert "run the way this iteration will run" in step("### Step 2a: Launch Environment Explorer")
+    invocation = (MANUALS / "subagent_invocation.md").read_text()
+    explorer = invocation.split("\n## Environment Explorer\n", 1)[1].split("\n## ", 1)[0]
+    assert "uptake_record_<tag>_explorer_<n>.json" in explorer and "uptake_record_<tag>.json" not in explorer

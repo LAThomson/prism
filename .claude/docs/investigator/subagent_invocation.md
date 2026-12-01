@@ -142,7 +142,7 @@ uv run python scripts/dump_transcripts.py <logs dir or .eval> --out <dir>
   - `budget_usd`: default 5;
   - `model` and `route`: the frozen target and provider slug; the check refuses when the log's differ.
 
-  An invocation gets 24 checks in all (four for each of six variants). The check writes `model_calls_<tag>.jsonl` (counted by `spend.py`), `uptake_record_<tag>.json` (each variant's checked strengths, for `check_uptake_text.py`) and `uptake_turns_<tag>/` (sampled turns, blocked from the Explorer) beside the invocation's cost sidecar.
+  An invocation gets 24 checks in all (four for each of six variants). The check writes `model_calls_<tag>_explorer_<n>.jsonl` (counted by `spend.py`), `uptake_record_<tag>_explorer_<n>.json` (each variant's checked strengths, for `check_uptake_text.py`) and `uptake_turns_<tag>_explorer_<n>/` (sampled turns, blocked from the Explorer) beside the invocation's cost sidecar.
 
 **Returns**: Structured markdown report. See `explorer_interface_contract.md` for the full request and report format.
 
