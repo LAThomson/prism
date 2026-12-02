@@ -67,7 +67,7 @@ def test_excerpt_labels_a_graded_answer_as_a_score(tmp_path):
     assert not out.errors, out.errors
     assert "first answer scored C, correct" in out.html and "final answer" not in out.html
     # The writer's digest counts them as scores too, never as the model's answers.
-    from build_report import _episode_summary
+    from _report_digest import _episode_summary
 
     summary = _episode_summary(load_run(inv), "c_bbbb")
     assert summary["answers"] == {"first answer scored C": summary["episodes"]}

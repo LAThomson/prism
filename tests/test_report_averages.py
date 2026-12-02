@@ -240,10 +240,10 @@ def test_known_figures_include_averages_as_written(tmp_path):
 
 
 def test_digest_gives_averages_mean_sd_n_and_interval(tmp_path):
-    import build_report
+    from _report_digest import make_digest
 
     run = _run(tmp_path, unit="score")
-    digest = build_report.make_digest(run, tmp_path / "t")
+    digest = make_digest(run, tmp_path / "t")
     json.dumps(digest)  # stays serialisable
     edit = next(c for c in digest["conditions"] if c["cid"] == "c_cccc")
     score = edit["rates"]["score"]
