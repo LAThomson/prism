@@ -11,7 +11,7 @@ import pytest
 
 from _report_blocks import fill
 from _report_data import Mean, Rate, load_run
-from _report_figkit import RATE_FMT, MeasureFmt, mean_diff_ci, measure_fmt, value_diff
+from _report_stats import RATE_FMT, MeasureFmt, mean_diff_ci, measure_fmt, value_diff
 from report_fixture import SOE_MODELS, add_scores, make_investigation, make_soe_investigation
 
 HAIKU, MINI = SOE_MODELS

@@ -39,7 +39,7 @@ from _report_block_kit import (
 )
 from _report_text_blocks import _before_dir, _short_change, env_files
 from _report_data import Condition, Mean, Rate, ReportDataError, RunData, is_edit
-from _report_figkit import MeasureFmt, measure_fmt
+from _report_stats import MeasureFmt, measure_fmt
 from _report_svg import bar_chart_svg, dot_plot_svg, predict_svg, round_chart_svg
 
 # --- claims, plots and tables -----------------------------------------------

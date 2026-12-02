@@ -22,9 +22,10 @@ from __future__ import annotations
 from _report_data import ReportDataError
 from _report_data import Rate
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, RATE_FMT, ROLES, Key, Linear, MeasureFmt, cut, esc, figure, hit, hwhisker, legend,
-    label, marker, measure_fmt, nice_ticks, num, pct, role_key, signed, text_w, tick_text, tipped, value_diff, x_axis,
+    FIG_W, LEGEND_ROW, ROLES, Key, Linear, cut, esc, figure, hit, hwhisker, label, legend, marker, nice_ticks, num,
+    pct, role_key, signed, text_w, tick_text, tipped, x_axis,
 )  # fmt: skip
+from _report_stats import RATE_FMT, MeasureFmt, measure_fmt, value_diff
 
 
 def diff_text(d: float) -> str:

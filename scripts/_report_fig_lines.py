@@ -23,11 +23,12 @@ from __future__ import annotations
 from _report_blocks import (
     _condition, _need, chart_measure, cond_about, figure_html, measure_label, role_of, shown_names,
 )  # fmt: skip
-from _report_data import Mean, ReportDataError
+from _report_data import Mean, ReportDataError, wilson
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, LEGEND_TIPS, RATE_FMT, Key, Linear, MeasureFmt, cut, esc, figure, hit, label, legend,
-    marker, measure_fmt, nice_ticks, num, pct, role_key, text_w, tipped, vwhisker, wilson, wrap, y_axis,
+    FIG_W, LEGEND_ROW, LEGEND_TIPS, Key, Linear, cut, esc, figure, hit, label, legend, marker, nice_ticks, num, pct,
+    role_key, text_w, tipped, vwhisker, wrap, y_axis,
 )  # fmt: skip
+from _report_stats import RATE_FMT, MeasureFmt, measure_fmt
 
 
 def _names(block, attr: str) -> list[str]:

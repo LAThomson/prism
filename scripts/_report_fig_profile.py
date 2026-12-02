@@ -17,11 +17,12 @@ from _report_blocks import (
     _list, _need, chart_conds, chart_measure, cond_about, figure_html, measure_desc,
     measure_label, noise_for, role_of, shown_names,
 )  # fmt: skip
-from _report_data import Mean, ReportDataError
+from _report_data import Mean, ReportDataError, wilson
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, RATE_FMT, Key, Linear, MeasureFmt, cut, diff_ci, esc, few_ticks, figure, hit, hwhisker,
-    label, legend, marker, mean_diff_ci, measure_fmt, num, pct, role_key, signed, text_w, tipped, wilson, wrap,
+    FIG_W, LEGEND_ROW, Key, Linear, cut, esc, few_ticks, figure, hit, hwhisker, label, legend, marker, num, pct,
+    role_key, signed, text_w, tipped, wrap,
 )  # fmt: skip
+from _report_stats import RATE_FMT, MeasureFmt, diff_ci, mean_diff_ci, measure_fmt
 
 
 def render(block, run) -> str:
@@ -260,7 +261,7 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
             else:
                 w = "each measure's own width"
             keys.append(Key("band", "Noise band", f"How far a rerun of the unmodified environment could move by chance ({w}, drift included), drawn around {ref_name}'s {what}"))
-    keys.append(role_key("interval") if all_rates else Key("interval", "95% interval", RATE_FMT.interval_tip().replace("true rate", "true rate or average")))
+    keys.append(role_key("interval", fmt=RATE_FMT) if all_rates else Key("interval", "95% interval", RATE_FMT.interval_tip().replace("true rate", "true rate or average")))
     lgd, lgd_h = legend(keys, 8, 14, FIG_W - 16)
 
     # --- headings: each measure's name wrapped to the panel, up to three lines

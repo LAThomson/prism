@@ -6,7 +6,8 @@ import pytest
 
 from _report_blocks import fill
 from _report_data import Rate, load_run, noise_half_width
-from _report_figkit import cut, diff_ci, nice_ticks, signed, text_w, wrap
+from _report_figkit import cut, nice_ticks, signed, text_w, wrap
+from _report_stats import diff_ci
 from report_fixture import make_investigation
 
 

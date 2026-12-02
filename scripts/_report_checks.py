@@ -20,7 +20,7 @@ import re
 
 from _report_blocks import FillResult, _answer_label, _base_dir, _comparator_for, _log_headers, env_text_files
 from _report_data import CELL_SEP, Mean, RunData, is_edit
-from _report_figkit import measure_fmt
+from _report_stats import measure_fmt
 from _report_page import OPENING, SETTING_RE, plain_text
 from _report_logs import get_sample
 

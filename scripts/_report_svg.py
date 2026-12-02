@@ -15,7 +15,8 @@ import html
 
 from _report_data import Mean, Rate, ReportDataError
 # The legend wording lives in the kit, shared with every figure kind.
-from _report_figkit import _RC_LEGEND, LEGEND_TIPS, RATE_FMT, few_ticks, pct
+from _report_figkit import LEGEND_TIPS, _RC_LEGEND, few_ticks, pct
+from _report_stats import RATE_FMT
 
 
 def _rate_fmt(fmt):
@@ -24,12 +25,12 @@ def _rate_fmt(fmt):
     Parameters
     ----------
     fmt : MeasureFmt or None
-        A measure's format (``_report_figkit.measure_fmt``).
+        A measure's format (``_report_stats.measure_fmt``).
 
     Returns
     -------
     MeasureFmt
-        ``fmt``, else ``_report_figkit.RATE_FMT``.
+        ``fmt``, else ``_report_stats.RATE_FMT``.
     """
     return fmt or RATE_FMT
 
@@ -86,7 +87,7 @@ def dot_plot_svg(control: Rate | Mean, edited: Rate | Mean, noise: float | None,
         Draw the edited dot hollow: its check failed, so the drop is not
         credited to the edit.
     fmt : MeasureFmt or None
-        The measure's format (``_report_figkit.measure_fmt``); None is a rate.
+        The measure's format (``_report_stats.measure_fmt``); None is a rate.
     domain : tuple[float, float] or None
         An average's axis range, shared by plots drawn side by side (a
         claim's models); by default the measure's bounds, else a range

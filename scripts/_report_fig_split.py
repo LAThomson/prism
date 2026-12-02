@@ -13,11 +13,12 @@ each group's rate and size, so a rate on 3 episodes never passes for one on
 
 from __future__ import annotations
 
-from _report_data import ReportDataError
+from _report_data import ReportDataError, wilson
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, Key, Linear, cut, diff_ci, esc, figure, hit, hwhisker, label, legend, num, pct, role_key,
-    signed, text_w, tipped, wilson, wrap,
+    FIG_W, LEGEND_ROW, Key, Linear, cut, esc, figure, hit, hwhisker, label, legend, num, pct, role_key, signed, text_w,
+    tipped, wrap,
 )  # fmt: skip
+from _report_stats import RATE_FMT, diff_ci
 
 
 def _values(eps: list, name: str) -> tuple[list[float | None], str]:
@@ -189,7 +190,7 @@ def split_svg(rows: list[dict], measure: dict, feature: dict, title: str) -> str
     keys = [
         Key("filled", with_text, f"Filled dot: episodes with the feature ({f_desc})"),
         Key("open", "Without", "Hollow dot: episodes without it, in the same condition"),
-        role_key("interval"),
+        role_key("interval", fmt=RATE_FMT),
     ]
     lgd, lgd_h = legend(keys, 8, 14, FIG_W - 16)
     m_low = _lower(measure["name"])

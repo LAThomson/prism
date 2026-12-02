@@ -29,7 +29,7 @@ from _report_block_kit import (
     noise_for,
 )
 from _report_data import Condition, Mean, ReportDataError, RunData, is_edit
-from _report_figkit import measure_fmt
+from _report_stats import measure_fmt
 from _report_logs import GRADE_WORDS, get_sample
 
 # --- quoting code ------------------------------------------------------------
