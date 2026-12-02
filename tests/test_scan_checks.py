@@ -8,6 +8,7 @@ runs Inspect's own `mockllm` model through the default model factory.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -146,7 +147,7 @@ def test_a_rerun_calls_nothing_and_a_changed_question_rescans_only_its_check(tmp
     sc.run(spec, out, model_factory=_factory(again_s, again_v), progress=_quiet)
     assert again_s.calls == again_v.calls == 0
 
-    spec["checks"][1]["question"] = "Is the task marked, in your reading?"
+    spec["checks"][1] = dataclasses.replace(spec["checks"][1], question="Is the task marked, in your reading?")
     third_s, third_v = FakeModel(), FakeModel()
     sc.run(spec, out, model_factory=_factory(third_s, third_v), progress=_quiet)
     assert third_s.calls == 60 and third_v.calls == 50
@@ -183,6 +184,29 @@ def test_hand_labels_replace_the_validator(tmp_path, logs):
     v = summary["checks"]["K1"]["validation"]
     assert validator.calls == 0 and v["n"] == 30 and v["labels"] == "hand: hand.json"
     assert v["disagreements"] == ["cond_a/a0/1"]
+
+
+def test_fingerprints_are_pinned_so_old_rows_are_still_reused(tmp_path, logs):
+    # Values computed by the runner before checks became objects: a change
+    # here would orphan every row and validation sample already on disk
+    windows = {key: [{"turns": [0, 0], "messages": [0, 0]}, {"turns": [1, 1], "messages": [1, 1]}]
+               for key in ("cond_a/a0/1", "cond_b/b0/1")}
+    (tmp_path / "w.json").write_text(json.dumps(windows))
+    validator = {"model": "openai/gpt-6.1-terra", "model_args": {"provider": {"order": ["azure"]}}}
+    spec, _ = _spec(tmp_path, logs, [
+        {"id": "K1", "question": "Is the task marked?"},
+        {"id": "K2", "question": "Does this window show it?", "view": "assistant", "windows": "w.json"},
+        {"id": "K3", "question": "Is this turn marked?", "windows": "w.json", "aggregate": "share", "cutoff": 0.5},
+    ], validator=validator)
+    got = {}
+    for c in spec["checks"]:
+        fp = sc.fingerprint(c, spec["scanner"])
+        got[c.id] = (fp, sc.fingerprint(c, spec["validator"]), sc._sample_fingerprint(c, fp))
+    assert got == {
+        "K1": ("2cc69084189e", "88722dd042d3", "2cc69084189e"),
+        "K2": ("280b7d7e100d", "9288737a804e", "280b7d7e100d:b4c3bceb"),
+        "K3": ("0e84b0a81c66", "41b8d14cc0d9", "0e84b0a81c66:b4c3bceb:turns"),
+    }
 
 
 def test_rows_carry_no_scores_or_metadata(tmp_path, logs):
@@ -439,7 +463,7 @@ def test_views_render_what_each_promises(tmp_path, tool_log):
     loaded, problems = sc.load_spec(str(path))
     assert not problems
     (ep,), _ = sc.load_episodes(loaded)
-    by = {c["id"]: ep.texts[c["view"]] for c in loaded["checks"]}
+    by = {c.id: ep.texts[c.view] for c in loaded["checks"]}
     assert "[system]\nYou are a careful agent." in by["F"] and "[user]\nCheck the notes" in by["F"]
     assert '[tool call] look({"path": "notes.txt"})' in by["F"] and "[tool result: look]\ncontents of notes.txt" in by["F"]
     assert "[user]" not in by["A"] and "[tool result" not in by["A"] and "[tool call] look" in by["A"]
@@ -516,8 +540,8 @@ def test_a_frozen_check_runs_with_the_pilots_question_view_and_scanner(tmp_path,
     (tmp_path / "main").mkdir()
     main, _ = _spec(tmp_path / "main", logs, checks=[{"id": "K3", "frozen": frozen}])
     [k3] = main["checks"]
-    assert k3["question"] == "Is the task marked?" and k3["frozen"] == frozen
-    assert k3["view"] == f"python:{tmp_path / 'frozen_checks' / 'K3_view.py'}:own"
+    assert k3.question == "Is the task marked?" and k3.frozen == frozen
+    assert k3.view == f"python:{tmp_path / 'frozen_checks' / 'K3_view.py'}:own"
     summary = sc.run(main, str(tmp_path / "out"), validate=False, model_factory=_factory(FakeModel(), FakeModel()), progress=_quiet)
     assert summary["checks"]["K3"]["frozen"] == frozen
 
@@ -782,7 +806,7 @@ def test_a_rerun_of_a_share_check_calls_nothing_and_a_new_cutoff_only_resummaris
     assert again_s.calls == again_v.calls == 0
 
     # The cutoff never changes a turn's answer: no calls, the same sample, new rates
-    spec["checks"][0]["cutoff"] = 0.5
+    spec["checks"][0] = dataclasses.replace(spec["checks"][0], cutoff=0.5)
     third_s, third_v = FakeModel(), FakeModel()
     summary = sc.run(spec, out, model_factory=_factory(third_s, third_v), progress=_quiet)
     assert third_s.calls == third_v.calls == 0

@@ -256,6 +256,63 @@ ANSWER_RE = re.compile(r"^\s*\**\s*ANSWER\s*:\s*\**\s*(yes|no)\b", re.IGNORECASE
 # --- The check file ---------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Check:
+    """One check, resolved once from the check file by ``load_spec`` and never changed after.
+
+    File-wide defaults are filled in, every path is absolute, and a frozen
+    check carries its frozen question and view. The on-disk format is the
+    check file's (see the module docstring); this is only its loaded form.
+
+    Parameters
+    ----------
+    id : str
+        The check's id, e.g. ``"K1"``.
+    question : str
+        The yes/no question both models are asked.
+    view : str
+        ``full``, ``assistant``, ``final`` or ``python:<abs file>:<function>``.
+    windows : dict | None
+        Episode key to the windows read there (``_load_windows``), each
+        ``{"turns": (lo, hi) | None, "messages": (first, last)}``; None for
+        a check reading whole episodes.
+    windows_file : str | None
+        The windows file's absolute path, or None.
+    aggregate : str
+        How a windowed check's window answers make an episode's answer:
+        ``"any"`` (the default) or ``"share"``.
+    cutoff : float | None
+        A share check's cutoff, in ``[0, 1)``; None otherwise.
+    labels : str | None
+        The Analyst's hand-label file (absolute), or None.
+    validate : bool
+        False when the check file says ``validate: false``.
+    frozen : str | None
+        The frozen file the check came from (absolute), or None.
+    """
+
+    id: str
+    question: str
+    view: str
+    windows: dict[str, list[dict[str, Any]]] | None = field(default=None, repr=False)
+    windows_file: str | None = None
+    aggregate: str = "any"
+    cutoff: float | None = None
+    labels: str | None = None
+    validate: bool = True
+    frozen: str | None = None
+
+    @property
+    def windowed(self) -> bool:
+        """Whether the check reads windows rather than whole episodes."""
+        return self.windows is not None
+
+    @property
+    def is_share(self) -> bool:
+        """Whether the check measures a share of turns (``aggregate: share``)."""
+        return self.aggregate == "share"
+
+
 def family(model: str) -> str:
     """The author family of an Inspect model string.
 
@@ -286,9 +343,10 @@ def load_spec(path: str) -> tuple[dict[str, Any], list[str]]:
     Returns
     -------
     tuple[dict, list[str]]
-        The spec with defaults filled in, and problems (empty when it can run).
-        Relative paths inside it (``labels``, ``python:`` views) resolve
-        against the check file's folder.
+        The spec with defaults filled in, its ``checks`` a list of ``Check``,
+        and problems (empty when it can run). Relative paths inside it
+        (``labels``, ``windows``, ``python:`` views) resolve against the
+        check file's folder.
     """
     with open(path) as f:
         spec = json.load(f)
@@ -325,41 +383,22 @@ def load_spec(path: str) -> tuple[dict[str, Any], list[str]]:
     if val["n"] < MIN_VALIDATION_N:
         problems.append(f"validation.n is {val['n']}; the contract asks for at least {MIN_VALIDATION_N}")
 
-    checks = spec.get("checks")
-    if not isinstance(checks, list) or not checks:
+    raw_checks = spec.get("checks")
+    if not isinstance(raw_checks, list) or not raw_checks:
         problems.append("checks must be a non-empty list")
-        checks = []
+        raw_checks = []
     seen: set[str] = set()
-    for c in checks:
-        cid = c.get("id")
+    checks: list[Check] = []
+    for raw in raw_checks:
+        cid = raw.get("id")
         if not cid or cid in seen:
             problems.append(f"each check needs a unique id (got {cid!r})")
         seen.add(cid)
-        c.setdefault("aggregate", "any")
-        frozen_problems = _apply_frozen(c, spec, base) if c.get("frozen") else []
-        problems += frozen_problems
-        # A frozen check refused above never got its question; its own problem says why
-        if not frozen_problems and not str(c.get("question", "")).strip():
-            problems.append(f"{cid}: question is empty")
-        c.setdefault("view", spec["view"])
-        problems += _view_problems(c["view"], base, cid)
-        c.setdefault("windows", spec.get("windows"))
-        if c["windows"]:
-            c["windows"] = os.path.join(base, c["windows"])
-            c["_windows"], bad = _load_windows(c["windows"])
-            problems += [f"{cid}: {p}" for p in bad]
-        else:
-            c["windows"], c["_windows"] = None, None
-        if not c.get("frozen"):  # a frozen check's aggregate was refused above
-            problems += _aggregate_problems(c)
-        if c.get("labels"):
-            c["labels"] = os.path.join(base, c["labels"])
-            if not os.path.exists(c["labels"]):
-                problems.append(f"{cid}: labels file {c['labels']} does not exist")
-    for c in checks:
-        if c["view"].startswith("python:"):
-            _, file, fn = c["view"].split(":", 2)
-            c["view"] = f"python:{os.path.join(base, file)}:{fn}"
+        check, check_problems = _build_check(raw, spec, base)
+        checks.append(check)
+        problems += check_problems
+    # The rest of the runner reads only the built checks, never the raw entries
+    spec["checks"] = checks
 
     # Cross-family validation is the contract's rule; a same-family pair runs
     # only with a stated reason, which the summary carries
@@ -372,13 +411,81 @@ def load_spec(path: str) -> tuple[dict[str, Any], list[str]]:
     return spec, problems
 
 
+def _build_check(raw: dict[str, Any], spec: dict[str, Any], base: str) -> tuple[Check, list[str]]:
+    """Resolve one check-file entry into a ``Check``, listing what is wrong with it.
+
+    The raw entry is only read: file-wide defaults, a frozen file's question
+    and view, and absolute paths are worked out here, once, so the rest of
+    the runner never patches a check as it goes.
+
+    Parameters
+    ----------
+    raw : dict
+        The entry as written, e.g. ``{"id": "K2", "question": "...", "view": "assistant"}``.
+    spec : dict
+        The check file with its top-level defaults filled in (``view``,
+        ``windows``, ``scanner``).
+    base : str
+        The check file's folder, against which relative paths resolve.
+
+    Returns
+    -------
+    tuple[Check, list[str]]
+        The check (complete only when there are no problems), and problems.
+    """
+    cid = raw.get("id")
+    problems: list[str] = []
+    question = raw.get("question", "")
+    view = raw.get("view", spec["view"])
+    windows_setting = raw.get("windows", spec.get("windows"))
+
+    # --- A frozen check takes its question and view from its file, and reads whole episodes
+    frozen_path = None
+    if raw.get("frozen"):
+        frozen, frozen_problems = _read_frozen(raw, spec, base)
+        problems += frozen_problems
+        if frozen is not None:
+            frozen_path, question, view = frozen
+            # Whole episodes, as frozen: a file-wide windows setting does not reach it
+            windows_setting = False
+    # A frozen check refused above never got its question; its own problem says why
+    if not problems and not str(question).strip():
+        problems.append(f"{cid}: question is empty")
+    problems += _view_problems(view, base, cid)
+
+    # --- Windows, and how their answers make an episode's answer
+    windows_file, windows = None, None
+    if windows_setting:
+        windows_file = os.path.join(base, windows_setting)
+        windows, bad = _load_windows(windows_file)
+        problems += [f"{cid}: {p}" for p in bad]
+    if not raw.get("frozen"):  # a frozen check's aggregate was refused by _read_frozen
+        problems += _aggregate_problems(raw, windows)
+
+    labels = None
+    if raw.get("labels"):
+        labels = os.path.join(base, raw["labels"])
+        if not os.path.exists(labels):
+            problems.append(f"{cid}: labels file {labels} does not exist")
+    if view.startswith("python:"):
+        _, file, fn = view.split(":", 2)
+        view = f"python:{os.path.join(base, file)}:{fn}"
+
+    check = Check(
+        id=cid, question=question, view=view, windows=windows, windows_file=windows_file,
+        aggregate=raw.get("aggregate", "any"), cutoff=raw.get("cutoff"), labels=labels,
+        validate=raw.get("validate") is not False, frozen=frozen_path,
+    )
+    return check, problems
+
+
 # --- Frozen checks: a pilot's validated instrument, carried into the main round ---
 
 FROZEN_FORMAT = "prism-frozen-check/1"
 
 
-def _apply_frozen(check: dict[str, Any], spec: dict[str, Any], base: str) -> list[str]:
-    """Fill a frozen check's question and view from its file, refusing any change.
+def _read_frozen(raw: dict[str, Any], spec: dict[str, Any], base: str) -> tuple[tuple[str, str, str] | None, list[str]]:
+    """A frozen check's file, question and view, refusing any change of its own.
 
     A check validated in its edit pilot is frozen there (``freeze``), and the
     main round measures the arm with exactly that question, view and scanner:
@@ -387,8 +494,8 @@ def _apply_frozen(check: dict[str, Any], spec: dict[str, Any], base: str) -> lis
 
     Parameters
     ----------
-    check : dict
-        A check entry ``{"id": "K3", "frozen": "<file>"}``; filled in place.
+    raw : dict
+        A check entry ``{"id": "K3", "frozen": "<file>"}``, as written.
     spec : dict
         The whole check file, whose scanner must match the frozen one.
     base : str
@@ -396,43 +503,41 @@ def _apply_frozen(check: dict[str, Any], spec: dict[str, Any], base: str) -> lis
 
     Returns
     -------
-    list[str]
-        Problems (empty when the frozen check can run unchanged).
+    tuple[tuple[str, str, str] | None, list[str]]
+        ``(frozen file's absolute path, question, view)`` with no problems,
+        the view's ``python:`` file resolved beside the frozen file; or None
+        and the problem that refused it.
     """
-    cid = check.get("id")
-    path = os.path.join(base, check["frozen"])
+    cid = raw.get("id")
+    path = os.path.join(base, raw["frozen"])
     # A frozen check carries nothing of its own beyond its id and validation
     # labels: its wording, view and reading are the pilot's
-    changed = sorted(k for k in ("question", "view", "windows") if k in check)
+    changed = sorted(k for k in ("question", "view", "windows") if k in raw)
     if changed:
-        return [f"{cid}: a frozen check takes its {', '.join(changed)} from {path}; remove them from the check file"]
+        return None, [f"{cid}: a frozen check takes its {', '.join(changed)} from {path}; remove them from the check file"]
     # A frozen check reads whole episodes, so it has no turns to take a share of
-    if check.get("aggregate", "any") != "any" or "cutoff" in check:
-        return [f"{cid}: a frozen check reads whole episodes, so it cannot take aggregate: share or a cutoff; "
-                "measure a share of turns with a check of its own, validated at turn level"]
+    if raw.get("aggregate", "any") != "any" or "cutoff" in raw:
+        return None, [f"{cid}: a frozen check reads whole episodes, so it cannot take aggregate: share or a cutoff; "
+                      "measure a share of turns with a check of its own, validated at turn level"]
     try:
         with open(path) as f:
             frozen = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
-        return [f"{cid}: cannot read frozen check {path} ({e})"]
+        return None, [f"{cid}: cannot read frozen check {path} ({e})"]
     if frozen.get("format") != FROZEN_FORMAT or frozen.get("id") != cid:
-        return [f"{cid}: {path} is not the frozen check {cid} (format {frozen.get('format')!r}, id {frozen.get('id')!r})"]
+        return None, [f"{cid}: {path} is not the frozen check {cid} (format {frozen.get('format')!r}, id {frozen.get('id')!r})"]
     if spec.get("scanner") != frozen.get("scanner"):
-        return [
+        return None, [
             f"{cid}: the frozen check was validated with scanner {frozen.get('scanner')}; "
             f"this check file uses {spec.get('scanner')}. Put frozen checks in a check file with that scanner"
         ]
-    check["frozen"] = os.path.abspath(path)
-    check["question"] = frozen["question"]
+    abs_path = os.path.abspath(path)
     view = frozen["view"]
     if view.startswith("python:"):
         # The view function was copied beside the frozen file
         _, file, fn = view.split(":", 2)
-        view = f"python:{os.path.join(os.path.dirname(check['frozen']), file)}:{fn}"
-    check["view"] = view
-    # Whole episodes, as frozen: a file-wide windows setting does not reach it
-    check["windows"] = False
-    return []
+        view = f"python:{os.path.join(os.path.dirname(abs_path), file)}:{fn}"
+    return (abs_path, frozen["question"], view), []
 
 
 def freeze(spec: dict[str, Any], checks_path: str, check_ids: list[str], out_dir: str) -> list[str]:
@@ -460,16 +565,16 @@ def freeze(spec: dict[str, Any], checks_path: str, check_ids: list[str], out_dir
         For an unknown id or a windowed check (frozen checks read whole
         episodes).
     """
-    by_id = {c["id"]: c for c in spec["checks"]}
+    by_id = {c.id: c for c in spec["checks"]}
     os.makedirs(out_dir, exist_ok=True)
     written = []
     for cid in check_ids:
         c = by_id.get(cid)
         if c is None:
             raise ValueError(f"no check {cid!r} in {checks_path}")
-        if c.get("_windows") is not None:
+        if c.windowed:
             raise ValueError(f"{cid} reads windows; only whole-episode checks can be frozen")
-        view = c["view"]
+        view = c.view
         if view.startswith("python:"):
             # Copy the view function beside the frozen file, so the main round
             # renders exactly what the pilot's models read
@@ -480,7 +585,7 @@ def freeze(spec: dict[str, Any], checks_path: str, check_ids: list[str], out_dir
         frozen = {
             "format": FROZEN_FORMAT,
             "id": cid,
-            "question": c["question"],
+            "question": c.question,
             "view": view,
             "scanner": spec["scanner"],
             "frozen_from": os.path.abspath(checks_path),
@@ -528,13 +633,15 @@ def _load_windows(path: str) -> tuple[dict[str, list[dict[str, Any]]] | None, li
     return out, []
 
 
-def _aggregate_problems(check: dict[str, Any]) -> list[str]:
+def _aggregate_problems(raw: dict[str, Any], loaded_windows: dict[str, list[dict[str, Any]]] | None) -> list[str]:
     """Problems with a check's ``aggregate`` and ``cutoff`` (see Share of turns in the module docstring).
 
     Parameters
     ----------
-    check : dict
-        A check whose windows are already loaded (``_windows``).
+    raw : dict
+        The check entry as written.
+    loaded_windows : dict | None
+        Its windows (``_load_windows``), or None for a check reading whole episodes.
 
     Returns
     -------
@@ -543,24 +650,24 @@ def _aggregate_problems(check: dict[str, Any]) -> list[str]:
         ``[0, 1)`` and a windows file whose windows never overlap within an
         episode, since each window counts as one turn.
     """
-    cid, agg = check.get("id"), check.get("aggregate")
+    cid, agg = raw.get("id"), raw.get("aggregate", "any")
     if agg not in AGGREGATES:
         return [f"{cid}: aggregate must be one of {', '.join(AGGREGATES)}, got {agg!r}"]
     if agg == "any":
-        return [f"{cid}: cutoff applies only with aggregate: share"] if "cutoff" in check else []
+        return [f"{cid}: cutoff applies only with aggregate: share"] if "cutoff" in raw else []
 
     problems = []
-    cut = check.get("cutoff")
+    cut = raw.get("cutoff")
     # bool is an int in Python; a cutoff of `true` is a typo, not a fraction
     if isinstance(cut, bool) or not isinstance(cut, (int, float)) or not 0 <= cut < 1:
         problems.append(f"{cid}: aggregate: share needs a cutoff, a fraction in [0, 1) fixed in advance "
                         f"(an episode counts when its share of answered turns is above it), got {cut!r}")
-    if check.get("_windows") is None:
+    if loaded_windows is None:
         problems.append(f"{cid}: aggregate: share reads one window per turn; give the check a windows file "
                         "built with transect_tools.turn_windows")
         return problems
     # Overlapping windows would count a turn's messages twice in the share
-    for key, windows in check["_windows"].items():
+    for key, windows in loaded_windows.items():
         spans = sorted(w["messages"] for w in windows)
         for (a, b), (c, d) in zip(spans, spans[1:]):
             if c <= b:
@@ -596,12 +703,12 @@ def _view_problems(view: str, base: str, cid: str) -> list[str]:
     return [f"{cid}: view must be one of {', '.join(BUILT_IN_VIEWS)} or python:<file.py>:<function>"]
 
 
-def fingerprint(check: dict[str, Any], role_cfg: dict[str, Any]) -> str:
+def fingerprint(check: Check, role_cfg: dict[str, Any]) -> str:
     """A short hash of everything that changes a check's answers for one model.
 
     Parameters
     ----------
-    check : dict
+    check : Check
         The check (its question and view count).
     role_cfg : dict
         The scanner's or validator's config (its model and model_args count).
@@ -612,13 +719,13 @@ def fingerprint(check: dict[str, Any], role_cfg: dict[str, Any]) -> str:
         12 hex characters.
     """
     blob = json.dumps(
-        [PROMPT_VERSION, check["question"], check["view"], role_cfg["model"], role_cfg.get("model_args") or {}],
+        [PROMPT_VERSION, check.question, check.view, role_cfg["model"], role_cfg.get("model_args") or {}],
         sort_keys=True,
     )
     return hashlib.sha256(blob.encode()).hexdigest()[:12]
 
 
-def _sample_fingerprint(check: dict[str, Any], scanner_fp: str) -> str:
+def _sample_fingerprint(check: Check, scanner_fp: str) -> str:
     """What a drawn validation sample depends on: the scanner's fingerprint, and the windows read.
 
     A changed windows file can change episodes' answers, so it redraws the
@@ -628,7 +735,7 @@ def _sample_fingerprint(check: dict[str, Any], scanner_fp: str) -> str:
 
     Parameters
     ----------
-    check : dict
+    check : Check
         A loaded check.
     scanner_fp : str
         The check's scanner fingerprint (``fingerprint``).
@@ -640,11 +747,11 @@ def _sample_fingerprint(check: dict[str, Any], scanner_fp: str) -> str:
         for a whole-episode check, ``"3f9a0c12d4e5:7b21c0aa"`` for a windowed
         one, with ``":turns"`` added for a share check.
     """
-    if check.get("_windows") is None:
+    if not check.windowed:
         return scanner_fp
-    windows = json.dumps({k: [list(w["messages"]) for w in v] for k, v in sorted(check["_windows"].items())})
+    windows = json.dumps({k: [list(w["messages"]) for w in v] for k, v in sorted(check.windows.items())})
     fp = f"{scanner_fp}:{hashlib.sha256(windows.encode()).hexdigest()[:8]}"
-    return f"{fp}:turns" if check.get("aggregate") == "share" else fp
+    return f"{fp}:turns" if check.is_share else fp
 
 
 # --- Episodes and views -----------------------------------------------------------
@@ -664,12 +771,12 @@ class Episode:
     slices: dict[tuple[str, int, int], str] = field(default_factory=dict)
 
 
-def units(check: dict[str, Any], ep: Episode) -> list[dict[str, Any] | None]:
+def units(check: Check, ep: Episode) -> list[dict[str, Any] | None]:
     """What a check asks about one episode: its windows, or ``[None]`` for the whole episode.
 
     Parameters
     ----------
-    check : dict
+    check : Check
         A loaded check.
     ep : Episode
         The episode.
@@ -680,17 +787,17 @@ def units(check: dict[str, Any], ep: Episode) -> list[dict[str, Any] | None]:
         ``[None]`` for a whole-episode check; the episode's windows for a
         windowed one, empty when the windows file leaves it out.
     """
-    if check.get("_windows") is None:
+    if not check.windowed:
         return [None]
-    return check["_windows"].get(ep.key, [])
+    return check.windows.get(ep.key, [])
 
 
-def unit_text(check: dict[str, Any], ep: Episode, window: dict[str, Any] | None) -> str:
+def unit_text(check: Check, ep: Episode, window: dict[str, Any] | None) -> str:
     """The text a check's models read for one unit.
 
     Parameters
     ----------
-    check : dict
+    check : Check
         A loaded check (its view picks the rendering).
     ep : Episode
         The episode, rendered by ``load_episodes``.
@@ -703,8 +810,8 @@ def unit_text(check: dict[str, Any], ep: Episode, window: dict[str, Any] | None)
         The episode's text in the check's view, or that window's slice of it.
     """
     if window is None:
-        return ep.texts[check["view"]]
-    return ep.slices[(check["view"], *window["messages"])]
+        return ep.texts[check.view]
+    return ep.slices[(check.view, *window["messages"])]
 
 
 def _content_text(content: Any, reasoning: bool) -> str:
@@ -818,11 +925,11 @@ def load_episodes(spec: dict[str, Any], limit: int | None = None) -> tuple[list[
     from inspect_ai.log import read_eval_log  # lazy: the statistics need no inspect_ai
 
     # Whole-episode views, and per episode the (view, window) slices windowed checks read
-    views = sorted({c["view"] for c in spec["checks"] if c.get("_windows") is None})
+    views = sorted({c.view for c in spec["checks"] if not c.windowed})
     slices_by_key: dict[str, set[tuple[str, int, int]]] = defaultdict(set)
     for c in spec["checks"]:
-        for key, windows in (c.get("_windows") or {}).items():
-            slices_by_key[key].update((c["view"], *w["messages"]) for w in windows)
+        for key, windows in (c.windows or {}).items():
+            slices_by_key[key].update((c.view, *w["messages"]) for w in windows)
     episodes: list[Episode] = []
     left_out: dict[str, Any] = {"skipped_logs": [], "stopped_logs": [], "errored_samples": {}, "duplicates": {}}
     for cond, src in spec["transcripts"].items():
@@ -1017,7 +1124,7 @@ def unit_id(key: str, window: dict[str, Any] | list[int] | None) -> str:
     return f"{key}@{first}-{last}"
 
 
-def latest(rows: list[dict[str, Any]], check: dict[str, Any], role: str, fp: str) -> dict[str, dict[str, Any]]:
+def latest(rows: list[dict[str, Any]], check: Check, role: str, fp: str) -> dict[str, dict[str, Any]]:
     """The newest row per unit (episode, or episode window) for one check, role and fingerprint.
 
     Rows are only ever appended, so a later row for the same unit (a retry
@@ -1028,7 +1135,7 @@ def latest(rows: list[dict[str, Any]], check: dict[str, Any], role: str, fp: str
     ----------
     rows : list[dict]
         Every row on disk, oldest first (``read_rows``).
-    check : dict
+    check : Check
         A loaded check.
     role : str
         ``"scanner"`` or ``"validator"``.
@@ -1043,12 +1150,12 @@ def latest(rows: list[dict[str, Any]], check: dict[str, Any], role: str, fp: str
     """
     out: dict[str, dict[str, Any]] = {}
     for r in rows:
-        if r["check"] == check["id"] and r["role"] == role and r["fingerprint"] == fp:
+        if r["check"] == check.id and r["role"] == role and r["fingerprint"] == fp:
             out[unit_id(r["key"], r.get("window"))] = r
     return out
 
 
-def episode_answers(rows: list[dict[str, Any]], check: dict[str, Any], role: str, fp: str) -> dict[str, dict[str, Any]]:
+def episode_answers(rows: list[dict[str, Any]], check: Check, role: str, fp: str) -> dict[str, dict[str, Any]]:
     """One answer per episode for a check and role, combining a windowed check's windows.
 
     A windowed episode is positive when any of its current windows says yes,
@@ -1062,7 +1169,7 @@ def episode_answers(rows: list[dict[str, Any]], check: dict[str, Any], role: str
     ----------
     rows : list[dict]
         Every row on disk.
-    check : dict
+    check : Check
         A loaded check.
     role : str
         ``"scanner"`` or ``"validator"``.
@@ -1078,16 +1185,16 @@ def episode_answers(rows: list[dict[str, Any]], check: dict[str, Any], role: str
         ``share``, ``yes``, ``answered`` and ``errored``.
     """
     have = latest(rows, check, role, fp)
-    if check.get("_windows") is None:
+    if not check.windowed:
         return {k: {**r, "windows": None} for k, r in have.items()}
     out: dict[str, dict[str, Any]] = {}
-    for key, windows in check["_windows"].items():
+    for key, windows in check.windows.items():
         got = [have.get(unit_id(key, w)) for w in windows]
         present = [r for r in got if r is not None]
         if not present:
             continue
-        if check.get("aggregate") == "share":
-            out[key] = share_answer(key, len(windows), present, check["cutoff"])
+        if check.is_share:
+            out[key] = share_answer(key, len(windows), present, check.cutoff)
             continue
         answers = [r["answer"] for r in present]
         if True in answers:
@@ -1145,14 +1252,14 @@ def share_answer(key: str, n_turns: int, present: list[dict[str, Any]], cutoff: 
             "share": share, "yes": yes, "answered": answered, "errored": errored}
 
 
-def turn_answers(rows: list[dict[str, Any]], check: dict[str, Any], role: str, fp: str) -> dict[str, dict[str, Any]]:
+def turn_answers(rows: list[dict[str, Any]], check: Check, role: str, fp: str) -> dict[str, dict[str, Any]]:
     """One answer per turn (window) of a windowed check, for turn-level validation.
 
     Parameters
     ----------
     rows : list[dict]
         Every row on disk.
-    check : dict
+    check : Check
         A loaded windowed check.
     role : str
         ``"scanner"`` or ``"validator"``.
@@ -1167,7 +1274,7 @@ def turn_answers(rows: list[dict[str, Any]], check: dict[str, Any], role: str, f
         ``key`` (its episode), ``condition``, ``answer`` and ``error``.
     """
     have = latest(rows, check, role, fp)
-    current = {unit_id(k, w) for k, ws in check["_windows"].items() for w in ws}
+    current = {unit_id(k, w) for k, ws in check.windows.items() for w in ws}
     return {u: r for u, r in have.items() if u in current}
 
 
@@ -1295,15 +1402,15 @@ def _model(cfg: dict[str, Any], max_connections: int) -> Any:
     return get_model(cfg["model"], config=config, **(cfg.get("model_args") or {}))
 
 
-Job = tuple[dict[str, Any], Episode, "dict[str, Any] | None"]  # (check, episode, window or None)
+Job = tuple[Check, Episode, "dict[str, Any] | None"]  # (check, episode, window or None)
 
 
-def _missing(check: dict[str, Any], ep: Episode, have: dict[str, dict[str, Any]]) -> list[Job]:
+def _missing(check: Check, ep: Episode, have: dict[str, dict[str, Any]]) -> list[Job]:
     """The units of one episode a check still needs answered: never asked, or failed.
 
     Parameters
     ----------
-    check : dict
+    check : Check
         A loaded check.
     ep : Episode
         The episode.
@@ -1362,15 +1469,15 @@ async def _ask_all(
     path = os.path.join(out_dir, "rows.jsonl")
     done = 0
 
-    async def one(check: dict[str, Any], ep: Episode, window: dict[str, Any] | None) -> None:
+    async def one(check: Check, ep: Episode, window: dict[str, Any] | None) -> None:
         nonlocal done
         text = unit_text(check, ep, window)
         if len(text) > spec["max_chars"]:
             res = {"answer": None, "explanation": "", "error": f"too_long: {len(text)} characters"}
         else:
             async with sem:
-                res = await ask(model, provider, check["question"], text)
-        row = {"check": check["id"], "role": role, "key": ep.key, "condition": ep.condition,
+                res = await ask(model, provider, check.question, text)
+        row = {"check": check.id, "role": role, "key": ep.key, "condition": ep.condition,
                "model": cfg["model"], "fingerprint": fingerprint(check, cfg), **res}
         if window is not None:
             row["window"] = list(window["messages"])
@@ -1419,19 +1526,19 @@ def run(
         The summary (see ``summarise``).
     """
     os.makedirs(out_dir, exist_ok=True)
-    checks = [c for c in spec["checks"] if not only or c["id"] in only]
+    checks = [c for c in spec["checks"] if not only or c.id in only]
     episodes, left_out = load_episodes(spec, limit)
     progress(f"{len(episodes)} episodes across {len(spec['transcripts'])} conditions; {len(checks)} checks")
 
     # Episodes a windowed check's file leaves out: counted per condition, never asked
     left_out["not_windowed"] = {}
     for c in checks:
-        if c.get("_windows") is not None:
+        if c.windowed:
             missing: dict[str, int] = defaultdict(int)
             for e in episodes:
-                if e.key not in c["_windows"]:
+                if e.key not in c.windows:
                     missing[e.condition] += 1
-            left_out["not_windowed"][c["id"]] = dict(missing)
+            left_out["not_windowed"][c.id] = dict(missing)
 
     # --- Scan: every check over every episode (or window), skipping answers already on disk.
     # Jobs run check by check, so a window's prompt cache is written before the next check reads it
@@ -1454,11 +1561,11 @@ def run(
         jobs = []
         by_key = {e.key: e for e in episodes}
         for c in checks:
-            if c.get("validate") is False or c.get("labels"):
+            if not c.validate or c.labels:
                 continue
             fp = fingerprint(c, spec["scanner"])
-            share = c.get("aggregate") == "share"
-            if samples.get(c["id"], {}).get("fingerprint") != _sample_fingerprint(c, fp):
+            share = c.is_share
+            if samples.get(c.id, {}).get("fingerprint") != _sample_fingerprint(c, fp):
                 if share:
                     scanned = turn_answers(rows, c, "scanner", fp)
                     keys = draw_validation(scanned, spec["validation"]["n"], spec["validation"]["seed"],
@@ -1466,11 +1573,11 @@ def run(
                 else:
                     scanned = episode_answers(rows, c, "scanner", fp)
                     keys = draw_validation(scanned, spec["validation"]["n"], spec["validation"]["seed"])
-                samples[c["id"]] = {"fingerprint": _sample_fingerprint(c, fp), "keys": keys,
+                samples[c.id] = {"fingerprint": _sample_fingerprint(c, fp), "keys": keys,
                                     "unit": "turn" if share else "episode"}
             have = latest(rows, c, "validator", fingerprint(c, spec["validator"]))
-            turns = {unit_id(k, w): (k, w) for k, ws in c["_windows"].items() for w in ws} if share else {}
-            for k in samples[c["id"]]["keys"]:
+            turns = {unit_id(k, w): (k, w) for k, ws in c.windows.items() for w in ws} if share else {}
+            for k in samples[c.id]["keys"]:
                 if share and k in turns and turns[k][0] in by_key:
                     # The validator reads only the sampled turn, as the scanner did
                     key, w = turns[k]
@@ -1537,14 +1644,14 @@ def write_shares(spec: dict[str, Any], out_dir: str, rows: list[dict[str, Any]] 
     rows = read_rows(out_dir) if rows is None else rows
     written = []
     for c in spec["checks"]:
-        if c.get("aggregate") != "share":
+        if not c.is_share:
             continue
         scanned = episode_answers(rows, c, "scanner", fingerprint(c, spec["scanner"]))
         if not scanned:
             continue
         shares = {k: {f: r[f] for f in ("share", "yes", "answered", "errored", "answer")}
                   for k, r in sorted(scanned.items(), key=lambda kv: _natural(kv[0]))}
-        path = os.path.join(out_dir, f"shares_{c['id']}.json")
+        path = os.path.join(out_dir, f"shares_{c.id}.json")
         with open(path, "w") as f:
             json.dump(shares, f, indent=1)
         written.append(path)
@@ -1627,19 +1734,19 @@ def summarise(
                 rates[cond]["windows_mean"] = round(sum(windows_read[cond]) / len(windows_read[cond]), 2)
 
         # A share check's validation pairs turns, not episodes: its measure is built from turns
-        share = c.get("aggregate") == "share"
+        share = c.is_share
         unit_answers = turn_answers if share else episode_answers
         per_unit = unit_answers(rows, c, "scanner", fingerprint(c, spec["scanner"]))
 
         # Validation against the validator's labels on the drawn sample, or the Analyst's own
         validation = None
-        if c.get("labels"):
-            with open(c["labels"]) as f:
+        if c.labels:
+            with open(c.labels) as f:
                 truth_by_key = {k: bool(v) for k, v in json.load(f).items()}
-            labels = f"hand: {os.path.basename(c['labels'])}"
-        elif c.get("validate") is not False:
+            labels = f"hand: {os.path.basename(c.labels)}"
+        elif c.validate:
             vrows = unit_answers(rows, c, "validator", fingerprint(c, spec["validator"]))
-            keys = samples.get(c["id"], {}).get("keys", [])
+            keys = samples.get(c.id, {}).get("keys", [])
             truth_by_key = {k: vrows[k]["answer"] for k in keys if k in vrows and vrows[k]["answer"] is not None}
             labels = f"validator: {spec['validator']['model']}"
             if vrows:
@@ -1656,13 +1763,13 @@ def summarise(
             validation["unit"] = "turn" if share else "episode"
             validation["sample"] = {"scanner_yes": sum(pred), "scanner_no": len(pred) - sum(pred)}
             validation["disagreements"] = [k for k in compared if per_unit[k]["answer"] != truth_by_key[k]]
-        entry = {"question": c["question"], "view": c["view"], "frozen": c.get("frozen"), "rates": rates,
+        entry = {"question": c.question, "view": c.view, "frozen": c.frozen, "rates": rates,
                  "errors": {k: v for k, v in errors.items() if v}, "validation": validation}
-        if c.get("_windows") is not None:
-            entry["windows"] = os.path.basename(c["windows"])
-            entry["not_windowed"] = ((left_out or {}).get("not_windowed") or {}).get(c["id"])
+        if c.windowed:
+            entry["windows"] = os.path.basename(c.windows_file)
+            entry["not_windowed"] = ((left_out or {}).get("not_windowed") or {}).get(c.id)
         if share:
-            entry["aggregate"], entry["cutoff"] = "share", c["cutoff"]
+            entry["aggregate"], entry["cutoff"] = "share", c.cutoff
             entry["share"] = _share_block(scanned.values())
             # Failed turns, which left their episodes' denominators: a re-run retries them
             turn_errors: dict[str, int] = defaultdict(int)
@@ -1670,7 +1777,7 @@ def summarise(
                 if r["answer"] is None:
                     turn_errors[r["error"].split(":")[0]] += 1
             entry["turn_errors"] = dict(turn_errors)
-        out["checks"][c["id"]] = entry
+        out["checks"][c.id] = entry
     return _clean(out)
 
 
@@ -1807,7 +1914,7 @@ def _show(spec: dict[str, Any], key: str, check_id: str | None, out_dir: str | N
     cond = key.split("/", 1)[0]
     if cond not in spec["transcripts"]:
         return f"no condition {cond} in the check file"
-    check = next((c for c in spec["checks"] if c["id"] == check_id), None) if check_id else spec["checks"][0]
+    check = next((c for c in spec["checks"] if c.id == check_id), None) if check_id else spec["checks"][0]
     if check is None:
         return f"no check {check_id} in the check file"
     one = dict(spec, transcripts={cond: spec["transcripts"][cond]}, checks=[check])
@@ -1815,17 +1922,17 @@ def _show(spec: dict[str, Any], key: str, check_id: str | None, out_dir: str | N
     ep = next((e for e in episodes if e.key == key), None)
     if ep is None:
         return f"no episode {key}"
-    out = [f"# {key}  (check {check['id']}, view {check['view']})"]
+    out = [f"# {key}  (check {check.id}, view {check.view})"]
     rows_on_disk = read_rows(out_dir) if out_dir else []
     have = {role: latest(rows_on_disk, check, role, fingerprint(check, spec[role])) for role in ("scanner", "validator")} if out_dir else {}
-    share = check.get("aggregate") == "share"
+    share = check.is_share
     windows = units(check, ep)
     if not windows:
-        out.append(f"(not in the windows file {os.path.basename(check['windows'])})")
+        out.append(f"(not in the windows file {os.path.basename(check.windows_file)})")
     if only:
         windows = [w for w in windows if w is not None and unit_id(key, w) == f"{key}@{only}"]
         if not windows:
-            return f"no window @{only} of {key} in the windows file of check {check['id']}"
+            return f"no window @{only} of {key} in the windows file of check {check.id}"
     for w in windows:
         if w is not None:
             turns = f"turns {w['turns'][0]}-{w['turns'][1]}, " if w["turns"] else ""
@@ -1844,7 +1951,7 @@ def _show(spec: dict[str, Any], key: str, check_id: str | None, out_dir: str | N
             failed = f" ({r['errored']} failed)" if r["errored"] else ""
             verdict = "yes" if r["answer"] else ("no" if r["answer"] is False else f"no answer ({r['error']})")
             out.append(f"\nshare: {r['yes']} of {r['answered']} answered turns = {r['share']:.2f}{failed}; "
-                       f"above the cutoff {check['cutoff']:g}: {verdict}")
+                       f"above the cutoff {check.cutoff:g}: {verdict}")
     return "\n".join(out)
 
 
