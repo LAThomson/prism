@@ -110,9 +110,9 @@ def test_label_placement_never_overlaps_on_random_layouts():
 
 
 def test_gallery_cases_draw():
-    from _report_fig_scatter import gallery_cases
+    from figure_gallery_cases import scatter_cases
 
-    cases = gallery_cases()
+    cases = scatter_cases()
     assert len(cases) >= 8 and all(svg.startswith('<svg class="fig fig-scatter"') for _, _, svg in cases)
 
 
@@ -126,9 +126,9 @@ def _expand(tag: str) -> set[int]:
 
 
 def test_every_number_in_the_key_is_drawn_at_its_point():
-    from _report_fig_scatter import gallery_cases
+    from figure_gallery_cases import scatter_cases
 
-    for name, _, svg in gallery_cases():
+    for name, _, svg in scatter_cases():
         key = {int(n) for n in re.findall(r'class="keyn key"[^>]*>(\d+)<', svg)}
         drawn = set().union(*[_expand(t) for t in re.findall(r'class="keyn"[^>]*>([^<]+)<', svg)] or [set()])
         assert key <= drawn, f"{name}: numbers {sorted(key - drawn)} are in the key but not on the plot"

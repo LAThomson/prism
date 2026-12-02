@@ -93,7 +93,7 @@ def test_an_empty_group_draws_nothing_and_says_so():
 
 
 def test_gallery_cases_draw():
-    from _report_fig_split import gallery_cases
+    from figure_gallery_cases import split_cases
 
-    cases = gallery_cases()
+    cases = split_cases()
     assert len(cases) >= 6 and all(svg.startswith('<svg class="fig fig-split"') for _, _, svg in cases)

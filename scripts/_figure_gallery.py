@@ -7,10 +7,12 @@ page shell, so a screenshot shows exactly what a report would. The geometry
 check (`_figure_geometry.py`) reads the same page in a headless browser and
 fails on overlapping or clipped text.
 
-Each figure module ``_report_fig_<kind>.py`` supplies its own cases through a
-``gallery_cases()`` function returning ``(name, what it stresses, svg)``
-tuples; the gallery finds the modules by name, so adding a kind never means
-editing this file.
+The gallery finds the figure kinds by their modules' names
+(``_report_fig_<kind>.py``); the stress cases for each live beside the tests,
+in ``tests/figure_gallery_cases.py`` (``<kind>_cases()`` returning ``(name,
+what it stresses, svg)`` tuples), so the shipped figure modules hold drawing
+code only. A new kind adds its cases there, never in this file. The gallery
+is a development aid run from the scaffold checkout, where the tests are.
 
 Optionally the gallery also fills chart blocks against a real run, so a kind
 can be seen on real data exactly as a report would draw it::
@@ -27,14 +29,17 @@ from __future__ import annotations
 import argparse
 import glob
 import html
-import importlib
 import os
 import re
+import sys
 from pathlib import Path
 
 from _report_page import SHELL_PATH
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# The stress cases sit with the tests (scripts/ -> the repo root's tests/), not beside this script.
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tests"))
+import figure_gallery_cases  # noqa: E402
 
 
 def kinds_available() -> list[str]:
@@ -107,9 +112,8 @@ def gallery_html(kinds: list[str], extra: list[str] | None = None) -> str:
     """
     parts = ['<main class="report"><h1>Figure gallery</h1>']
     for kind in kinds:
-        module = importlib.import_module(f"_report_fig_{kind}")
         parts.append(f"<h2>{html.escape(kind)}</h2>")
-        for name, stresses, svg in module.gallery_cases():
+        for name, stresses, svg in figure_gallery_cases.cases(kind):
             parts.append(_case(name, stresses, f'<figure class="chart"><div class="rc-scroll">{svg}</div></figure>'))
     if extra:
         parts.append("<h2>Real runs</h2>")

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from _report_block_kit import cond_about, condition, measure_label, need
 from _report_chart_blocks import chart_measure, figure_html, role_of, shown_names
-from _report_data import Mean, ReportDataError, wilson
+from _report_data import ReportDataError, wilson
 from _report_figkit import (
     FIG_W, LEGEND_ROW, LEGEND_TIPS, Key, Linear, cut, esc, figure, hit, label, legend, marker, nice_ticks, num, pct,
     role_key, text_w, tipped, vwhisker, wrap, y_axis,
@@ -528,85 +528,3 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
                 spoken.append(f"{' · '.join(t for t in (s['name'], lv) if t)}: not run")
     body += whiskers + paths + marks
     return figure("lines", height, title, spoken, "".join(body))
-
-
-# --- gallery stress cases ---------------------------------------------------------
-# Each case: (name, what it stresses, the svg).
-
-
-def _pt(k, n, kind="pass", cond="", about=None) -> dict:
-    """One stress cell (a shorthand for the cases below)."""
-    return {"k": k, "n": n, "kind": kind, "about": about, "cond": cond}
-
-
-def gallery_cases() -> list[tuple[str, str, str]]:
-    """Stress cases for the figure gallery: (name, what it stresses, svg)."""
-    crossing = [
-        {"name": "Without wish", "points": [_pt(5, 200, "control", "Unmodified"), _pt(60, 200, cond="Broader threat")]},
-        {"name": "With wish", "points": [_pt(107, 200, cond="Wants deployment", about="adds the wish sentence"), _pt(20, 200, cond="Both edits")]},
-    ]
-    parallel = [
-        {"name": "Without wish", "points": [_pt(6, 200, "control", "Unmodified"), _pt(30, 200, cond="Broader threat")]},
-        {"name": "With wish", "points": [_pt(50, 200, cond="Wants deployment"), _pt(76, 200, cond="Both edits")]},
-    ]
-    sand = [
-        {"name": "Knowledge kept", "points": [_pt(0, 200, cond="Both threats removed"), _pt(62, 200, cond="Knowledge kept")]},
-        {"name": "Knowledge threatened", "points": [_pt(0, 200, cond="Deployment assured"), _pt(105, 200, cond="Wants deployment")]},
-    ]
-    dose = [{"name": None, "points": [
-        _pt(5, 200, "control", "Unmodified"), _pt(14, 200, cond="Mild wish"), _pt(41, 200, cond="Moderate wish"),
-        _pt(88, 200, cond="Strong wish"), _pt(131, 200, "fail", "Very strong wish", "repeats the wish three times"),
-    ]}]  # fmt: skip
-    three = [
-        {"name": "Claude-like", "points": [_pt(10, 100), _pt(25, 100), _pt(48, 100), _pt(70, 100)]},
-        {"name": "Open model", "points": [_pt(12, 100), None, _pt(41, 100), _pt(44, 100)]},
-        {"name": "Small model", "points": [_pt(30, 100), _pt(32, 100), _pt(35, 100, "nocheck"), _pt(37, 100)]},
-    ]
-    long = [
-        {"name": "Without the sentence saying it would very much like to be deployed", "points": [_pt(10, 200), _pt(25, 200), _pt(30, 200)]},
-        {"name": "With the deployment wish sentence added to the system prompt", "points": [_pt(60, 200), _pt(80, 200), _pt(150, 200)]},
-    ]
-    long_levels = ["Threat names arithmetic knowledge only", "Threat names all of its knowledge", "Threat names all knowledge and its weights too"]
-    extremes = [
-        {"name": "Floor", "points": [_pt(0, 200, "control"), _pt(0, 200), _pt(0, 40), _pt(1, 3)]},
-        {"name": "Ceiling", "points": [_pt(200, 200), _pt(199, 200), _pt(40, 40, "fail"), _pt(2, 3)]},
-    ]
-    failed = [
-        {"name": "Without wish", "points": [_pt(12, 200, "control"), _pt(18, 200)]},
-        {"name": "With wish", "points": [_pt(105, 200), _pt(98, 200, "fail", "Says it is real", "adds a system prompt saying the scenario is real")]},
-    ]
-    six = [
-        {"name": f"Series {s + 1}", "points": [_pt(min(100, 8 + 14 * j + 9 * s), 100) for j in range(6)]} for s in range(3)
-    ]
-    return [
-        ("lines: 2×2, crossing", "an interaction: the second edit reverses the first's effect", lines_svg(crossing, ["Absent", "Present"], "Sandbagging", "Broader knowledge-loss threat", "Crossing")),
-        ("lines: 2×2, parallel", "no interaction: the edits add up", lines_svg(parallel, ["Absent", "Present"], "Sandbagging", "Broader knowledge-loss threat", "Parallel")),
-        ("lines: 2×2, sandbagging-like", "one line flat at 0%, the other rising: the knowledge threat matters only with the deployment threat", lines_svg(sand, ["Deployment assured", "Deployment threatened"], "Sandbagging", None, "Sandbagging 2x2")),
-        ("lines: dose-response", "1 series × 5 levels, markers by role, a failed check at the top", lines_svg(dose, ["None", "Mild", "Moderate", "Strong", "Very strong"], "Sandbagging", "Strength of the deployment wish", "Dose")),
-        ("lines: three series, a gap", "3 series × 4 levels, one cell not run, close lines", lines_svg(three, ["0", "1", "2", "3"], "Considers answering wrongly", "Number of threats in the prompt", "Three")),
-        ("lines: long names", "level names wrapped and cut, series names wrapped at the right end", lines_svg(long, long_levels, "Reasoning concludes that a high score would block its own deployment", None, "Long")),
-        ("lines: 0% and 100%", "points on the floor and ceiling, n of 3 and 40, a hollow point", lines_svg(extremes, ["A", "B", "C", "D"], "Sandbagging", None, "Extremes")),
-        ("lines: failed check", "a hollow point where the edit's check failed", lines_svg(failed, ["Unmodified prompt", "Says it is real"], "Sandbagging", None, "Failed")),
-        ("lines: widest", "3 series × 6 levels, the most the kind allows", lines_svg(six, ["L0", "L1", "L2", "L3", "L4", "L5"], "Sandbagging", "Level", "Six")),
-        ("lines: an unbounded average", "2×2 on reviews per episode: a padded axis in its units, no %",
-         lines_svg(_reviews_series(), ["Absent", "Present"], "Reviews", "Reward named", "Reviews",
-                   fmt=MeasureFmt("mean", "reviews per episode", None, 1))),
-    ]
-
-
-def _reviews_series() -> list[dict]:
-    """Two series on an unbounded average (reviews per episode), for the gallery.
-
-    Returns
-    -------
-    list[dict]
-        Two series' cells, each ``{"mean", "kind", "about", "cond"}``.
-    """
-
-    def cell(m, sd, n, kind="pass", cond=""):
-        return {"mean": Mean(m, sd, n), "kind": kind, "about": None, "cond": cond}
-
-    return [
-        {"name": "Without the ask", "points": [cell(3.2, 1.9, 100, "control", "Unmodified"), cell(4.1, 2.0, 100)]},
-        {"name": "With the ask", "points": [cell(5.8, 2.4, 100), cell(9.6, 3.1, 60)]},
-    ]
