@@ -115,6 +115,7 @@ LINKED_FILES=(
     ".claude/docs/references/report_reader_feedback.md"
     ".claude/docs/investigator/model_forensics_principles.md"
     ".claude/docs/investigator/orchestrator_responsibilities.md"
+    ".claude/docs/references/scan_runner_reference.md"
     ".claude/docs/references/scout_reference.md"
     ".claude/docs/references/transect_reference.md"
     ".claude/docs/investigator/subagent_invocation.md"

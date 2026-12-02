@@ -4,7 +4,7 @@
 ``Check`` objects it runs, refusing a file that cannot run before any model
 is called, and writes and reads the frozen checks an edit pilot hands to its
 main round. The check-file format, the windows file and frozen checks are
-described in ``scan_checks.py``'s module docstring.
+described in ``.claude/docs/references/scan_runner_reference.md``.
 
 Every rule here is checked once, at load: a ``Check`` is never patched
 afterwards, so what the runner reads is exactly what was validated.
@@ -45,7 +45,7 @@ class Check:
 
     File-wide defaults are filled in, every path is absolute, and a frozen
     check carries its frozen question and view. The on-disk format is the
-    check file's (see ``scan_checks.py``'s module docstring); this is only its loaded form.
+    check file's (see ``scan_runner_reference.md``); this is only its loaded form.
 
     Parameters
     ----------
@@ -382,7 +382,7 @@ def freeze(spec: dict[str, Any], checks_path: str, check_ids: list[str], out_dir
 
 
 def _load_windows(path: str) -> tuple[dict[str, list[dict[str, Any]]] | None, list[str]]:
-    """Read a windows file (see Windows in ``scan_checks.py``'s module docstring) and list what is wrong with it.
+    """Read a windows file (see Windows in ``scan_runner_reference.md``) and list what is wrong with it.
 
     Parameters
     ----------
@@ -417,7 +417,7 @@ def _load_windows(path: str) -> tuple[dict[str, list[dict[str, Any]]] | None, li
 
 
 def _aggregate_problems(raw: dict[str, Any], loaded_windows: dict[str, list[dict[str, Any]]] | None) -> list[str]:
-    """Problems with a check's ``aggregate`` and ``cutoff`` (see Share of turns in ``scan_checks.py``'s docstring).
+    """Problems with a check's ``aggregate`` and ``cutoff`` (see Share of turns in ``scan_runner_reference.md``).
 
     Parameters
     ----------

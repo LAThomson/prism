@@ -330,6 +330,7 @@ def test_long_transcript_texts_the_orchestrator_mode_reads_stay_mode_neutral():
     texts = {
         "prompt section": LONG_TRANSCRIPTS_SECTION,
         "reference": (root / ".claude" / "docs" / "references" / "transect_reference.md").read_text(),
+        "scan runner reference": (root / ".claude" / "docs" / "references" / "scan_runner_reference.md").read_text(),
         "transect_tools": (root / "subagents" / "transcript_analyst" / "transect_tools.py").read_text(),
         "long_transcripts": (root / "subagents" / "transcript_analyst" / "long_transcripts.py").read_text(),
     }
@@ -354,6 +355,22 @@ def test_windowed_yes_no_scans_go_through_the_scan_runner():
     assert "runner_windows" in LONG_TRANSCRIPTS_SECTION
     # The base prompt no longer sends windowed scanners to hand-written scripts
     assert "windowed scanners over long episodes (§Long transcripts)" not in SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize("extra", [
+    {},
+    {"long_transcripts": "off"},
+    {"construal_checks": CHECKS, "pilot": True},
+    {"behaviour_spec": {"description": "b"}},
+])
+def test_every_analyst_is_pointed_at_the_scan_runner_reference(monkeypatch, extra):
+    # The prompt and contract keep only the runner's policy and point at the
+    # reference for its mechanics, so it must reach every Analyst
+    got = _build(monkeypatch, **BASE_REQUEST, **extra)
+    assert ".claude/docs/references/scan_runner_reference.md" in got["prompt"]
+    assert "scan_runner_reference.md" in got["system_prompt"]
+    manifest = (Path(__file__).resolve().parent.parent / "install_manifest.sh").read_text()
+    assert '".claude/docs/references/scan_runner_reference.md"' in manifest
 
 
 def test_auto_measures_tokens_to_read_not_cumulative_usage():

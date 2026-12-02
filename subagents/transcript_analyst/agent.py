@@ -523,9 +523,13 @@ async def run_transcript_analyst(cwd: str | None = None, **data: Any) -> str:
     # Absolute paths of the documents to read first. The forensic addendum is
     # named only in forensic mode, so an Orchestrator-mode analyst is never
     # pointed at it (the base contract deliberately carries no pointer either).
+    # The scan runner's reference goes to every Analyst, pilots included: the
+    # runner is the default for every yes/no scanner, and the prompt and
+    # contract keep only its policy, pointing here for the mechanics
     docs = [
         ".claude/docs/contracts/analyst_interface_contract.md",
         ".claude/docs/references/scout_reference.md",
+        ".claude/docs/references/scan_runner_reference.md",
     ]
     # A pilot is never pointed at the forensic addendum: it builds no grader
     forensic = bool(data.get("behaviour_spec")) and not pilot

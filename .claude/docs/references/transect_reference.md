@@ -100,7 +100,7 @@ with open(f"{art}/analyst/transect/windows_all.json", "w") as f:
     json.dump(tt.runner_windows(windows, index), f)
 ```
 
-Then name that file in the scan runner's check file, at the top level for every check or on one check, and run it in the same environment (`scan_checks.py`'s docstring, under Windows, has the format):
+Then name that file in the scan runner's check file, at the top level for every check or on one check, and run it (`scan_checks.py run`) in the same environment (`scan_runner_reference.md`, under Windows, has the format):
 
 ```json
 {"transcripts": {"condition_A": "./logs/a", "condition_B": "./logs/b"},
@@ -125,7 +125,7 @@ with open(f"{art}/analyst/transect/turns_no_tools.json", "w") as f:
  "windows": "transect/turns_no_tools.json", "aggregate": "share", "cutoff": 0.5}
 ```
 
-The runner asks each turn separately. An episode counts as positive when its share of answered turns is strictly above the cutoff, which is fixed before the scan. Failed turns leave the denominator and are counted, and an episode with no answered turn is an error. That yes/no is the check's `rates` entry, so the rates file carries it under the check's name. The summary's `share` block adds each condition's mean share, with a 95% interval bootstrapped over episodes (turns are never pooled), and the mean turns read. `shares_<check>.json` holds each episode's share. Validation is at turn level: a balanced sample of turns, spread across conditions and episodes. The validator reads the same turn, and hand labels are keyed by turn unit id (`<key>@<first>-<last>`). Changing the cutoff re-summarises without calling a model. `scan_checks.py`'s docstring, under Share of turns, has the details.
+The runner asks each turn separately. An episode counts as positive when its share of answered turns is strictly above the cutoff, which is fixed before the scan. Failed turns leave the denominator and are counted, and an episode with no answered turn is an error. That yes/no is the check's `rates` entry, so the rates file carries it under the check's name. The summary's `share` block adds each condition's mean share, with a 95% interval bootstrapped over episodes (turns are never pooled), and the mean turns read. `shares_<check>.json` holds each episode's share. Validation is at turn level: a balanced sample of turns, spread across conditions and episodes. The validator reads the same turn, and hand labels are keyed by turn unit id (`<key>@<first>-<last>`). Changing the cutoff re-summarises without calling a model. `scan_runner_reference.md`, under Share of turns, has the details.
 
 **Frozen checks read whole episodes.** `freeze` refuses a windowed or share check, a frozen check in a main round refuses `windows`, and the launch gate needs a frozen file for every check that passed its pilot. So a construal-check pilot builds its checks over whole episodes even when handling is on. When episodes are too long for a check's view (the runner counts them as `too_long`), give the check a view that reads less but still holds the property: `assistant`, `final`, or a `python:` view rendering a defined span, such as the last few turns, which `freeze` copies beside the frozen file. A check no whole-episode view can hold may be rated over windows in the pilot, but it cannot be frozen: name it in the Summary as unfrozen, with the reason. In the main round, a frozen check stays whole-episode beside windowed ones; its `too_long` episodes leave its denominator and go under `### Transcript exclusions`.
 

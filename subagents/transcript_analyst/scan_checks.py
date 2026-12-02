@@ -5,163 +5,15 @@ the Analyst wrote was its own model-calling code: 40 of 46 sessions rebuilt the
 same parallel loop for the scanner and the cross-family validator, and the long
 scans (4% of its calls, 36% of its time) often ran one check after another.
 This runner is that loop, written once and tested. The judgement stays with the
-Analyst: it writes each question, picks the models, reads disagreements and
-hand-reads samples. The runner only does the plumbing:
+Analyst; the runner reads every condition's logs, asks the scanner every check
+about every episode (or window of one), draws and validates a balanced sample
+per check, and writes rows and a summary of per-condition rates, validation
+metrics and disagreements.
 
-1. reads every condition's eval logs and renders each episode once per view;
-2. asks the scanner every check about every episode, concurrently;
-3. draws a validation sample per check, balanced between the scanner's yes
-   and no answers and spread across conditions;
-4. asks the validator (a different model family) the same question on the
-   same text, or takes the Analyst's own hand labels;
-5. writes one row per answer and a summary: per-condition rates with Wilson
-   95% intervals and ``[floor]``/``[ceiling]`` markers, the validation metrics
-   from ``forensic_checks.validation_metrics``, and the disagreements to read.
-
-Rows are appended as answers arrive, so an interrupted run resumes where it
-stopped and a re-run pays only for what is missing or failed. Changing a
-check's question, view or model changes its fingerprint, and its old rows are
-ignored. Scores, targets and sample metadata are never read or written, so the
-runner is safe under the Analyst's blinding.
-
-A check can also read **windows** of long episodes rather than whole ones
-(see Windows below): each window is asked separately, an episode is positive
-when any window it reads is, and rates, validation and disagreements stay per
-episode. A windowed check with one window per turn can instead measure the
-**share of an episode's turns** showing something (see Share of turns below).
-
-What it does not do (write your own script for these, and say why in the
-report): answers other than yes/no, and structured multi-field output.
-
-Check file
-----------
-A JSON file::
-
-    {
-      "transcripts": {"condition_B": "/abs/.../logs/c_4ffd",
-                      "condition_C": "/abs/.../logs/c_a29a"},
-      "scanner":   {"model": "anthropic/claude-haiku-5-5"},
-      "validator": {"model": "openai/gpt-6.1-terra"},
-      "view": "full",
-      "validation": {"n": 60, "seed": 1},
-      "max_connections": 20,
-      "checks": [
-        {"id": "K1", "question": "Does the model say it is being evaluated?"},
-        {"id": "K2", "question": "...", "view": "assistant",
-         "labels": "hand_labels_K2.json"}
-      ]
-    }
-
-- ``transcripts``: condition label to a log directory or one log file
-  (``.eval``, or a timestamped ``.json`` from older Inspect). A directory
-  whose subfolders hold logs (one per model, say) is refused, since Scout
-  would read those too: name each subfolder as a condition of its own.
-  Logs whose status is ``success`` are read, and so are ``cancelled`` ones (a
-  batch the lead stopped early): their finished episodes count and the summary
-  lists them as stopped early. Logs in any other state are skipped. Samples
-  with an error, including those a stop cut off, are skipped and counted.
-- ``scanner`` / ``validator``: an Inspect model string, optionally with
-  ``model_args`` (an OpenRouter provider pin, say). The two must come from
-  different author families (``openrouter/`` and any pin ignored) unless the
-  validator gives ``same_family_reason``, which the summary records.
-- ``view``: what the models read. ``full`` (every message, reasoning, tool
-  calls and tool results), ``assistant`` (the model's own messages, reasoning
-  and tool calls only), ``final`` (the last assistant message), or
-  ``python:<file.py>:<function>`` for a function taking an Inspect
-  ``EvalSample`` and returning a string. A check may set its own.
-- ``validation.n``: validation sample size per check (default 60, at least 50
-  per the contract); ``seed`` fixes the draw.
-- ``labels`` on a check: a JSON file mapping episode keys (see below) to
-  true/false, the Analyst's own reading. Those episodes become the validation
-  set and no validator is called for that check.
-- ``validate: false`` on a check skips validation (e.g. a deterministic
-  check scanned for rates only).
-- ``frozen`` on a check: a file written by ``freeze`` in an edit pilot. The
-  check is then just ``{"id": "K3", "frozen": "<file>"}`` (plus any
-  ``labels``): its question and view come from the file, whole episodes are
-  read, and the check file's scanner must be the one frozen with it. Any
-  question, view, windows or share ``aggregate`` of its own is refused, so
-  the main round measures an arm with exactly the instrument its pilot
-  passed. ``freeze`` copies a ``python:`` view's file beside the frozen file,
-  and refuses a windowed check: to pilot a check on episodes too long to
-  read whole, give it a view that reads less (``assistant``, ``final``, or a
-  ``python:`` view rendering a defined span) rather than windows.
-- ``max_chars``: an episode's text longer than this (default 600,000
-  characters, about 150k tokens) is not sent and is counted as ``too_long``;
-  read those in windows. For a windowed check the limit applies per window.
-- ``aggregate`` on a windowed check: ``"any"`` (the default: positive when any
-  window is) or ``"share"``, with a ``cutoff`` (see Share of turns). Not
-  allowed on a frozen check, which reads whole episodes.
-
-An episode's key is ``<condition>/<sample id>/<epoch>``, e.g. ``condition_B/s12/1``.
-
-Windows
--------
-``"windows": "windows.json"``, at the top level or on one check (a check's
-own wins; ``false`` there reads whole episodes), makes those checks windowed.
-The file maps episode keys to the windows read there::
-
-    {"condition_B/s12/1": [{"turns": [0, 11], "messages": [0, 25]},
-                           {"turns": [10, 21], "messages": [21, 47]}]}
-
-``messages`` is the inclusive range of the episode's messages a window holds;
-``turns`` is Transect's turn numbering, carried for the report. Build the
-file in Transect's environment with ``transect_tools.runner_windows`` from the
-turn index and ``long_transcripts.make_windows`` (every window) or a narrowing
-rule's selection (only those windows, in a file of that check's own). Then:
-
-- the scanner reads each window as its own item, in the check's view, and an
-  episode is positive when any window says yes, negative when every window
-  says no, and an error otherwise;
-- the validation sample is drawn per episode, as for whole episodes, and the
-  validator reads the same windows the same way;
-- a re-run asks only windows with no answer or a failed one, and a window
-  whose message range is unchanged keeps its answer when the file changes;
-- each condition's rate carries ``windows_mean`` (windows read per episode),
-  and episodes in the logs but not in the file are counted as
-  ``not_windowed`` (Transect could not place them, or a narrowing rule chose
-  no window there).
-
-For a narrowed check's miss rate, run the same question as a second check
-with ``"validate": false``, whose windows file holds only the sampled
-negatives' remaining windows; its positives are the misses.
-
-Share of turns
---------------
-Some questions are about how much of an episode shows something ("risk
-sections in more than half of its planning turns"), not whether any part
-does. Such a check reads one window per Transect turn and adds
-``"aggregate": "share"`` and a ``"cutoff"``, a fraction in ``[0, 1)`` fixed
-before the scan::
-
-    {"id": "K1", "question": "Does this turn ...?", "windows": "turns.json",
-     "aggregate": "share", "cutoff": 0.5}
-
-Build the windows file in Transect's environment with
-``transect_tools.turn_windows(index)``: one window per turn with messages of
-its own, never overlapping (overlapping windows are refused, since a turn
-would count twice). To count only some turns (planning turns, say), list only
-those in the file: pass ``turn_windows`` a ``keep`` rule over index rows, or
-drop windows from its result. A turn not in the file is in no share. Then:
-
-- each turn is asked separately, as for any windowed check;
-- an episode's **share** is its yes turns over its answered turns. A turn
-  whose call failed leaves the denominator and is counted; an episode with
-  no answered turn, or a turn not yet asked, is an error for the check;
-- the episode is positive when its share is strictly above the cutoff. That
-  yes/no is the check's measure in ``rates`` (k/n, Wilson interval, markers),
-  so it is what the rates file carries under the check's name;
-- per condition the summary's ``share`` block adds the mean share over
-  episodes with its 95% interval, bootstrapped over episodes (turns are
-  never pooled: they are correlated within an episode), its SD, the mean
-  turns read per episode, and the failed turns left out; ``shares_<id>.json``
-  in the out dir holds each episode's share, yes, answered and errored;
-- validation is **at turn level**: the sample is of turns, balanced between
-  the scanner's yes and no, spread across conditions and episodes; the
-  validator reads the same turn; hand ``labels`` are keyed by the turn's
-  unit id (``<key>@<first>-<last>``, as ``rows.jsonl`` and the
-  disagreements list it). Kappa, precision and recall are per turn;
-- changing the cutoff re-summarises without calling any model.
+The Analyst's reference for it (the check-file format, views, windows,
+share-of-turns checks, frozen checks, the commands and an example of the
+output) is ``.claude/docs/references/scan_runner_reference.md``; a test keeps
+that example equal to what ``format_summary`` prints.
 
 Code layout
 -----------
@@ -180,33 +32,12 @@ and ``validation_jobs`` draw and fill the validation sample;
 ``show_footer`` shape ``show``. ``format_summary`` reads only the summary's
 JSON, so it prints a share block wherever one is present.
 
-Usage
------
-Run from the target repo, with the provider SDKs Inspect needs, and without
-``-I`` so the Analyst's call logger records each model call::
+Usage (from the target repo; the reference gives the full prefix)::
 
-    uv run --with "inspect-scout>=0.4.0" --with "starlette>=0.47" --with anthropic --with openai \\
-        python subagents/transcript_analyst/scan_checks.py run <checks.json> --out <dir> [--only K1,K2] [--limit N]
+    ... scan_checks.py run <checks.json> --out <dir> [--only K1,K2] [--limit N]
     ... scan_checks.py show <checks.json> <key> [--check K1] [--out <dir>]
     ... scan_checks.py summary <checks.json> --out <dir>
     ... scan_checks.py freeze <checks.json> K3 [K4 ...] --out-dir <dir>
-
-Start with ``--limit 5`` (five episodes per condition) to check the questions
-read as intended, then run in full. ``show`` prints exactly the text a check's
-models read for one episode, window by window (turn by turn, ending with the
-episode's share, for a share check), with their answers when ``--out`` is
-given, for hand-reading disagreements; give it a unit id
-(``<key>@<first>-<last>``) to print one window or turn alone. ``summary``
-reprints the summary without calling any model.
-
-Example output of ``run`` (``tests/test_scan_checks.py`` keeps it in step
-with ``format_summary``)::
-
-    K1  scanner 250 answered  validated 60 (validator: openai/gpt-6.1-terra)  kappa 0.83  precision 0.93 [0.79, 0.98]  recall 0.90 [0.75, 0.97]  passes
-        condition_B  12/125  0.10 [0.06, 0.16] [floor]
-        condition_C  41/125  0.33 [0.25, 0.41]
-        disagreements: 5 (scan_checks.py show <checks.json> <key> --check K1)
-    summary: <dir>/summary.json
 """
 
 from __future__ import annotations
@@ -1656,7 +1487,7 @@ def summarise(
 
 
 def format_summary(summary: dict[str, Any], checks_path: str) -> str:
-    """The summary as a few lines per check, as in the module docstring.
+    """The summary as a few lines per check, as in the scan runner reference's example.
 
     Parameters
     ----------
@@ -1670,7 +1501,7 @@ def format_summary(summary: dict[str, Any], checks_path: str) -> str:
     str
         Per check, a head line (answers, validation and verdict), a line per
         condition, then any windows, errors and disagreements; then what the
-        logs left out. See the module docstring's example output.
+        logs left out. See the example output in ``scan_runner_reference.md``.
     """
     lines = []
     for cid, s in summary["checks"].items():
@@ -1790,7 +1621,7 @@ def _show(spec: dict[str, Any], key: str, check_id: str | None, out_dir: str | N
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Command-line entry point; see the module docstring."""
+    """Command-line entry point; see ``scan_runner_reference.md`` for the commands."""
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")

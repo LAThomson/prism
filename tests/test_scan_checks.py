@@ -117,8 +117,8 @@ def test_run_gives_rates_validation_and_the_disagreements(tmp_path, logs):
     assert "K1  scanner 60 answered  validated 50" in text and "disagreements: 2" in text
 
 
-def test_the_docstrings_example_output_is_what_format_summary_prints():
-    # The system prompt makes the module docstring the Analyst's reference, so
+def test_the_references_example_output_is_what_format_summary_prints():
+    # The Analyst reads the runner's mechanics in scan_runner_reference.md, so
     # its example must be real output: rebuild that summary and compare
     from subagents.transcript_analyst.forensic_checks import floor_ceiling_marker, validation_metrics, wilson_ci
 
@@ -131,8 +131,9 @@ def test_the_docstrings_example_output_is_what_format_summary_prints():
              for cond, k in (("condition_B", 12), ("condition_C", 41))}
     summary = {"checks": {"K1": {"rates": rates, "errors": {}, "validation": validation}}, "left_out": {}}
 
-    block = sc.__doc__.split("Example output of ``run``")[1].split("::\n\n", 1)[1]
-    example = [line[4:] for line in block.splitlines() if line.startswith("    ")]
+    ref = (Path(__file__).resolve().parent.parent / ".claude" / "docs" / "references" / "scan_runner_reference.md").read_text()
+    block = ref.split("Example output of `run`")[1].split("```\n", 1)[1].split("\n```", 1)[0]
+    example = block.splitlines()
     assert example[-1] == "summary: <dir>/summary.json"  # printed by main, not format_summary
     assert sc.format_summary(summary, "<checks.json>").splitlines() == example[:-1]
 
