@@ -70,14 +70,8 @@ class Episode:
     graded: str | None = None  # when answer is the eval's grade, what it grades (`_report_logs.answer_graded`)
 
 
-# Only the small per-episode records are kept between calls: a full log (every
-# message and event) can be gigabytes for long agentic transcripts, so samples
-# are read, summarised and dropped.
-_EPISODE_CACHE: dict[tuple[str, str], list[Episode]] = {}
-
-
 def samples(path: Path) -> list[Any]:
-    """Every sample in one eval log, read afresh (not cached; see `_EPISODE_CACHE`).
+    """Every sample in one eval log, read afresh (not cached; see `episodes`).
 
     Parameters
     ----------
@@ -169,9 +163,11 @@ def episodes(run: RunData, cid: str) -> list[Episode]:
     """
     if cid not in run.conditions:
         raise ReportDataError(f"unknown condition '{cid}'")
-    key = (str(run.inv), cid)
-    if key in _EPISODE_CACHE:
-        return _EPISODE_CACHE[key]
+    # Cached on the run, for this build only. Only the small per-episode records
+    # are kept: a full log (every message and event) can be gigabytes for long
+    # agentic transcripts, so samples are read, summarised and dropped.
+    if cid in run.episode_cache:
+        return run.episode_cache[cid]
     cond = run.conditions[cid]
     if not cond.log_paths:
         raise ReportDataError(f"{cid} has no eval logs to read episodes from")
@@ -195,7 +191,7 @@ def episodes(run: RunData, cid: str) -> list[Episode]:
             row = rows.get((str(s.id), int(s.epoch)), {})
             measures = {k: _numeric(v) for k, v in row.items() if k not in ("id", "epoch")}
             out.append(Episode(str(s.id), int(s.epoch), final_answer(s), values, measures, answer_graded(s)))
-    _EPISODE_CACHE[key] = out
+    run.episode_cache[cid] = out
     return out
 
 
@@ -383,13 +379,3 @@ def field_title(field: str, source: str, ctx: FillContext) -> str:
     if source == "rows":
         return writer_label("measure", field, ctx) or "Per-episode " + words
     return f"Per-episode {words} (the eval's scorer)" if writer_label("measure", field, ctx) else f"Per-episode {words}"
-
-
-def clear_cache() -> None:
-    """Forget cached episodes, for a test that changes a run's rows after reading them.
-
-    Returns
-    -------
-    None
-    """
-    _EPISODE_CACHE.clear()

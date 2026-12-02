@@ -359,6 +359,10 @@ class RunData:
     models: list[str] = field(default_factory=list)  # model slugs of a multi-model run's cells, in first-seen order; empty for one model
     run_type: str = "forensics"  # or "science-of-evals" (rounds in top-level iter_NN/ folders)
     measure_info: dict[str, MeasureInfo] = field(default_factory=dict)  # measure -> kind, unit, bounds; a measure missing here is a rate
+    # cid -> its episodes, filled by `_report_episodes.episodes` on first read. Kept on the
+    # run so it lasts one build and no longer (a long-lived hub rebuilds from fresh runs);
+    # left out of __init__ so a dataclasses.replace copy starts empty rather than sharing it
+    episode_cache: dict[str, list] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def info(self, measure: str) -> MeasureInfo:
         """The measure's kind and units.

@@ -4,7 +4,6 @@ import re
 
 from _report_blocks import fill
 from _report_data import Rate, load_run
-from _report_episodes import clear_cache
 from _report_fig_split import split_svg
 from report_fixture import make_investigation
 
@@ -62,9 +61,11 @@ def test_split_refuses_what_it_cannot_draw_well(tmp_path):
     assert any("no per-episode rows for 'nope' in c_bbbb" in e and "samples rows" in e for e in nope)
     assert any("both 'concealed'" in e for e in errors(_block(by="concealed")))
     assert any("1 to 12 conditions, not 0" in e or "missing attribute conds" in e for e in errors(_block(conds="")))
-    # A value other than 0/1 points the writer at the distribution figure.
+    # A value other than 0/1 points the writer at the distribution figure. A
+    # fresh build of the same folder reads its episodes afresh: the cache is the run's,
+    # so the episodes the build above read can't leak into it
+    run = load_run(run.inv, spend_json={"total_cost_usd": 1.0})
     run.samples["c_bbbb"][0]["conceal_among_readers"] = 2
-    clear_cache()  # episodes are cached per build
     many = errors(_block())
     assert any('a split needs yes/no per-episode values; "conceal_among_readers" takes 3 values in c_bbbb — use kind="dist"' in e for e in many)
 
