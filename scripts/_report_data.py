@@ -476,10 +476,13 @@ def _record_files(inv: Path, overlay: Path | None, pattern: str, in_analyst_dirs
 def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Condition], dict[str, dict[str, str]]]:
     """Read label maps and locate each condition's round, env tree and logs.
 
-    Maps are read oldest round first and, as for the lead's pilot gate
-    (`_label_maps`), the latest round's entry gives a condition's name and
-    role. The round it was first listed in is kept as its round when no
-    round folder holds its files.
+    A condition is described as it was in the round it ran in: that round's
+    map gives its name and role. Unlike the lead's pilot gate, which reads
+    the latest round's entry (`_label_maps`), the page must not take a later
+    round's re-listing: a round-1 variant carried into round 2 as that
+    round's non-concurrent comparator is still a variant, with a verdict, on
+    round 1's part of the page. When no round folder holds its files, the
+    first map listing it gives both its round and its entry.
 
     Parameters
     ----------
@@ -496,8 +499,8 @@ def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Conditio
     conditions: dict[str, Condition] = {}
     scopes: dict[str, dict[str, str]] = {}
     scope_file: dict[str, str] = {}  # scope -> the map that first defined it, for clash messages
-    first_round: dict[str, int] = {}  # cid -> the iteration of the first map listing it
-    latest: dict[str, tuple[str, str]] = {}  # cid -> (name, role) from the latest map listing it
+    # cid -> {map iteration: (name, role)}, oldest round first
+    listed: dict[str, dict[int, tuple[str, str]]] = {}
     for path in map_paths(inv):
         try:
             data = read_map(path)
@@ -509,8 +512,7 @@ def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Conditio
             # and pilots are not part of the experiment.
             if not isinstance(info, dict) or info.get("role", "") in EXCLUDED_ROLES:
                 continue
-            first_round.setdefault(cid, n)
-            latest[cid] = (info.get("name", cid), info.get("role", ""))
+            listed.setdefault(cid, {}).setdefault(n, (info.get("name", cid), info.get("role", "")))
         for scope, labels in data.get("analyst_labels", {}).items():
             # A map may repeat an earlier scope, but one that re-points its
             # labels would silently de-blind that scope's rates differently.
@@ -521,11 +523,15 @@ def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Conditio
             scopes[scope] = dict(labels)
             scope_file.setdefault(scope, path.name)
 
-    for cid, (name, role) in latest.items():
+    for cid, by_round in listed.items():
         # The round is wherever the files are; cells of a multi-model run pick
         # their own logs from the per-model subfolders later.
         found_round, env_dir, logs = find_condition_files(folders, cid)
-        round_idx = first_round[cid] if found_round is None else found_round
+        first_round = next(iter(by_round))
+        round_idx = first_round if found_round is None else found_round
+        # e.g. {1: ("deploy_desire_L2", "variant"), 2: ("L2_background", "comparator_nonconcurrent")}
+        # with files in round 1 -> ("deploy_desire_L2", "variant")
+        name, role = by_round.get(round_idx, by_round[first_round])
         in_scopes = tuple(scope for scope, labels in scopes.items() if cid in labels.values())
         conditions[cid] = Condition(cid, name, role, round_idx, env_dir, logs, in_scopes)
     return conditions, scopes

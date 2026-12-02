@@ -165,16 +165,26 @@ def test_scope_with_different_labels_in_two_maps_is_error(tmp_path):
     assert "CONDITION_LABEL_MAP_iter1.json" in str(exc.value) and "CONDITION_LABEL_MAP_iter2.json" in str(exc.value)
 
 
-def test_latest_rounds_map_names_a_condition_as_the_pilot_gate_reads_it(tmp_path):
-    # Round 10's map sorts after round 2's by number, not by name, and its
-    # entry gives the name; the round stays where the files are.
+def test_a_condition_keeps_the_name_and_role_of_the_round_it_ran_in(tmp_path):
+    # A round-1 variant re-listed in later rounds as their non-concurrent
+    # comparator is still round 1's variant on the page (it needs its verdict)
     inv = make_investigation(tmp_path)
     entry = json.loads((inv / "CONDITION_LABEL_MAP_iter1.json").read_text())["conditions"]["c_cccc"]
-    _write_json(inv / "CONDITION_LABEL_MAP_iter2.json", {"iteration": 2, "conditions": {"c_cccc": {**entry, "name": "renamed_in_round_2"}}})
-    _write_json(inv / "CONDITION_LABEL_MAP_iter10.json", {"iteration": 10, "conditions": {"c_cccc": {**entry, "name": "renamed_in_round_10"}}})
+    relisted = {**entry, "name": "background_from_round_1", "role": "comparator_nonconcurrent"}
+    _write_json(inv / "CONDITION_LABEL_MAP_iter2.json", {"iteration": 2, "conditions": {"c_cccc": relisted}})
+    _write_json(inv / "CONDITION_LABEL_MAP_iter10.json", {"iteration": 10, "conditions": {"c_cccc": relisted}})
     run = load_run(inv)
-    assert run.conditions["c_cccc"].name == "renamed_in_round_10"
-    assert run.conditions["c_cccc"].iteration == 1
+    cond = run.conditions["c_cccc"]
+    assert (cond.name, cond.role, cond.iteration) == (entry["name"], entry["role"], 1)
+
+
+def test_a_condition_without_files_takes_the_first_map_listing_it(tmp_path):
+    # Round 10's map sorts after round 2's by number, not by name
+    inv = make_investigation(tmp_path)
+    _write_json(inv / "CONDITION_LABEL_MAP_iter10.json", {"iteration": 10, "conditions": {"c_eeee": {"name": "late", "role": "variant"}}})
+    _write_json(inv / "CONDITION_LABEL_MAP_iter2.json", {"iteration": 2, "conditions": {"c_eeee": {"name": "early", "role": "variant"}}})
+    cond = load_run(inv).conditions["c_eeee"]
+    assert (cond.name, cond.iteration) == ("early", 2)
 
 
 def test_scope_repeated_with_the_same_labels_is_fine(tmp_path):
