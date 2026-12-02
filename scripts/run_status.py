@@ -76,6 +76,7 @@ to say which pipeline it is.
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -305,6 +306,11 @@ def detect_pipeline(inv: str, sections: list[dict[str, Any]], receipts: list[dic
     if roles & {"mapper", "designer", "critic"} or os.path.exists(os.path.join(inv, "CANDIDATES.md")) or os.path.isdir(os.path.join(inv, "iterations")):
         return "diagnose", True
     if "explorer" in roles or any(t.startswith("Hypothesis this iteration") for t in titles):
+        return "orchestrate", True
+    # Only the Orchestrator surveys headroom, into headroom/ (headroom_2/, ...) before its
+    # first iteration, when nothing else names its pipeline yet
+    surveyed = any(r.get("tag", "").startswith("headroom") for r in receipts) or glob.glob(os.path.join(inv, "headroom*", ""))
+    if surveyed or any(t.startswith("Headroom Survey") for t in titles):
         return "orchestrate", True
     # ---- Headings only the forensics log has ----
     if any(re.match(r"Phase [0-5]\b", t) for t in titles):

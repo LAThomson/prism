@@ -347,6 +347,27 @@ def test_an_empty_folder_takes_the_hint_and_claims_no_stage(tmp_path):
 # ---------------------------------------------------------------------------
 
 
+def test_an_orchestrate_run_mid_headroom_survey_is_read_as_orchestrate(tmp_path):
+    # The overnight battery: a run surveying models before its first iteration was read as
+    # model forensics at phase 0, because its log's "Phase 1 note" heading matched the
+    # forensics pattern and nothing yet named the Explorer
+    inv = tmp_path / "investigations" / "blackmail_current_models"
+    _write(inv / "INVESTIGATION-LOG.md",
+           "# Investigation Log: Blackmail\n\n## Phase 1 note (user away)\n- x\n\n## Agreed Scope\n- y\n")
+    _receipt(inv, "headroom/artefacts", "executor", "headroom", 1, "running", alive=True)
+    s = _status(inv, tmp_path)
+    assert s["pipeline"]["name"] == "orchestrate"
+    assert s["current"]["phase"] == "1"
+
+
+def test_a_headroom_folder_alone_marks_an_orchestrate_run(tmp_path):
+    # Only the Orchestrator surveys headroom, into investigations/<name>/headroom/
+    inv = tmp_path / "investigations" / "survey_first"
+    _write(inv / "INVESTIGATION-LOG.md", "# Investigation Log\n\n## Agreed Scope\n- x\n\n## Headroom Survey\n- table\n")
+    (inv / "headroom" / "logs").mkdir(parents=True)
+    assert _status(inv, tmp_path)["pipeline"]["name"] == "orchestrate"
+
+
 def test_orchestrate_lead_between_helpers(orchestrate, tmp_path):
     s = _status(orchestrate, tmp_path)
     assert s["pipeline"]["name"] == "orchestrate"
