@@ -161,3 +161,36 @@ def test_each_log_is_read_once_per_run(tmp_path, monkeypatch):
     reads.clear()
     get_sample(load_run(inv), "c_cccc/episode/2")
     assert reads
+
+
+def test_log_cache_drops_the_least_recently_used_log_past_its_budget(tmp_path, monkeypatch):
+    # Loaded logs take ~20x their file size, so full logs are kept only up to
+    # a budget in file bytes; a dropped log is read again when asked for.
+    import inspect_ai.log
+
+    from _report_log_cache import EvalLogs
+
+    run = load_run(make_investigation(tmp_path))
+    a, b, c = (run.conditions[cid].log_paths[0] for cid in sorted(run.conditions)[:3])
+    reads = []
+    real = inspect_ai.log.read_eval_log
+    monkeypatch.setattr(inspect_ai.log, "read_eval_log", lambda p, **kw: reads.append(p) or real(p, **kw))
+
+    # Room for two of the three logs
+    logs = EvalLogs(max_bytes=a.stat().st_size + max(b.stat().st_size, c.stat().st_size))
+    logs.full(a)
+    logs.full(b)
+    logs.full(a)  # a is now the most recently used, so b goes first
+    logs.full(c)
+    assert len(reads) == 3
+    logs.full(a)
+    assert len(reads) == 3  # a was kept
+    logs.full(b)
+    assert len(reads) == 4  # b was dropped and is read again
+
+    # A log larger than the whole budget is still kept until the next read
+    tiny = EvalLogs(max_bytes=1)
+    reads.clear()
+    tiny.full(a)
+    tiny.full(a)
+    assert len(reads) == 1
