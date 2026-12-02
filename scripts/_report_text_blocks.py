@@ -13,8 +13,6 @@ import textwrap
 from datetime import datetime
 from pathlib import Path
 
-from inspect_ai.log import read_eval_log
-
 from _report_block_kit import (
     Block,
     FillContext,
@@ -360,13 +358,14 @@ def log_headers(run: RunData) -> list:
     Returns
     -------
     list
-        ``EvalLog`` headers; unreadable logs are skipped.
+        ``EvalLog`` headers (a log the run's cache already holds in full
+        serves as its own header); unreadable logs are skipped.
     """
     headers = []
     for cond in run.conditions.values():
         for path in cond.log_paths:
             try:
-                headers.append(read_eval_log(str(path), header_only=True))
+                headers.append(run.logs.header(path))
             except Exception:  # noqa: BLE001 - a facts line should survive one bad log
                 continue
     return headers

@@ -13,9 +13,10 @@ ended (``breakdown``), or how two measures co-occur within episodes
   measure's value per episode as the Transcript Analyst scored it.
 
 Each condition's episode records are kept in memory once made (keyed by run
-folder and condition), so every figure on a page after the first reuses them;
-the logs themselves are not cached, and the builder's other readers (the
-digest's sample list, transcript excerpts) read them again.
+folder and condition), so every figure on a page after the first reuses them.
+The logs are read through the run's log cache (``RunData.logs``), which the
+builder's other readers (the digest's sample list, transcript excerpts) share,
+so each is read from disk once per build.
 """
 
 from __future__ import annotations
@@ -24,8 +25,6 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-
-from inspect_ai.log import read_eval_log
 
 from _report_block_kit import FillContext, writer_label
 from _report_data import ReportDataError, RunData
@@ -70,11 +69,13 @@ class Episode:
     graded: str | None = None  # when answer is the eval's grade, what it grades (`_report_logs.answer_graded`)
 
 
-def samples(path: Path) -> list[Any]:
-    """Every sample in one eval log, read afresh (not cached; see `episodes`).
+def samples(run: RunData, path: Path) -> list[Any]:
+    """Every sample in one eval log, through the run's log cache.
 
     Parameters
     ----------
+    run : RunData
+        The run whose log cache (``RunData.logs``) reads the log.
     path : Path
         An ``.eval`` log.
 
@@ -83,7 +84,7 @@ def samples(path: Path) -> list[Any]:
     list
         Its ``EvalSample`` objects, in log order (empty for a log without samples).
     """
-    return list(read_eval_log(str(path)).samples or [])
+    return list(run.logs.full(path).samples or [])
 
 
 def _numeric(v: Any) -> float | None:
@@ -175,7 +176,7 @@ def episodes(run: RunData, cid: str) -> list[Episode]:
     rows = {(str(r.get("id")), int(r.get("epoch") or 1)): r for r in run.samples.get(cid, [])}
     out = []
     for path in cond.log_paths:
-        for s in samples(path):
+        for s in samples(run, path):
             if not s.scores:
                 continue
             values = _score_fields(s.scores)

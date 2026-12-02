@@ -307,6 +307,7 @@ def dump_log(
     with_scores: bool,
     sample_id: str | None = None,
     epoch: int | None = None,
+    log: Any = None,
 ) -> int:
     """Dump every (selected) sample of one log to its own text file.
 
@@ -324,6 +325,9 @@ def dump_log(
         If given, only samples whose id (as a string) matches are dumped.
     epoch : int | None
         If given, only samples of this epoch are dumped.
+    log : EvalLog | None
+        ``log_path`` already read in full (the report builder's log cache),
+        so it is not read again; None reads it.
 
     Returns
     -------
@@ -331,7 +335,8 @@ def dump_log(
         The number of sample files written. A log with no samples (e.g.
         status `error` before any completed) yields an empty directory and 0.
     """
-    log = read_eval_log(str(log_path))
+    if log is None:
+        log = read_eval_log(str(log_path))
     log_dir.mkdir(parents=True, exist_ok=True)
 
     written = 0

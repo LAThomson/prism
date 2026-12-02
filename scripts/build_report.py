@@ -445,11 +445,13 @@ def _over_after_opening(warnings: list[PageWarning]) -> list[PageWarning]:
 # --- the digest ----------------------------------------------------------------
 
 
-def _samples_of(log_paths: list[Path]) -> tuple[list[str], list[int], dict[str, list[int]] | None]:
+def _samples_of(run: RunData, log_paths: list[Path]) -> tuple[list[str], list[int], dict[str, list[int]] | None]:
     """Sample ids and epochs in a condition's logs.
 
     Parameters
     ----------
+    run : RunData
+        The run, whose log cache reads the logs.
     log_paths : list[Path]
         The condition's ``.eval`` files.
 
@@ -462,8 +464,7 @@ def _samples_of(log_paths: list[Path]) -> tuple[list[str], list[int], dict[str, 
     """
     by_id: dict[str, set[int]] = {}
     for path in log_paths:
-        # Read with the episode loader's reader, which keeps no sample in memory.
-        for s in _episode_samples(path):
+        for s in _episode_samples(run, path):
             by_id.setdefault(str(s.id), set()).add(int(s.epoch))
     epochs = sorted(set().union(*by_id.values())) if by_id else []
     uneven = len({frozenset(e) for e in by_id.values()}) > 1
@@ -586,7 +587,7 @@ def make_digest(run: RunData, transcripts: Path) -> dict:
     for cid, cond in run.conditions.items():
         rates = {m: _digest_value(run, m, r) for m, by_cid in run.rates.items() if (r := by_cid.get(cid)) is not None}
         v = run.verdicts.get(cid)
-        ids, epochs, uneven = _samples_of(cond.log_paths)
+        ids, epochs, uneven = _samples_of(run, cond.log_paths)
         entry = {
             "cid": cid,
             "name": cond.name,

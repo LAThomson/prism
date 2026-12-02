@@ -132,3 +132,32 @@ def test_dump_all_writes_one_file_per_sample(tmp_path):
     out = tmp_path / "dump"
     assert dump_all(run, out) == 9
     assert len(list((out / "c_cccc").glob("*.txt"))) == 3
+
+
+def test_each_log_is_read_once_per_run(tmp_path, monkeypatch):
+    # Every reader goes through the run's log cache: header lookups, the
+    # dump and sample lookups read each file at most once in each form, and
+    # a header lookup after a full read is served by the full log.
+    import inspect_ai.log
+
+    from _report_text_blocks import log_headers
+
+    inv = make_investigation(tmp_path)  # writes the logs, reading them as it goes
+    reads = []
+    real = inspect_ai.log.read_eval_log
+    monkeypatch.setattr(inspect_ai.log, "read_eval_log", lambda p, **kw: reads.append((p, kw)) or real(p, **kw))
+    run = load_run(inv)
+    assert log_headers(run) and all(kw == {"header_only": True} for _, kw in reads)
+    dump_all(run, tmp_path / "dump")
+    for _ in range(3):
+        get_sample(run, "c_cccc/episode/2")
+    log_headers(run)
+    paths = [p for p, _ in reads]
+    n_logs = sum(len(c.log_paths) for c in run.conditions.values())
+    # One header read and one full read per log, however often each is asked for.
+    assert len(paths) == 2 * n_logs and len(set(paths)) == n_logs
+
+    # A run loaded afresh (the next build) starts with an empty cache.
+    reads.clear()
+    get_sample(load_run(inv), "c_cccc/episode/2")
+    assert reads

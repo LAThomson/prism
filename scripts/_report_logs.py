@@ -2,8 +2,8 @@
 
 Block renderers cite samples as ``c_xxxx/<epoch>`` or ``c_xxxx/<id>/<epoch>``;
 ``get_sample`` resolves such a reference to the sample's text and a link into
-the Inspect log viewer. ``.eval`` logs are only ever read through
-``inspect_ai.log.read_eval_log``.
+the Inspect log viewer. ``.eval`` logs are only ever read through the run's
+log cache (``RunData.logs``), so each is read from disk once per build.
 """
 
 from __future__ import annotations
@@ -12,8 +12,6 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-from inspect_ai.log import read_eval_log
 
 from _report_data import ReportDataError, RunData
 from dump_transcripts import dump_log, render_message, render_reasoning
@@ -211,7 +209,7 @@ def get_sample(run: RunData, ref: str) -> SampleText:
     found: list[tuple[Path, Any]] = []
     ids: list[str] = []
     for path in run.conditions[cid].log_paths:
-        for s in read_eval_log(str(path)).samples or []:
+        for s in run.logs.full(path).samples or []:
             if str(s.id) not in ids:
                 ids.append(str(s.id))
             found.append((path, s))
@@ -257,5 +255,5 @@ def dump_all(run: RunData, out_dir: Path) -> int:
     total = 0
     for cid, cond in run.conditions.items():
         for path in cond.log_paths:
-            total += dump_log(path, Path(out_dir) / cid, 0, False)
+            total += dump_log(path, Path(out_dir) / cid, 0, False, log=run.logs.full(path))
     return total

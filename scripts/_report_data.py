@@ -24,6 +24,10 @@ model, ``<cid>@<model>`` (``CELL_SEP``), each with its own rates, control and
 noise band. A run from before these records existed loads with
 ``has_records=False``, and the builder refuses it: a page's figures come only
 from the records.
+
+Loading reads no eval log. Each ``RunData`` carries an empty log cache
+(``RunData.logs``, ``_report_log_cache.EvalLogs``) through which the later
+stages read the logs, each at most once for as long as the run is in use.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ from pathlib import Path
 from typing import Literal
 
 import noise_band
+from _report_log_cache import EvalLogs
 from _label_maps import LabelMapError, find_condition_files, map_paths, read_map, round_index
 
 # z for a two-sided 95% interval.
@@ -363,6 +368,9 @@ class RunData:
     # run so it lasts one build and no longer (a long-lived hub rebuilds from fresh runs);
     # left out of __init__ so a dataclasses.replace copy starts empty rather than sharing it
     episode_cache: dict[str, list] = field(default_factory=dict, init=False, repr=False, compare=False)
+    # The run's eval logs, read at most once each while this run is in use (one
+    # build); every report module reads logs through it, never from disk itself.
+    logs: EvalLogs = field(default_factory=EvalLogs, repr=False, compare=False)
 
     def info(self, measure: str) -> MeasureInfo:
         """The measure's kind and units.
