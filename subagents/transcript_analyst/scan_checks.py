@@ -1269,9 +1269,10 @@ def run(
     episodes, left_out = load_episodes(spec, limit)
     progress(f"{len(episodes)} episodes across {len(spec['transcripts'])} conditions; {len(checks)} checks")
 
-    # Episodes a windowed check's file leaves out: counted per condition, never asked
+    # Episodes a windowed check's file leaves out: counted per condition, never asked.
+    # Counted for every check, not just `only`'s: the summary reports them all
     left_out["not_windowed"] = {}
-    for c in checks:
+    for c in spec["checks"]:
         if c.windowed:
             missing: dict[str, int] = defaultdict(int)
             for e in episodes:

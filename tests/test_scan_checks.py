@@ -269,6 +269,18 @@ def test_a_check_reads_only_the_windows_its_own_file_names(tmp_path, logs):
     assert summary["checks"]["K1"]["rates"]["cond_b"]["k"] == 18 and "windows_mean" not in summary["checks"]["K1"]["rates"]["cond_b"]
 
 
+def test_a_windowed_check_left_out_of_only_keeps_its_not_windowed_count(tmp_path, logs):
+    # The summary covers every check, so a run limited to K1 still counts N1's left-out episodes
+    narrowed = _windows(tmp_path, ranges=((1, 1),), drop=["cond_a/a0/1"], name="narrowed.json")
+    checks = [{"id": "K1", "question": "Marked?"}, {"id": "N1", "question": "Marked?", "windows": narrowed}]
+    spec, path = _spec(tmp_path, logs, checks)
+    out = str(tmp_path / "out")
+    sc.run(spec, out, validate=False, model_factory=_factory(FakeModel(), FakeModel()), progress=_quiet)
+    summary = sc.run(spec, out, only=["K1"], validate=False, model_factory=_factory(FakeModel(), FakeModel()), progress=_quiet)
+    assert summary["checks"]["N1"]["not_windowed"] == {"cond_a": 1}
+    assert "not in the windows file: {'cond_a': 1}" in sc.format_summary(summary, path)
+
+
 def test_a_rerun_of_a_windowed_check_retries_only_the_failed_window(tmp_path, logs):
     spec, _ = _spec(tmp_path, logs, windows=_windows(tmp_path))
     out = str(tmp_path / "out")
