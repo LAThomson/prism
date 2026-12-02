@@ -41,7 +41,9 @@ Everything the build produces is kept under ``<inv>/artefacts/report/``:
 ``digest.json``, ``transcripts/``, ``page_source_<n>.html`` (one per Writer
 reply, then one after the line edit), ``reader_notes.md``, ``draft.html`` (the
 page the reader saw), ``opening.md`` (what the line editor saw), the
-sub-agents' own outputs, and ``build_log.json`` (each pass's errors and
+sub-agents' own outputs, ``report_facts.json`` (the page's title, model,
+dates, cost and start, which the report hub lists it by; written with each
+``REPORT.html``) and ``build_log.json`` (each pass's errors and
 warnings), written on success and on failure. A ``--source``
 refill writes ``build_log_source.json`` instead, leaving the full build's log
 as it was.
@@ -87,7 +89,7 @@ from _report_data import ReportDataError, RunData, load_run, round_folders  # no
 from _report_digest import make_digest  # noqa: E402
 from _report_line_edit import apply_edits, opening_view, parse_edits, same_warnings  # noqa: E402
 from _report_logs import dump_all  # noqa: E402
-from _report_page import OPENING, assemble, plain_text  # noqa: E402
+from _report_page import FACTS_PATH, OPENING, assemble, page_facts_from_html, plain_text  # noqa: E402
 from _report_views import page_text, setting_view  # noqa: E402
 
 # Resolved through the real path so a symlinked scripts/ (a live install) and a
@@ -736,7 +738,7 @@ class _Build:
 
 
 def _write_page(inv: Path, body: str, run: RunData) -> Path:
-    """Wrap a filled body in the page shell and save it as ``REPORT.html``.
+    """Wrap a filled body in the page shell and save it as ``REPORT.html``, with its facts.
 
     Parameters
     ----------
@@ -750,13 +752,18 @@ def _write_page(inv: Path, body: str, run: RunData) -> Path:
     Returns
     -------
     Path
-        ``<inv>/REPORT.html``.
+        ``<inv>/REPORT.html``. The page's facts for the report hub's list
+        (``_report_page.page_facts_from_html``) go to ``FACTS_PATH``.
     """
     page = inv / "REPORT.html"
+    text = assemble(body, run, _page_title(body, inv))
     # Written whole then renamed, so a crash never leaves half a page behind.
     tmp = page.with_name(".REPORT.html.tmp")
-    tmp.write_text(assemble(body, run, _page_title(body, inv)), encoding="utf-8")
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, page)
+    # After the page, so the facts are never older than it: the hub ignores a
+    # facts file older than its page (one left by an earlier build).
+    _write_json(inv / FACTS_PATH, page_facts_from_html(text))
     return page
 
 

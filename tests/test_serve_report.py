@@ -232,6 +232,29 @@ def test_index_orders_runs_by_when_they_started_not_when_their_page_was_built(tm
     assert "most recent run first" in index
 
 
+def test_index_reads_the_facts_file_the_build_wrote_and_the_page_only_without_one(tmp_path):
+    """The build's facts file wins; a page with none, or a newer page than its facts, is read itself."""
+    inv = _inv(tmp_path, title="From the page")
+    page, facts_file = inv / "REPORT.html", inv / "artefacts" / "report" / "report_facts.json"
+    from_page = serve_report.page_facts(page)
+    assert from_page == {"title": "From the page", "model": "m/x", "dates": "27–28 Oct 2026", "cost": "$9.50", "start": ""}
+
+    # Written after the page, as the build writes it: read instead of the page.
+    facts = {"title": "From the file", "model": "m/y", "dates": "1 Nov 2026", "cost": "$1.00",
+             "start": "2026-11-01T09:00:00+00:00"}  # fmt: skip
+    facts_file.write_text(json.dumps(facts))
+    os.utime(page, (1_000_000_000, 1_000_000_000))
+    assert serve_report.page_facts(page) == facts
+    assert ">From the file</a>" in serve_report._index_html({inv.name: str(inv)})
+
+    # A facts file older than its page was left by an earlier build: the page is read.
+    os.utime(facts_file, (900_000_000, 900_000_000))
+    assert serve_report.page_facts(page) == from_page
+    # So is a damaged one.
+    facts_file.write_text("{not json")
+    assert serve_report.page_facts(page) == from_page
+
+
 def test_report_page_links_back_to_the_hub_only_when_the_hub_serves_it():
     """The page's back link starts hidden; only the hub, serving the page, shows it.
 

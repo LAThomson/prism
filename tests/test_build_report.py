@@ -545,6 +545,21 @@ def test_source_build_writes_page_without_subagents(tmp_path):
     assert json.loads((report / "build_log.json").read_text()) == {"from": "the full build"}
 
 
+def test_build_writes_the_facts_the_hub_lists_beside_the_page(tmp_path):
+    import serve_report
+    from _report_page import page_facts_from_html
+
+    inv = make_investigation(tmp_path)
+    source = tmp_path / "page.html"
+    source.write_text(CLEAN_PAGE + "<run-facts/>\n")
+    page = build(inv, source=source, launcher=None)
+    facts = json.loads((inv / "artefacts" / "report" / "report_facts.json").read_text())
+    assert facts == page_facts_from_html(page.read_text())
+    assert facts["title"] == "Why the model conceals the edit" and facts["model"] and facts["start"]
+    # The hub reads the file, and finds there what it would read from the page.
+    assert serve_report.page_facts(page) == facts
+
+
 def test_cli_exit_codes(tmp_path, capsys):
     inv = make_investigation(tmp_path)
     good, bad = tmp_path / "good.html", tmp_path / "bad.html"

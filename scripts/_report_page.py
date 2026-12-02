@@ -6,10 +6,11 @@ title and the filled page body go. Nothing is loaded from outside except an
 optional font stylesheet, so the finished page is one offline file.
 
 Several scripts read parts of a page back: the checks (each part's length),
-the line edit (the opening's editable text), the builder (the title) and the
-report hub (the title, the run's kind). The patterns for those parts, the run
-kinds and ``plain_text`` live here, in a module that imports nothing else of
-the report's, so every one of them can share them.
+the line edit (the opening's editable text), the builder (the title, and the
+facts it records for the report hub in ``FACTS_PATH``) and the hub (the run's
+kind, and the facts of a page built before that file existed). The patterns
+for those parts, the run kinds and ``plain_text`` live here, in a module that
+imports nothing else of the report's, so every one of them can share them.
 """
 
 from __future__ import annotations
@@ -75,6 +76,53 @@ def plain_text(fragment: str) -> str:
         hides&nbsp;the edit"``.
     """
     return " ".join(html.unescape(re.sub(r"<[^>]+>", "", fragment)).split())
+
+
+# --- the facts the report hub lists ---------------------------------------------------
+
+# Where the builder records a built page's facts, relative to the investigation
+# folder. Under the report's build folder, which every investigative sub-agent
+# is denied like the page itself (``subagents/runner.py``'s ``REPORT_FILES``):
+# the title states the run's finding.
+FACTS_PATH = "artefacts/report/report_facts.json"
+
+# The facts' patterns in an assembled page: the ``<title>``, then the run-facts
+# line's Model, Dates and cost items and the Dates item's exact start.
+_FACT_PATTERNS = {
+    "title": r"<title>(.*?)</title>",
+    "model": r"<b>Model</b>\s*(.*?)</span>",
+    "dates": r"<b>Dates</b>\s*(.*?)</span>",
+    "cost": r'class="cost-breakdown"><summary>(.*?)</summary>',
+    "start": r'<span data-start="([^"]*)"><b>Dates</b>',
+}
+
+
+def page_facts_from_html(page: str) -> dict[str, str]:
+    """Title, model, dates, cost and start, read from an assembled page.
+
+    The builder records these in ``FACTS_PATH`` as it writes the page, and
+    the report hub lists runs by them; the hub reads them from the page itself
+    only for a page built before that file existed.
+
+    Parameters
+    ----------
+    page : str
+        A whole assembled page (``REPORT.html``'s text).
+
+    Returns
+    -------
+    dict[str, str]
+        ``title``, ``model``, ``dates``, ``cost`` and ``start`` (the run's
+        first log's ISO timestamp), each as plain text and ``""`` when the
+        page lacks it (a page with no run-facts line has only a title), e.g.
+        ``{"title": "Why the model hides the edit", "model": "m/x", "dates":
+        "27–28 Oct 2026", "cost": "$9.50", "start": "2026-10-27T09:00:00+00:00"}``.
+    """
+    facts = {}
+    for key, pattern in _FACT_PATTERNS.items():
+        m = re.search(pattern, page, re.S)
+        facts[key] = plain_text(m.group(1)) if m else ""
+    return facts
 
 
 # --- the shell ----------------------------------------------------------------------

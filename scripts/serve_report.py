@@ -55,7 +55,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from _report_page import RUN_KINDS, plain_text
+from _report_page import FACTS_PATH, RUN_KINDS, page_facts_from_html
 from launch_subagent import _pid_alive, _pid_start_time
 
 HOST = "127.0.0.1"
@@ -189,10 +189,7 @@ def mirror_logs(inv: Path, slug: str) -> int:
 
 
 def page_facts(page: Path) -> dict[str, str]:
-    """Title, model, dates and cost, read from a built page.
-
-    The builder writes these into the page's ``<title>`` and its facts line, so
-    a page built before the hub existed is listed the same way.
+    """Title, model, dates and cost of a built page, from the facts file the build wrote.
 
     Parameters
     ----------
@@ -206,20 +203,20 @@ def page_facts(page: Path) -> dict[str, str]:
         first log's ISO timestamp, written by pages built since it was added)
         (each ``""`` when absent).
     """
-    text = page.read_text(encoding="utf-8", errors="replace")
-
-    def first(pattern: str) -> str:
-        """The plain text of the pattern's first match (group 1), or ``""``."""
-        m = re.search(pattern, text, re.S)
-        return plain_text(m.group(1)) if m else ""
-
-    return {
-        "title": first(r"<title>(.*?)</title>"),
-        "model": first(r"<b>Model</b>\s*(.*?)</span>"),
-        "dates": first(r"<b>Dates</b>\s*(.*?)</span>"),
-        "cost": first(r'class="cost-breakdown"><summary>(.*?)</summary>'),
-        "start": first(r'<span data-start="([^"]*)"><b>Dates</b>'),
-    }
+    facts_file = page.parent / FACTS_PATH
+    try:
+        # The build writes the facts just after the page, so a facts file
+        # older than the page belongs to an earlier build (the page was then
+        # rebuilt by a scaffold from before the file existed) and is not used.
+        if facts_file.stat().st_mtime >= page.stat().st_mtime:
+            facts = json.loads(facts_file.read_text(encoding="utf-8"))
+            if isinstance(facts, dict):
+                return {k: str(facts.get(k) or "") for k in ("title", "model", "dates", "cost", "start")}
+    except (OSError, ValueError):
+        pass  # no facts file (or a damaged one): read the page instead
+    # Fallback for a page built before the facts file existed: the same facts,
+    # read from the page's <title> and its run-facts line.
+    return page_facts_from_html(page.read_text(encoding="utf-8", errors="replace"))
 
 
 def run_started(facts: dict[str, str]) -> float | None:
