@@ -15,8 +15,8 @@ from __future__ import annotations
 
 from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, ROLES, Key, Linear, cut, esc, figure, hit, hlines, hwhisker, label, legend, marker, nice_ticks,
-    num, panel, role_key, text_w, tipped, vlines, vwhisker, wrap, x_tick, y_tick,
+    FIG_W, Key, Linear, cut, esc, figure, hit, hlines, hwhisker, label, legend, marker, nice_ticks,
+    num, panel, role_key, role_keys, text_w, tipped, vlines, vwhisker, wrap, x_tick, y_tick,
 )  # fmt: skip
 from _report_stats import RATE_FMT, cell_value
 
@@ -609,8 +609,7 @@ def scatter_svg(points: list[dict], xm: dict, ym: dict, diagonal: bool, title: s
         raise ReportDataError(f"no episodes scored on one of the measures for {', '.join(empty)}")
 
     # --- the right-hand column: legend keys, then the numbered key if needed
-    kinds = [k for k in ROLES if any(p["kind"] == k for p in points)]
-    keys = [role_key(k) for k in kinds] + [role_key("interval", fmt=RATE_FMT)]
+    keys = role_keys(p["kind"] for p in points) + [role_key("interval", fmt=RATE_FMT)]
     diag_key = ("Same rate on both", "Dashed line: where the two rates are equal")
     key_ws = [18 + text_w(k.text, 11.5) for k in keys] + ([18 + text_w(diag_key[0], 11.5)] if diagonal else [])
     col_w = max(_COL_MIN, max(key_ws))

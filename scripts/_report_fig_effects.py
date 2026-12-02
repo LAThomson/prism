@@ -21,8 +21,8 @@ from __future__ import annotations
 
 from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, ROLES, Key, Linear, axlab, band_rect, cut, figure, hit, hwhisker, label, legend, marker,
-    nice_ticks, num, panel, role_key, signed, text_w, tick_text, tipped, value_label, vlines, x_axis, zebra,
+    FIG_W, LEGEND_ROW, Key, Linear, axlab, band_rect, cut, figure, hit, hwhisker, label, legend, marker,
+    nice_ticks, num, panel, role_key, role_keys, signed, text_w, tick_text, tipped, value_label, vlines, x_axis, zebra,
 )  # fmt: skip
 from _report_stats import RATE_FMT, MeasureFmt, cell_value, measure_fmt, value_diff
 
@@ -263,7 +263,7 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
     sc = Linear(ticks[0], ticks[-1], x0 + 8, x1 - 8)
 
     # --- legend: the roles drawn, "+" when any row is stacked, the band, the interval
-    keys = [role_key(k) for k in ROLES if any(r["kind"] == k for r in rows)]
+    keys = role_keys(r["kind"] for r in rows)
     if any(r["stacked"] for r in rows):
         keys.append(Key("plus", "Built on an earlier edit", "Rows marked + keep an earlier edit's changes, add their own, and are compared with that edit"))
     if noise is not None:

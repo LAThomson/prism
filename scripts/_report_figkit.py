@@ -25,7 +25,7 @@ from __future__ import annotations
 import html
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterable
 
 if TYPE_CHECKING:  # the stats module imports this one
     from _report_stats import MeasureFmt
@@ -736,6 +736,26 @@ def role_key(kind: str, noise: float | None = None, fmt: MeasureFmt | None = Non
     if kind == "interval":
         return Key("interval", "95% interval", fmt.interval_tip())
     return Key(kind, RC_LEGEND[kind], LEGEND_TIPS[kind])
+
+
+def role_keys(drawn: Iterable[str | None]) -> list[Key]:
+    """The legend entries for the condition roles a figure draws.
+
+    Parameters
+    ----------
+    drawn : iterable of str or None
+        The kind of every mark drawn, repeats allowed; None (a missing cell)
+        and kinds outside `ROLES` are ignored.
+
+    Returns
+    -------
+    list[Key]
+        One `role_key` per role drawn, in `ROLES` order, e.g. a figure with
+        two failed edits and a control gets the control's key, then the
+        failed check's.
+    """
+    present = set(drawn)
+    return [role_key(k) for k in ROLES if k in present]
 
 
 def legend_key(tip: str, inner: str) -> str:

@@ -6,7 +6,7 @@ import pytest
 
 from _report_blocks import fill
 from _report_data import Rate, load_run, noise_half_width
-from _report_figkit import cut, nice_ticks, signed, text_w, wrap
+from _report_figkit import cut, nice_ticks, role_keys, signed, text_w, wrap
 from _report_stats import diff_ci
 from report_fixture import make_investigation
 
@@ -22,6 +22,13 @@ def _run(tmp_path, **kw):
 
 
 # --- the kit ---------------------------------------------------------------------
+
+
+def test_role_keys_list_the_roles_drawn_once_each_in_role_order():
+    # Repeats, gaps (a lines figure's missing cell) and non-role kinds are dropped
+    keys = role_keys(["fail", None, "control", "fail", "base"])
+    assert [k.swatch for k in keys] == ["control", "fail"]
+    assert role_keys([]) == []
 
 
 def test_text_widths_follow_the_ui_font():

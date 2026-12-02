@@ -18,7 +18,7 @@ from _report_chart_blocks import chart_conds, chart_measure, figure_html, measur
 from _report_data import ReportDataError
 from _report_figkit import (
     FIG_W, LEGEND_ROW, Key, Linear, axlab, band_rect, cut, esc, few_ticks, figure, hit, hwhisker, label, legend,
-    marker, num, panel, role_key, text_w, tipped, value_label, vlines, wrap, x_ticks, zebra,
+    marker, num, panel, role_key, role_keys, text_w, tipped, value_label, vlines, wrap, x_ticks, zebra,
 )  # fmt: skip
 from _report_stats import RATE_FMT, cell_value, measure_fmt, value_diff
 
@@ -184,8 +184,7 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
         grid_sets.append([t for t in ticks if lo < t < hi])
 
     # --- legend: the roles drawn, the reference line and band, the interval
-    kinds = [k for k in ("control", "pass", "fail", "nocheck", "norecord") if any(r["kind"] == k for r in rows)]
-    keys = [role_key(k) for k in kinds]
+    keys = role_keys(r["kind"] for r in rows)
     # The reference is usually the one unmodified control, but a writer may
     # pick an edit that later edits build on, or one of several controls; the
     # legend and tips then name the reference itself.

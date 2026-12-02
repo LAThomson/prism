@@ -25,7 +25,7 @@ from _report_chart_blocks import chart_measure, figure_html, role_of, shown_name
 from _report_data import ReportDataError
 from _report_figkit import (
     FIG_W, LEGEND_ROW, LEGEND_TIPS, Key, Linear, cut, esc, figure, hit, label, legend, marker, nice_ticks, num,
-    panel, role_key, text_w, tipped, vwhisker, wrap, y_axis,
+    panel, role_key, role_keys, text_w, tipped, vwhisker, wrap, y_axis,
 )  # fmt: skip
 from _report_stats import RATE_FMT, MeasureFmt, cell_value, measure_fmt
 
@@ -352,8 +352,7 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
         if fails:
             keys.append(Key("open", "Check failed", LEGEND_TIPS["fail"]))
     else:
-        kinds = [k for k in ("control", "pass", "fail", "nocheck", "norecord") if any(p and p["kind"] == k for p in series[0]["points"])]
-        keys = [role_key(k) for k in kinds]
+        keys = role_keys(p["kind"] for p in series[0]["points"] if p)
     keys.append(role_key("interval", fmt=fmt))
 
     # --- the value axis: 0-100% for a rate, else covering every point and interval
