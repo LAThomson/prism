@@ -16,11 +16,16 @@ is that run's drift, and its count is binomial around that. Drift is drawn
 from a heavy-tailed (Student-t, 4 df) distribution with scale ``tau``, so one
 odd run is treated as rare-but-possible and down-weighted rather than allowed
 to stretch the band. ``tau`` gets a half-Cauchy prior with scale 0.1 on the
-log-odds scale: unmodified repeats from seven past Prism runs fitted sampling
-noise alone, with pooled drift at most about 0.27, and the heavy tail lets an
-environment that really drifts more override the prior once its own repeats
-show it. Everything is integrated on grids, so results are exact up to grid
-resolution and need only numpy.
+log-odds scale, and the heavy tail lets an environment that really drifts more
+override the prior once its own repeats show it. The scale comes from the
+unmodified repeats of past Prism runs: seven environments at first (28 Nov
+2026), refitted on 2 Dec with eight more. Every environment fits sampling
+noise alone; drift between rounds is about 0.06 log-odds at best fit and at
+most about 0.17 (about 4 points at a 50% rate), and within a round at most
+about 0.10. A half-Cauchy scale fitted across environments lands anywhere
+from 0.01 to 0.13, so 0.1 sits at the cautious end of what the data allow.
+Everything is integrated on grids, so results are exact up to grid resolution
+and need only numpy.
 
 What it reports
 ---------------
@@ -59,7 +64,9 @@ sampling noise from the run's own episode SD over root n (Student-t with
 n - 1 df, since that SD is itself estimated). Drift is measured in pooled
 episode SDs of the unmodified runs, with a half-Cauchy prior of scale 0.05
 SDs: by analogy with rates, where 0.1 log-odds is 3-5% of a yes/no episode's
-SD, since no past run had repeats of an average to fit it from. ``--bounds``
+SD. Repeats of an average are still too few to fit it from: at the 2 Dec
+refit one environment had them (three runs of a score), allowing anywhere
+from 0 to 0.7 SDs of drift. ``--bounds``
 gives a score's floor and ceiling (0 1 for a score out of one), which cut the
 long-run mean and clip the band. Results are in the measure's own units.
 
@@ -67,7 +74,7 @@ A simulation (scores with SD 0.05, 12 or 30 episodes, 1 or 3 repeats, 150
 trials per setting) checked it: with drift up to 0.15 SDs (three times the
 prior scale) it calls 0-6% of no-effect edits beyond noise. Drift of 0.3 SDs
 pushes that to 8-15%, and drift as large as a whole SD to 16-62%, so the
-prior should be refitted once runs have repeats of averages. A composite
+prior should be refitted once several runs have repeats of averages. A composite
 score (an average of many sub-tasks per episode) has a small episode SD, so
 it is the case most likely to drift by more SDs than the prior expects.
 
