@@ -1,6 +1,6 @@
 """Shared pieces of the report block renderers.
 
-Holds the ``Block`` and ``FillResult`` records, the per-fill context
+Holds the ``Block``, ``FillResult`` and ``PageWarning`` records, the per-fill context
 (``FillContext``), the argument and run-lookup helpers, the page's display
 names (``<labels>``), phrase highlighting, and the measure/noise lookups that
 every renderer module uses. This module imports no renderer module at load
@@ -39,13 +39,86 @@ class Block:
     line: int
 
 
+# The opening's parts whose length warnings go to the Line Editor; every other
+# part's go to the Writer's trim. Ids as in ``_report_page.OPENING``.
+OPENING_LENGTH_PARTS = frozenset({"title", "summary", "finding", "firmness"})
+
+
+@dataclass(frozen=True)
+class PageWarning:
+    """One warning from the builder's checks, routed by its kind, shown by its text.
+
+    The build sends each warning to the sub-agent that can act on it by
+    ``kind`` (and ``part``), never by matching its wording, so rewording a
+    warning cannot send it to the wrong sub-agent.
+
+    Parameters
+    ----------
+    kind : str
+        What the check found: ``"length"`` (a part over its word budget, or
+        too many evidence cards), ``"number"`` (a bare number matching
+        nothing in the run), ``"claim-ref"`` (a claim referred to by number)
+        or ``"answer"`` (prose stating a final answer the log contradicts).
+    text : str
+        The warning as the build log, the sub-agents and the CLI show it, e.g.
+        "length: the summary is 299 words; the worked example's is about 150
+        (at most 170)".
+    part : str or None
+        For a length warning, the part it is about: an opening part's id
+        (``OPENING_LENGTH_PARTS``), ``"card"``, ``"next-step"``,
+        ``"round-paragraph"`` or ``"card-count"``. None for other kinds.
+    """
+
+    kind: str
+    text: str
+    part: str | None = None
+
+    def __str__(self) -> str:
+        """The warning's text, so printing one shows what a reader sees.
+
+        Returns
+        -------
+        str
+            ``self.text``.
+        """
+        return self.text
+
+    @property
+    def opening_length(self) -> bool:
+        """Whether this is a length warning on the opening, the Line Editor's to fix.
+
+        Returns
+        -------
+        bool
+            True for a length warning on the title, summary, main finding or
+            its firmness line.
+        """
+        return self.kind == "length" and self.part in OPENING_LENGTH_PARTS
+
+
+def warning_texts(warnings: list[PageWarning]) -> list[str]:
+    """The warnings as text, for the build log and the sub-agents' requests.
+
+    Parameters
+    ----------
+    warnings : list[PageWarning]
+        A checked page's warnings.
+
+    Returns
+    -------
+    list[str]
+        Each warning's ``text``, in order.
+    """
+    return [w.text for w in warnings]
+
+
 @dataclass
 class FillResult:
     """The filled page and what went wrong while filling it."""
 
     html: str
     errors: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[PageWarning] = field(default_factory=list)
 
 
 # --- helpers shared by the renderers --------------------------------------

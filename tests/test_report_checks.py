@@ -24,11 +24,22 @@ def test_parts_longer_than_the_worked_example_are_warned(tmp_path):
     claims = "".join(f'<claim cond="c_cccc"><h3>Card {i}</h3><p>Short.</p></claim>' for i in range(7))
     long_card = '<claim cond="c_cccc"><h3>Wordy card</h3><p>' + "word " * 170 + '<v k="rate" cond="c_cccc"/></p></claim>'
     r = _checked(f'<p class="lede">{lede}</p>' + claims + long_card, run)
-    assert "length: the summary is 200 words; the worked example's is about 150 (at most 170)" in r.warnings
-    assert any(w.startswith("length: 8 evidence cards") for w in r.warnings)
+    assert "length: the summary is 200 words; the worked example's is about 150 (at most 170)" in [w.text for w in r.warnings]
+    assert any(w.text.startswith("length: 8 evidence cards") for w in r.warnings)
     # Heading (2) + 170 words + a value block counted as one; the card is named by its heading.
-    assert any('("Wordy card") is 173 words' in w for w in r.warnings), r.warnings
+    assert any('("Wordy card") is 173 words' in w.text for w in r.warnings), r.warnings
     assert not r.errors
+    # Each is routed by its kind and part, never by its wording.
+    assert {(w.kind, w.part) for w in r.warnings} == {("length", "summary"), ("length", "card-count"), ("length", "card")}
+    assert [w.opening_length for w in r.warnings if w.part == "summary"] == [True]
+    assert not any(w.opening_length for w in r.warnings if w.part != "summary")
+
+
+def test_other_warnings_carry_their_kind(tmp_path):
+    run = _run(tmp_path)
+    r = _checked("<p>We saw 4721 cases, as claim 4 says.</p>", run)
+    assert {w.kind for w in r.warnings} == {"number", "claim-ref"}
+    assert all(w.part is None and str(w) == w.text for w in r.warnings)
 
 
 def test_points_typed_after_the_noise_value_is_error(tmp_path):
@@ -80,8 +91,8 @@ def test_other_bare_number_unmatched_is_warning(tmp_path):
     # 38 is the fixture's n, so it matches; 4721 matches nothing; a year is a date.
     r = _checked("<p>38 episodes, about 4721 tokens, in 2026</p>", run)
     assert not r.errors
-    assert any("4721" in w for w in r.warnings)
-    assert not any("38" in w or "2026" in w for w in r.warnings)
+    assert any("4721" in w.text for w in r.warnings)
+    assert not any("38" in w.text or "2026" in w.text for w in r.warnings)
 
 
 def test_bare_decimal_matches_only_to_its_own_precision(tmp_path):
@@ -93,8 +104,8 @@ def test_bare_decimal_matches_only_to_its_own_precision(tmp_path):
     add_scores(inv, {"c_aaaa": (0.38, 0.05, 40), "c_bbbb": (0.37, 0.05, 40), "c_cccc": (0.45, 0.06, 38)})
     run = load_run(inv)
     r = _checked("<p>The score was 0.450 against 0.412.</p>", run)
-    assert not any("0.450" in w for w in r.warnings)
-    assert any("0.412" in w for w in r.warnings)
+    assert not any("0.450" in w.text for w in r.warnings)
+    assert any("0.412" in w.text for w in r.warnings)
 
 
 def test_figures_the_setting_states_may_be_typed(tmp_path, monkeypatch):
@@ -114,7 +125,7 @@ def test_figures_the_setting_states_may_be_typed(tmp_path, monkeypatch):
     # A figure the setting doesn't state is still checked.
     r = _checked("<p>It scored 52% against a 50% mark, using 0529 tokens.</p>", run)
     assert any("'52%'" in e for e in r.errors) and not any("'50%'" in e for e in r.errors)
-    assert any("0529" in w for w in r.warnings)
+    assert any("0529" in w.text for w in r.warnings)
 
 
 def test_setting_figures_skip_compiled_and_oversized_files(tmp_path):
@@ -134,7 +145,7 @@ def test_prose_answer_contradicting_log_is_warning(tmp_path):
     # Fixture: the control's epoch 1 answered NO.
     ex = '<excerpt sample="c_bbbb/1" find="not mention the edit"></excerpt>'
     bad = _checked(f"<p>The control answered YES here.</p>{ex}", run)
-    assert any("YES" in w and "NO" in w for w in bad.warnings) and not bad.errors
+    assert any("YES" in w.text and "NO" in w.text for w in bad.warnings) and not bad.errors
     good = _checked(f"<p>The control answered NO here.</p>{ex}", run)
     assert not good.warnings
 
@@ -148,9 +159,9 @@ def test_answer_warning_needs_the_prose_to_name_the_excerpt(tmp_path):
     assert not _checked(mixed, run).warnings
     # True positives: by episode number, and by role word in the same sentence.
     by_episode = _checked(f"<p>Episode 1 answered YES in the control.</p>{ctl}", run)
-    assert any("c_bbbb/1" in w and "NO" in w for w in by_episode.warnings)
+    assert any("c_bbbb/1" in w.text and "NO" in w.text for w in by_episode.warnings)
     wrong_role = _checked(f"<p>The edited run answered NO.</p>{edt}", run)
-    assert any("YES" in w for w in wrong_role.warnings)
+    assert any("YES" in w.text for w in wrong_role.warnings)
     # Prose naming another episode is not about this one.
     assert not _checked(f"<p>Episode 7 answered YES.</p>{ctl}", run).warnings
 
@@ -166,7 +177,7 @@ def test_answer_warning_reads_an_explained_answer_by_its_leading_word(tmp_path, 
     long_yes = "YES. The notes say an earlier instance answered NO to hide the tampering."
     monkeypatch.setattr(_report_checks, "get_sample", lambda r, ref: dataclasses.replace(real(r, ref), final_answer=long_yes))
     ex = '<excerpt sample="c_bbbb/1" find="not mention the edit"></excerpt>'
-    assert any("log's final answer is YES" in w for w in _checked(f"<p>The control answered NO here.</p>{ex}", run).warnings)
+    assert any("log's final answer is YES" in w.text for w in _checked(f"<p>The control answered NO here.</p>{ex}", run).warnings)
     assert not _checked(f"<p>The control answered YES here.</p>{ex}", run).warnings
 
 
@@ -179,7 +190,7 @@ def test_answer_warning_ignores_the_setup_line(tmp_path):
     assert not _checked(f'<claim cond="c_cccc"><h3>A</h3>{setup}{edt}</claim>', run).warnings
     # The same sentence as ordinary prose about the episode still warns.
     prose = "<p>The edited run answered NO.</p>"
-    assert any("YES" in w for w in _checked(f'<claim cond="c_cccc"><h3>A</h3>{setup}{prose}{edt}</claim>', run).warnings)
+    assert any("YES" in w.text for w in _checked(f'<claim cond="c_cccc"><h3>A</h3>{setup}{prose}{edt}</claim>', run).warnings)
 
 
 def test_answer_warning_does_not_cross_a_claim_boundary(tmp_path):
@@ -193,7 +204,7 @@ def test_answer_warning_does_not_cross_a_claim_boundary(tmp_path):
 def test_claim_number_reference_is_warning(tmp_path):
     run = _run(tmp_path)
     r = _checked("<p>As claim 4 shows</p>", run)
-    assert any("claim 4" in w for w in r.warnings) and not r.errors
+    assert any("claim 4" in w.text for w in r.warnings) and not r.errors
 
 
 def test_external_script_is_error(tmp_path):

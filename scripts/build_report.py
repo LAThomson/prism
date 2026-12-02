@@ -83,7 +83,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import launch_subagent  # noqa: E402
 from _report_blocks import fill, parse_page_source  # noqa: E402
-from _report_block_kit import FillResult  # noqa: E402
+from _report_block_kit import FillResult, PageWarning, warning_texts  # noqa: E402
 from _report_checks import check  # noqa: E402
 from _report_data import CELL_SEP, Mean, ReportDataError, RunData, load_run, round_folders  # noqa: E402
 from _report_episodes import samples as _episode_samples  # noqa: E402
@@ -118,8 +118,6 @@ FIGCHECK_TIMEOUT_SECONDS = 300
 
 # The heading the Writer's report must start with.
 _HEADING_RE = re.compile(r"^#+\s*page source\s*$", re.I | re.M)
-# The length warnings on the opening's parts, the ones the Line Editor gets.
-_OPENING_LENGTH_RE = re.compile(r"length: the (?:title|summary|main finding)")
 
 
 class BuildError(Exception):
@@ -422,6 +420,26 @@ def _page_title(filled_html: str, inv: Path) -> str:
     """
     m = OPENING["title"].search(filled_html)
     return (plain_text(m.group(1)) if m else "") or f"Prism report: {inv.name}"
+
+
+def _over_after_opening(warnings: list[PageWarning]) -> list[PageWarning]:
+    """The length warnings on parts after the opening, the ones the Writer's trim gets.
+
+    The opening's own length warnings go to the Line Editor instead
+    (``PageWarning.opening_length``).
+
+    Parameters
+    ----------
+    warnings : list[PageWarning]
+        A checked page's warnings.
+
+    Returns
+    -------
+    list[PageWarning]
+        Its length warnings on cards, next steps, round paragraphs and the
+        number of cards, in order.
+    """
+    return [w for w in warnings if w.kind == "length" and not w.opening_length]
 
 
 # --- the digest ----------------------------------------------------------------
@@ -794,7 +812,7 @@ class _Build:
                     "page_source": name,
                     "writer_report": receipt["report"],
                     "errors": result.errors,
-                    "warnings": result.warnings,
+                    "warnings": warning_texts(result.warnings),
                 }
             )
             if not result.errors:
@@ -841,12 +859,12 @@ class _Build:
         BuildError
             If the Writer fails; the caller keeps the page it had.
         """
-        over = [w for w in result.warnings if w.startswith("length:") and not _OPENING_LENGTH_RE.match(w)]
+        over = _over_after_opening(result.warnings)
         if not over or self.writer_report is None:
             return source, result
         request = {
             **{k: v for k, v in base.items() if k not in _REVISION_ONLY},
-            "conformance_defects": over,
+            "conformance_defects": warning_texts(over),
             "previous_report": self.writer_report,
         }
         receipt, reply = self.launch("report_writer", request)
@@ -856,12 +874,12 @@ class _Build:
         (self.dir / name).write_text(trimmed + "\n", encoding="utf-8")
         self.log["passes"].append(
             {"stage": "trim", "attempt": 0, "page_source": name, "writer_report": receipt["report"],
-             "errors": new.errors, "warnings": new.warnings}
+             "errors": new.errors, "warnings": warning_texts(new.warnings)}
         )  # fmt: skip
 
         # --- keep it only if it is strictly better
-        still_over = [w for w in new.warnings if w.startswith("length:") and not _OPENING_LENGTH_RE.match(w)]
-        others = lambda ws: same_warnings([w for w in ws if not w.startswith("length:")])  # noqa: E731
+        still_over = _over_after_opening(new.warnings)
+        others = lambda ws: same_warnings([w for w in ws if w.kind != "length"])  # noqa: E731
         if new.errors:
             why = f"the trimmed page has an error: {new.errors[0]}"
         elif len(still_over) >= len(over):
@@ -870,9 +888,9 @@ class _Build:
             why = "the trimmed page gained a warning"
         else:
             self.writer_report = receipt["report"]
-            self.log["trim"] = {"kept": True, "over_before": over, "over_after": still_over}
+            self.log["trim"] = {"kept": True, "over_before": warning_texts(over), "over_after": warning_texts(still_over)}
             return trimmed, new
-        self.log["trim"] = {"kept": False, "why": why, "over_before": over}
+        self.log["trim"] = {"kept": False, "why": why, "over_before": warning_texts(over)}
         return source, result
 
     def line_edit(self, source: str, result: FillResult) -> tuple[str, FillResult]:
@@ -902,7 +920,7 @@ class _Build:
         request = {
             "investigation_path": str(self.inv),
             "opening_path": str(opening),
-            "warnings": [w for w in result.warnings if _OPENING_LENGTH_RE.match(w)],
+            "warnings": warning_texts([w for w in result.warnings if w.opening_length]),
         }
         receipt, reply = self.launch("report_line_editor", request)
         try:
@@ -919,7 +937,7 @@ class _Build:
         self.log["line_edits"] = record
         self.log["passes"].append(
             {"stage": "line_edit", "attempt": 0, "page_source": name, "editor_report": receipt["report"],
-             "errors": result.errors, "warnings": result.warnings}
+             "errors": result.errors, "warnings": warning_texts(result.warnings)}
         )  # fmt: skip
         return source, result
 
@@ -1024,7 +1042,7 @@ def build(
             src, result = fill_and_check(Path(source).read_text(encoding="utf-8"), run, need_heading=False)
             log["passes"].append(
                 {"stage": "source", "attempt": 0, "page_source": str(source), "errors": result.errors,
-                 "warnings": result.warnings}
+                 "warnings": warning_texts(result.warnings)}
             )  # fmt: skip
             if result.errors:
                 n = len(result.errors)
@@ -1079,7 +1097,7 @@ def build(
                 "digest_path": str(digest),
                 "page_path": str(draft),
                 "page_text_path": str(draft_text),
-                "warnings": result.warnings + [f"figure: {p}" for p in figs.get("problems", [])],
+                "warnings": warning_texts(result.warnings) + [f"figure: {p}" for p in figs.get("problems", [])],
             }
             if figs.get("images"):
                 reader_request["figure_images"] = figs["images"]

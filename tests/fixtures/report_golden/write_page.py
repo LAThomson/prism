@@ -90,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         build_report.spend_json = real_spend
     print("errors:", *(result.errors or ["none"]), sep="\n  ")
-    print("warnings:", *(result.warnings or ["none"]), sep="\n  ")
+    print("warnings:", *([w.text for w in result.warnings] or ["none"]), sep="\n  ")
 
     # --- the page shell around the filled body
     run = load_run(args.run, spend_json=SPEND, overlay=overlay)

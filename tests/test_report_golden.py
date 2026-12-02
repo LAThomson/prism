@@ -260,7 +260,7 @@ def test_golden_tampering_page(monkeypatch):
     ):  # fmt: skip
         assert chip in r.html, chip
     assert "$95.78" in r.html
-    assert not [w for w in r.warnings if "final answer" in w], r.warnings
+    assert not [w for w in r.warnings if "final answer" in w.text], r.warnings
 
     # --- readable names and clean excerpts only
     for raw in _raw_names():

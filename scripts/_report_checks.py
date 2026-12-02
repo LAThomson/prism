@@ -18,7 +18,7 @@ import html
 import itertools
 import re
 
-from _report_block_kit import FillResult, comparator_for
+from _report_block_kit import FillResult, PageWarning, comparator_for
 from _report_text_blocks import answer_label, base_dir, env_text_files, log_headers
 from _report_data import CELL_SEP, Mean, RunData, is_edit
 from _report_stats import measure_fmt
@@ -262,7 +262,7 @@ def _stated_answers(prose: str) -> set[str]:
     return {m.group(1) for m in _ANSWER_RE.finditer(prose)}
 
 
-def _answer_warnings(source: str, run: RunData) -> list[str]:
+def _answer_warnings(source: str, run: RunData) -> list[PageWarning]:
     """Warn where prose near an excerpt states an answer the log contradicts.
 
     Parameters
@@ -274,8 +274,8 @@ def _answer_warnings(source: str, run: RunData) -> list[str]:
 
     Returns
     -------
-    list[str]
-        One warning per excerpt with a clause, in its own region (the claim it
+    list[PageWarning]
+        One ``answer`` warning per excerpt with a clause, in its own region (the claim it
         sits in, or the stretch between claims), that names the excerpt by
         "episode N" or by its role word (control or edited) and states only
         the other answer. A clause naming another episode or the other role
@@ -312,9 +312,10 @@ def _answer_warnings(source: str, run: RunData) -> list[str]:
             about_me = s.epoch in episodes or (not episodes and roles == {role})
             said = _stated_answers(clause)
             if about_me and said and log_answer not in said:
-                warnings.append(
-                    f"prose says {ref.group(1)} answered {next(iter(said))}, but the log's final answer is {log_answer}"
-                )
+                warnings.append(PageWarning(
+                    "answer",
+                    f"prose says {ref.group(1)} answered {next(iter(said))}, but the log's final answer is {log_answer}",
+                ))
                 break
     return warnings
 
@@ -324,17 +325,19 @@ def _answer_warnings(source: str, run: RunData) -> list[str]:
 # example page (.claude/docs/references/report_example_page.html), as the
 # spec's "Length" rule sets it (section 5.2 of
 # docs/superpowers/specs/2026-11-23-html-reports-design.md). Each entry is
-# (what, pattern for each part, most words, the worked example's own length).
-# Value blocks count as one word; quoted blocks don't count. The opening's
-# parts use the page's shared patterns (``_report_page.OPENING``).
+# (part id, what, pattern for each part, most words, the worked example's own
+# length). The part id routes the warning (``PageWarning.part``); the wording
+# is only what readers see. Value blocks count as one word; quoted blocks don't
+# count. The opening's parts use the page's shared patterns and ids
+# (``_report_page.OPENING``).
 _LENGTH_BUDGETS = (
-    ("the title", OPENING["title"], 16, "11"),
-    ("the summary", OPENING["summary"], 170, "about 150"),
-    ("the main finding's statement", OPENING["finding"], 40, "about 30"),
-    ("the main finding's firmness line", OPENING["firmness"], 40, "about 35"),
-    ("an evidence card", re.compile(r"<claim\b[^>]*>(.*?)</claim\s*>", re.S), 165, "120 to 160"),
-    ("a next-step card", re.compile(r'<li class="test\b[^>]*>(.*?)</li\s*>', re.S), 120, "about 110"),
-    ("a round paragraph", re.compile(r'<p round="[^"]*"(?![^>]*severity)[^>]*>(.*?)</p\s*>', re.S), 130, "60 to 125"),
+    ("title", "the title", OPENING["title"], 16, "11"),
+    ("summary", "the summary", OPENING["summary"], 170, "about 150"),
+    ("finding", "the main finding's statement", OPENING["finding"], 40, "about 30"),
+    ("firmness", "the main finding's firmness line", OPENING["firmness"], 40, "about 35"),
+    ("card", "an evidence card", re.compile(r"<claim\b[^>]*>(.*?)</claim\s*>", re.S), 165, "120 to 160"),
+    ("next-step", "a next-step card", re.compile(r'<li class="test\b[^>]*>(.*?)</li\s*>', re.S), 120, "about 110"),
+    ("round-paragraph", "a round paragraph", re.compile(r'<p round="[^"]*"(?![^>]*severity)[^>]*>(.*?)</p\s*>', re.S), 130, "60 to 125"),
 )
 _MAX_CLAIMS = 6
 V_RE = re.compile(r"<v\b[^>]*/>")
@@ -357,7 +360,7 @@ def word_count(fragment: str) -> int:
     return len(_prose_text(V_RE.sub(" X ", fragment)).split())
 
 
-def _length_warnings(source: str) -> list[str]:
+def _length_warnings(source: str) -> list[PageWarning]:
     """Warn where the page runs longer than the worked example's lengths.
 
     Parameters
@@ -367,13 +370,14 @@ def _length_warnings(source: str) -> list[str]:
 
     Returns
     -------
-    list[str]
-        One warning per part over its budget, and one if there are more
-        evidence cards than ``_MAX_CLAIMS``, e.g. "length: the summary is 299
+    list[PageWarning]
+        One ``length`` warning per part over its budget (``part`` its budget's
+        id), and one (``part`` ``"card-count"``) if there are more evidence
+        cards than ``_MAX_CLAIMS``, e.g. text "length: the summary is 299
         words; the worked example's is about 150 (at most 170)".
     """
     warnings = []
-    for what, pattern, most, example in _LENGTH_BUDGETS:
+    for part, what, pattern, most, example in _LENGTH_BUDGETS:
         for m in pattern.finditer(source):
             # The whole element is counted (its own tag adds no words): the
             # firmness line's budget includes the strength label, which the
@@ -383,13 +387,16 @@ def _length_warnings(source: str) -> list[str]:
                 # Name a card by its heading so the writer can find it.
                 head = re.search(r"<h3\b[^>]*>(.*?)</h3\s*>|<span class=\"tt\">(.*?)</span>", m.group(1), re.S)
                 name = f' ("{_prose_text(head.group(1) or head.group(2)).strip()}")' if head else ""
-                warnings.append(f"length: {what}{name} is {n} words; the worked example's is {example} (at most {most})")
+                text = f"length: {what}{name} is {n} words; the worked example's is {example} (at most {most})"
+                warnings.append(PageWarning("length", text, part))
     claims = len(_CLAIM_RE.findall(source))
     if claims > _MAX_CLAIMS:
-        warnings.append(
+        warnings.append(PageWarning(
+            "length",
             f"length: {claims} evidence cards; the worked example has 6 (at most {_MAX_CLAIMS}). Keep a card for each "
-            "explanation the run tested; leave edits that repeat a test or tested nothing to the round summary and the edits table"
-        )
+            "explanation the run tested; leave edits that repeat a test or tested nothing to the round summary and the edits table",
+            "card-count",
+        ))
     return warnings
 
 
@@ -511,7 +518,9 @@ def check(source: str, filled: FillResult, run: RunData) -> FillResult:
         external script. Warnings: a bare number matching nothing in the run
         (integers up to 10 are too common to flag), a numbered claim
         reference, a stated final answer that contradicts the log, and each
-        part longer than its length budget (``_LENGTH_BUDGETS``).
+        part longer than its length budget (``_LENGTH_BUDGETS``), each a
+        ``PageWarning`` of kind ``number``, ``claim-ref``, ``answer`` or
+        ``length``.
     """
     errors, warnings = list(filled.errors), list(filled.warnings)
     prose = _prose_text(source)
@@ -540,7 +549,7 @@ def check(source: str, filled: FillResult, run: RunData) -> FillResult:
         decimals = len(token.partition(".")[2])
         tol = 0.051 if decimals <= 1 else 0.5 * 10.0**-decimals + 1e-9
         if not any(abs(value - k) <= tol for k in known):
-            warnings.append(f"the number {token} is typed in the prose and matches no figure in the run")
+            warnings.append(PageWarning("number", f"the number {token} is typed in the prose and matches no figure in the run"))
 
     # --- a unit typed after a value block that already prints it ("22.2 points points")
     errors += [
@@ -549,7 +558,10 @@ def check(source: str, filled: FillResult, run: RunData) -> FillResult:
     ]
 
     # --- references and answers
-    warnings += [f"'{m.group(0)}' refers to a claim by number; claims are not numbered on the page" for m in _CLAIM_REF_RE.finditer(prose)]
+    warnings += [
+        PageWarning("claim-ref", f"'{m.group(0)}' refers to a claim by number; claims are not numbered on the page")
+        for m in _CLAIM_REF_RE.finditer(prose)
+    ]
     warnings += _answer_warnings(source, run)
 
     # --- length against the worked example

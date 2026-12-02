@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
-from _report_block_kit import FillResult
+from _report_block_kit import FillResult, PageWarning
 from _report_checks import V_RE, word_count
 from _report_page import OPENING_PARTS, SETTING_RE, plain_text
 
@@ -211,21 +211,21 @@ def parse_edits(reply: str) -> list[dict]:
 # --- applying the edits ----------------------------------------------------------
 
 
-def same_warnings(warnings: list[str]) -> set[str]:
+def same_warnings(warnings: list[PageWarning]) -> set[str]:
     """Warnings with their figures blanked, for telling whether a page gained one.
 
     Parameters
     ----------
-    warnings : list[str]
+    warnings : list[PageWarning]
         A checked page's warnings.
 
     Returns
     -------
     set[str]
-        Each warning with every number made ``#``, so "the summary is 173
-        words" and "the summary is 168 words" count as the same warning.
+        Each warning's text with every number made ``#``, so "the summary is
+        173 words" and "the summary is 168 words" count as the same warning.
     """
-    return {re.sub(r"\d+", "#", w) for w in warnings}
+    return {re.sub(r"\d+", "#", w.text) for w in warnings}
 
 
 def _find(text: str, old: str) -> list[re.Match]:

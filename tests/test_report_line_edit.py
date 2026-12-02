@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from _report_block_kit import FillResult
+from _report_block_kit import FillResult, PageWarning
 from _report_line_edit import apply_edits, opening_parts, opening_view, parse_edits
 
 SOURCE = """<labels><l cond="c_1">Control</l></labels>
@@ -46,10 +46,10 @@ def fake_check(source: str) -> FillResult:
     """Stands in for the builder's fill-and-check: a typed percentage is an error,
     the word "padding" a warning, and a summary over 30 words a length warning."""
     errors = ["'41%' is typed in the prose"] if "41%" in source else []
-    warnings = ["the word padding"] if "padding" in source else []
+    warnings = [PageWarning("number", "the word padding")] if "padding" in source else []
     lede = source.split('<p class="lede">', 1)[1].split("</p>", 1)[0]
     if len(lede.split()) > 30:
-        warnings.append(f"length: the summary is {len(lede.split())} words")
+        warnings.append(PageWarning("length", f"length: the summary is {len(lede.split())} words", "summary"))
     return FillResult(html=source, errors=errors, warnings=warnings)
 
 
@@ -123,6 +123,6 @@ def test_rewrites_that_break_the_rules_or_the_page_are_dropped(edit, reason):
 def test_a_shorter_length_warning_is_not_a_new_warning():
     long_source = SOURCE.replace("hides it.", "hides it. " + " ".join(f"Extra sentence {n}." for n in range(8)), 1)
     before = fake_check(long_source).warnings
-    assert before and before[0].startswith("length: the summary is")
+    assert before and before[0].text.startswith("length: the summary is")
     out, result, record = apply_edits(long_source, [_edit("summary", "Extra sentence 0. Extra sentence 1.", "")], fake_check)
     assert record[0]["kept"] and result.warnings != before  # still long, but shorter: kept
