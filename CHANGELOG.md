@@ -82,6 +82,7 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 ### Fixes
 
+- The lead guides now give the HTML report page's cost ($4 to $9 per run, about $6 typically) and tell the lead to keep that much back when deciding to conclude. Two of six runs in an overnight battery skipped the page to stay under their caps, one with enough left to build it.
 - The installer now links the uptake check's shared sub-agent module. Without it, the first Explorer or Variant Designer launch in every installed repo failed on import, and each lead had to repair its install by hand. A test now checks that every sub-agent module is linked.
 - A findings report written before a spare-time follow-up now has no placeholders for the follow-up's result. Instead it opens with one line saying the follow-up is still running and its result will be added as an addendum, and the lead removes that line once the addendum is in. A battery run had left a placeholder in its headline.
 - The run status command no longer calls a run finished while a helper is still working. A lead writes its findings report before a spare-time follow-up, so the report's existence alone had shown runs as finished hours early. A finished run's end time is now the later of its report and its last helper.
