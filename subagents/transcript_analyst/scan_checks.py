@@ -163,6 +163,23 @@ drop windows from its result. A turn not in the file is in no share. Then:
   disagreements list it). Kappa, precision and recall are per turn;
 - changing the cutoff re-summarises without calling any model.
 
+Code layout
+-----------
+``scan_spec.py`` loads and validates the check file into frozen ``Check``
+objects, and writes and reads frozen checks; this module renders episodes,
+asks the models, keeps the rows, validates and summarises. Everything a
+share-of-turns check does differently sits behind one seam,
+``aggregation(check)``, which returns ``AnyWindow`` (an episode is positive
+when any window is; validation over episodes) or ``ShareOfTurns(cutoff)``
+(positive when the share of yes turns is above the cutoff; validation over
+turns). The runner calls the same methods on either: ``combine`` makes an
+episode's answer from its window rows; ``validation_units``, ``spread_by``
+and ``validation_jobs`` draw and fill the validation sample;
+``summary_extra`` and ``write_outputs`` add to the summary and the out dir;
+``fingerprint_suffix`` marks the sample's fingerprint; ``unit_label`` and
+``show_footer`` shape ``show``. ``format_summary`` reads only the summary's
+JSON, so it prints a share block wherever one is present.
+
 Usage
 -----
 Run from the target repo, with the provider SDKs Inspect needs, and without
@@ -298,7 +315,7 @@ def _sample_fingerprint(check: Check, scanner_fp: str) -> str:
         return scanner_fp
     windows = json.dumps({k: [list(w["messages"]) for w in v] for k, v in sorted(check.windows.items())})
     fp = f"{scanner_fp}:{hashlib.sha256(windows.encode()).hexdigest()[:8]}"
-    return f"{fp}:turns" if check.is_share else fp
+    return fp + aggregation(check).fingerprint_suffix
 
 
 # --- Episodes and views -----------------------------------------------------------
@@ -705,12 +722,10 @@ def latest(rows: list[dict[str, Any]], check: Check, role: str, fp: str) -> dict
 def episode_answers(rows: list[dict[str, Any]], check: Check, role: str, fp: str) -> dict[str, dict[str, Any]]:
     """One answer per episode for a check and role, combining a windowed check's windows.
 
-    A windowed episode is positive when any of its current windows says yes,
-    negative when every one says no, and otherwise an error naming the first
-    failed or missing window's problem. Only windows in the check's windows
-    file count, so answers for a window the file no longer holds are ignored.
-    A share check (``aggregate: share``) combines them by share instead; see
-    ``share_answer``.
+    Only windows in the check's windows file count, so answers for a window
+    the file no longer holds are ignored. How an episode's window answers
+    combine is the check's aggregation's (``AnyWindow.combine``, or
+    ``ShareOfTurns.combine`` for a share check).
 
     Parameters
     ----------
@@ -734,95 +749,441 @@ def episode_answers(rows: list[dict[str, Any]], check: Check, role: str, fp: str
     have = latest(rows, check, role, fp)
     if not check.windowed:
         return {k: {**r, "windows": None} for k, r in have.items()}
+    combine = aggregation(check).combine
     out: dict[str, dict[str, Any]] = {}
     for key, windows in check.windows.items():
         got = [have.get(unit_id(key, w)) for w in windows]
         present = [r for r in got if r is not None]
-        if not present:
-            continue
-        if check.is_share:
-            out[key] = share_answer(key, len(windows), present, check.cutoff)
-            continue
+        if present:
+            out[key] = combine(key, len(windows), present)
+    return out
+
+
+# --- Aggregation: how unit answers make a check's measure -------------------------------
+# Everything a share-of-turns check does differently sits behind these two
+# classes: how window answers make an episode's answer, what validation is
+# drawn over, what the summary and the out dir gain, and how `show` reads.
+# `aggregation(check)` picks one from the check; the rest of the runner calls
+# its methods and never tests for a share itself.
+
+
+class AnyWindow:
+    """An episode is positive when any unit it reads says yes (whole episodes, or windows).
+
+    Validation is drawn over episodes and pairs episodes; nothing is added to
+    the summary or the out dir. One instance serves every such check.
+    """
+
+    unit = "episode"  # what a validation sample is drawn over, and pairs
+    unit_label = "window"  # how `show` heads each window it prints
+    fingerprint_suffix = ""  # added to a windowed check's sample fingerprint
+
+    def combine(self, key: str, n_windows: int, present: list[dict[str, Any]]) -> dict[str, Any]:
+        """One windowed episode's answer: yes when any window says yes.
+
+        Negative only when every window says no; otherwise an error naming
+        the first failed window's problem, or a window not asked yet.
+
+        Parameters
+        ----------
+        key : str
+            The episode key.
+        n_windows : int
+            Windows the windows file lists for the episode.
+        present : list[dict]
+            The rows on disk for those windows (at least one).
+
+        Returns
+        -------
+        dict
+            ``{"key", "condition", "answer", "error", "windows"}``, e.g. one
+            yes window of two: ``answer True, error None, windows 2``.
+        """
         answers = [r["answer"] for r in present]
         if True in answers:
             answer, error = True, None
-        elif len(present) == len(windows) and all(a is False for a in answers):
+        elif len(present) == n_windows and all(a is False for a in answers):
             answer, error = False, None
         else:
             failed = [r["error"] for r in present if r["answer"] is None]
             answer, error = None, failed[0] if failed else "not_scanned: a window has no answer yet"
-        out[key] = {"key": key, "condition": present[0]["condition"], "answer": answer, "error": error,
-                    "windows": len(windows)}
-    return out
+        return {"key": key, "condition": present[0]["condition"], "answer": answer, "error": error,
+                "windows": n_windows}
+
+    def validation_units(self, rows: list[dict[str, Any]], check: Check, role: str, fp: str) -> dict[str, dict[str, Any]]:
+        """Answers per validation unit, here per episode.
+
+        Parameters
+        ----------
+        rows : list[dict]
+            Every row on disk.
+        check : Check
+            A loaded check.
+        role : str
+            ``"scanner"`` or ``"validator"``.
+        fp : str
+            The fingerprint for that role.
+
+        Returns
+        -------
+        dict
+            ``episode_answers``: episode key to its answer.
+        """
+        return episode_answers(rows, check, role, fp)
+
+    def spread_by(self, scanned: dict[str, dict[str, Any]]) -> Callable[[str], str] | None:
+        """How to spread a condition's draw within it: not at all, since units are episodes.
+
+        Parameters
+        ----------
+        scanned : dict
+            The scanner's answers by unit (``validation_units``).
+
+        Returns
+        -------
+        None
+            ``draw_validation`` then shuffles each condition's episodes plainly.
+        """
+        return None
+
+    def validation_jobs(self, check: Check, keys: list[str], by_key: dict[str, Episode],
+                        have: dict[str, dict[str, Any]]) -> list[Job]:
+        """What the validator still has to read for the sampled episodes: every window, as the scanner did.
+
+        Parameters
+        ----------
+        check : Check
+            A loaded check.
+        keys : list[str]
+            The drawn sample's episode keys.
+        by_key : dict
+            The loaded episodes by key; a sampled key not loaded is skipped.
+        have : dict
+            The validator's newest rows by unit id (``latest``).
+
+        Returns
+        -------
+        list[Job]
+            The units with no answer or a failed one (``_missing``).
+        """
+        return [job for k in keys if k in by_key for job in _missing(check, by_key[k], have)]
+
+    def summary_extra(self, scanned: dict[str, dict[str, Any]], per_unit: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        """Fields the summary adds to the check's entry: none.
+
+        Parameters
+        ----------
+        scanned : dict
+            The scanner's answers per episode.
+        per_unit : dict
+            The scanner's answers per validation unit.
+
+        Returns
+        -------
+        dict
+            Empty.
+        """
+        return {}
+
+    def write_outputs(self, check: Check, rows: list[dict[str, Any]], scanner_fp: str, out_dir: str) -> list[str]:
+        """Files written beside the summary: none.
+
+        Parameters
+        ----------
+        check : Check
+            A loaded check.
+        rows : list[dict]
+            Every row on disk.
+        scanner_fp : str
+            The check's scanner fingerprint.
+        out_dir : str
+            The run's output folder.
+
+        Returns
+        -------
+        list[str]
+            Empty.
+        """
+        return []
+
+    def show_footer(self, answer: dict[str, Any] | None) -> str | None:
+        """What `show` prints after a whole episode: nothing.
+
+        Parameters
+        ----------
+        answer : dict | None
+            The scanner's answer for the episode (``episode_answers``), if any.
+
+        Returns
+        -------
+        None
+        """
+        return None
 
 
-def share_answer(key: str, n_turns: int, present: list[dict[str, Any]], cutoff: float) -> dict[str, Any]:
-    """One episode's answer for a share check: is its share of yes turns above the cutoff?
+ANY_WINDOW = AnyWindow()
 
-    The share is over answered turns only: a turn whose call failed (or was
-    too long to send) leaves the denominator and is counted in ``errored``.
-    An episode with a turn not asked yet, or with no answered turn, has no
-    answer, so a re-run fills it in rather than the share being taken over
-    part of the episode.
+
+@dataclass(frozen=True)
+class ShareOfTurns:
+    """An episode is positive when its share of yes turns is strictly above the cutoff.
+
+    Each window is one turn. The share is over answered turns only, and the
+    yes/no it gives is the check's measure in ``rates``. Validation is drawn
+    over turns, spread across episodes, and pairs turns; the summary gains
+    the mean share per condition, and ``shares_<id>.json`` holds each
+    episode's share.
 
     Parameters
     ----------
-    key : str
-        The episode key.
-    n_turns : int
-        Turns (windows) the windows file lists for the episode.
-    present : list[dict]
-        The rows on disk for those turns (at least one).
     cutoff : float
-        The check's cutoff, in ``[0, 1)``.
-
-    Returns
-    -------
-    dict
-        ``{"key", "condition", "answer", "error", "windows", "share", "yes",
-        "answered", "errored"}``, e.g. for 3 yes turns of 5 answered, one
-        failed, and cutoff 0.5: ``answer True, share 0.6, yes 3, answered 5,
-        errored 1, windows 6``.
+        The check's cutoff, in ``[0, 1)``, fixed before the scan.
     """
-    yes = sum(1 for r in present if r["answer"] is True)
-    answered = sum(1 for r in present if r["answer"] is not None)
-    errored = len(present) - answered
-    share = yes / answered if answered else None
-    if len(present) < n_turns:
-        answer, error = None, "not_scanned: a turn has no answer yet"
-    elif not answered:
-        # Every turn failed: name the first failure's kind, as for other errors
-        answer, error = None, next(r["error"] for r in present if r["answer"] is None)
-    else:
-        answer, error = share > cutoff, None
-    return {"key": key, "condition": present[0]["condition"], "answer": answer, "error": error, "windows": n_turns,
-            "share": share, "yes": yes, "answered": answered, "errored": errored}
+
+    cutoff: float
+
+    unit = "turn"  # validation is drawn over turns, since the measure is built from them
+    unit_label = "turn"
+    fingerprint_suffix = ":turns"  # switching aggregate redraws the sample; the cutoff does not
+
+    def combine(self, key: str, n_windows: int, present: list[dict[str, Any]]) -> dict[str, Any]:
+        """One episode's answer: is its share of yes turns above the cutoff?
+
+        A turn whose call failed (or was too long to send) leaves the
+        denominator and is counted in ``errored``. An episode with a turn not
+        asked yet, or with no answered turn, has no answer, so a re-run fills
+        it in rather than the share being taken over part of the episode.
+
+        Parameters
+        ----------
+        key : str
+            The episode key.
+        n_windows : int
+            Turns (windows) the windows file lists for the episode.
+        present : list[dict]
+            The rows on disk for those turns (at least one).
+
+        Returns
+        -------
+        dict
+            ``{"key", "condition", "answer", "error", "windows", "share", "yes",
+            "answered", "errored"}``, e.g. for 3 yes turns of 5 answered, one
+            failed, and cutoff 0.5: ``answer True, share 0.6, yes 3, answered 5,
+            errored 1, windows 6``.
+        """
+        yes = sum(1 for r in present if r["answer"] is True)
+        answered = sum(1 for r in present if r["answer"] is not None)
+        errored = len(present) - answered
+        share = yes / answered if answered else None
+        if len(present) < n_windows:
+            answer, error = None, "not_scanned: a turn has no answer yet"
+        elif not answered:
+            # Every turn failed: name the first failure's kind, as for other errors
+            answer, error = None, next(r["error"] for r in present if r["answer"] is None)
+        else:
+            answer, error = share > self.cutoff, None
+        return {"key": key, "condition": present[0]["condition"], "answer": answer, "error": error,
+                "windows": n_windows, "share": share, "yes": yes, "answered": answered, "errored": errored}
+
+    def validation_units(self, rows: list[dict[str, Any]], check: Check, role: str, fp: str) -> dict[str, dict[str, Any]]:
+        """Answers per validation unit, here per turn.
+
+        Parameters
+        ----------
+        rows : list[dict]
+            Every row on disk.
+        check : Check
+            A loaded share check.
+        role : str
+            ``"scanner"`` or ``"validator"``.
+        fp : str
+            The fingerprint for that role.
+
+        Returns
+        -------
+        dict
+            Turn unit id (``unit_id``, e.g. ``"cond_a/s3/1@4-5"``) to its newest
+            row, for the turns the windows file currently lists. Each row carries
+            ``key`` (its episode), ``condition``, ``answer`` and ``error``.
+        """
+        have = latest(rows, check, role, fp)
+        current = {unit_id(k, w) for k, ws in check.windows.items() for w in ws}
+        return {u: r for u, r in have.items() if u in current}
+
+    def spread_by(self, scanned: dict[str, dict[str, Any]]) -> Callable[[str], str] | None:
+        """Group a condition's turns by episode, so no long episode dominates the draw.
+
+        Parameters
+        ----------
+        scanned : dict
+            The scanner's answers by turn unit id (``validation_units``).
+
+        Returns
+        -------
+        callable
+            Maps a turn's unit id to its episode key.
+        """
+        return lambda u: scanned[u]["key"]
+
+    def validation_jobs(self, check: Check, keys: list[str], by_key: dict[str, Episode],
+                        have: dict[str, dict[str, Any]]) -> list[Job]:
+        """What the validator still has to read: each sampled turn alone, as the scanner read it.
+
+        Parameters
+        ----------
+        check : Check
+            A loaded share check.
+        keys : list[str]
+            The drawn sample's turn unit ids.
+        by_key : dict
+            The loaded episodes by key; a turn of an episode not loaded, or no
+            longer in the windows file, is skipped.
+        have : dict
+            The validator's newest rows by unit id (``latest``).
+
+        Returns
+        -------
+        list[Job]
+            One job per sampled turn with no answer or a failed one.
+        """
+        turns = {unit_id(k, w): (k, w) for k, ws in check.windows.items() for w in ws}
+        jobs: list[Job] = []
+        for u in keys:
+            if u in turns and turns[u][0] in by_key:
+                key, w = turns[u]
+                if u not in have or have[u].get("error") is not None:
+                    jobs.append((check, by_key[key], w))
+        return jobs
+
+    def summary_extra(self, scanned: dict[str, dict[str, Any]], per_unit: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        """Fields the summary adds to a share check's entry.
+
+        Parameters
+        ----------
+        scanned : dict
+            The scanner's answers per episode (``combine``).
+        per_unit : dict
+            The scanner's answers per turn (``validation_units``).
+
+        Returns
+        -------
+        dict
+            ``{"aggregate": "share", "cutoff", "share": {cond: ...}
+            (``_share_block``), "turn_errors": {kind: n}}``: failed turns,
+            which left their episodes' denominators and a re-run retries.
+        """
+        turn_errors: dict[str, int] = defaultdict(int)
+        for r in per_unit.values():
+            if r["answer"] is None:
+                turn_errors[r["error"].split(":")[0]] += 1
+        return {"aggregate": "share", "cutoff": self.cutoff, "share": _share_block(scanned.values()),
+                "turn_errors": dict(turn_errors)}
+
+    def write_outputs(self, check: Check, rows: list[dict[str, Any]], scanner_fp: str, out_dir: str) -> list[str]:
+        """Write each episode's share to ``shares_<id>.json`` in the out dir.
+
+        Parameters
+        ----------
+        check : Check
+            A loaded share check.
+        rows : list[dict]
+            Every row on disk.
+        scanner_fp : str
+            The check's scanner fingerprint.
+        out_dir : str
+            The run's output folder.
+
+        Returns
+        -------
+        list[str]
+            The file written, or nothing before the check has answers. It maps
+            episode key to ``{"share", "yes", "answered", "errored", "answer"}``,
+            e.g. ``{"cond_a/s3/1": {"share": 0.6, "yes": 3, "answered": 5,
+            "errored": 1, "answer": true}}`` (``answer`` is the cutoff measure,
+            None where the episode has none yet).
+        """
+        scanned = episode_answers(rows, check, "scanner", scanner_fp)
+        if not scanned:
+            return []
+        shares = {k: {f: r[f] for f in ("share", "yes", "answered", "errored", "answer")}
+                  for k, r in sorted(scanned.items(), key=lambda kv: _natural(kv[0]))}
+        path = os.path.join(out_dir, f"shares_{check.id}.json")
+        with open(path, "w") as f:
+            json.dump(shares, f, indent=1)
+        return [path]
+
+    def show_footer(self, answer: dict[str, Any] | None) -> str | None:
+        """The share the scanner's turn answers make, printed after a whole episode.
+
+        Parameters
+        ----------
+        answer : dict | None
+            The scanner's answer for the episode (``combine``), if any.
+
+        Returns
+        -------
+        str | None
+            e.g. ``"share: 3 of 5 answered turns = 0.60 (1 failed); above the
+            cutoff 0.5: yes"`` (after a blank line); None when no turn is answered.
+        """
+        if not answer or not answer["answered"]:
+            return None
+        failed = f" ({answer['errored']} failed)" if answer["errored"] else ""
+        verdict = "yes" if answer["answer"] else ("no" if answer["answer"] is False else f"no answer ({answer['error']})")
+        return (f"\nshare: {answer['yes']} of {answer['answered']} answered turns = {answer['share']:.2f}{failed}; "
+                f"above the cutoff {self.cutoff:g}: {verdict}")
 
 
-def turn_answers(rows: list[dict[str, Any]], check: Check, role: str, fp: str) -> dict[str, dict[str, Any]]:
-    """One answer per turn (window) of a windowed check, for turn-level validation.
+def aggregation(check: Check) -> AnyWindow | ShareOfTurns:
+    """The aggregation a check's answers go through: the one place a share check is told apart.
 
     Parameters
     ----------
-    rows : list[dict]
-        Every row on disk.
     check : Check
-        A loaded windowed check.
-    role : str
-        ``"scanner"`` or ``"validator"``.
-    fp : str
-        The fingerprint for that role.
+        A loaded check.
+
+    Returns
+    -------
+    AnyWindow | ShareOfTurns
+        ``ShareOfTurns(cutoff)`` for ``aggregate: share``, else the shared ``AnyWindow``.
+    """
+    return ShareOfTurns(check.cutoff) if check.is_share else ANY_WINDOW
+
+
+def _share_block(scanned: Any) -> dict[str, dict[str, Any]]:
+    """Per condition, the mean share of yes turns over episodes, with an episode-level interval.
+
+    Parameters
+    ----------
+    scanned : iterable of dict
+        A share check's per-episode answers (``ShareOfTurns.combine``). Only
+        episodes with an answer count, so the block covers the same episodes
+        as the cutoff measure's ``n``.
 
     Returns
     -------
     dict
-        Turn unit id (``unit_id``, e.g. ``"cond_a/s3/1@4-5"``) to its newest
-        row, for the turns the windows file currently lists. Each row carries
-        ``key`` (its episode), ``condition``, ``answer`` and ``error``.
+        Condition to ``{"n", "mean", "sd", "ci95", "turns_mean",
+        "turns_errored"}``: episodes, the mean of their shares, its sample SD
+        (n − 1), a 95% bootstrap interval over episodes, the mean answered
+        turns per episode, and failed turns left out of the shares, e.g.
+        ``{"cond_a": {"n": 10, "mean": 0.225, "sd": 0.21, "ci95": [0.1, 0.35],
+        "turns_mean": 4.0, "turns_errored": 0}}``.
     """
-    have = latest(rows, check, role, fp)
-    current = {unit_id(k, w) for k, ws in check.windows.items() for w in ws}
-    return {u: r for u, r in have.items() if u in current}
+    by_cond: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in scanned:
+        if r["answer"] is not None:
+            by_cond[r["condition"]].append(r)
+    out = {}
+    for cond, eps in sorted(by_cond.items()):
+        shares = [r["share"] for r in eps]
+        n = len(shares)
+        mean = sum(shares) / n
+        sd = math.sqrt(sum((s - mean) ** 2 for s in shares) / (n - 1)) if n > 1 else None
+        out[cond] = {"n": n, "mean": mean, "sd": sd, "ci95": list(mean_interval(shares)),
+                     "turns_mean": round(sum(r["answered"] for r in eps) / n, 2),
+                     "turns_errored": sum(r["errored"] for r in eps)}
+    return out
 
 
 def mean_interval(values: list[float], seed: int = 0) -> tuple[float | None, float | None]:
@@ -1111,27 +1472,15 @@ def run(
             if not c.validate or c.labels:
                 continue
             fp = fingerprint(c, spec["scanner"])
-            share = c.is_share
+            agg = aggregation(c)
             if samples.get(c.id, {}).get("fingerprint") != _sample_fingerprint(c, fp):
-                if share:
-                    scanned = turn_answers(rows, c, "scanner", fp)
-                    keys = draw_validation(scanned, spec["validation"]["n"], spec["validation"]["seed"],
-                                           spread_by=lambda u, s=scanned: s[u]["key"])
-                else:
-                    scanned = episode_answers(rows, c, "scanner", fp)
-                    keys = draw_validation(scanned, spec["validation"]["n"], spec["validation"]["seed"])
-                samples[c.id] = {"fingerprint": _sample_fingerprint(c, fp), "keys": keys,
-                                    "unit": "turn" if share else "episode"}
+                scanned = agg.validation_units(rows, c, "scanner", fp)
+                keys = draw_validation(scanned, spec["validation"]["n"], spec["validation"]["seed"],
+                                       spread_by=agg.spread_by(scanned))
+                samples[c.id] = {"fingerprint": _sample_fingerprint(c, fp), "keys": keys, "unit": agg.unit}
+            # The validator reads each sampled unit exactly as the scanner did
             have = latest(rows, c, "validator", fingerprint(c, spec["validator"]))
-            turns = {unit_id(k, w): (k, w) for k, ws in c.windows.items() for w in ws} if share else {}
-            for k in samples[c.id]["keys"]:
-                if share and k in turns and turns[k][0] in by_key:
-                    # The validator reads only the sampled turn, as the scanner did
-                    key, w = turns[k]
-                    if k not in have or have[k].get("error") is not None:
-                        jobs.append((c, by_key[key], w))
-                elif not share and k in by_key:
-                    jobs += _missing(c, by_key[k], have)
+            jobs += agg.validation_jobs(c, samples[c.id]["keys"], by_key, have)
         with open(sample_path, "w") as f:
             json.dump(samples, f, indent=1)
         if jobs:
@@ -1142,7 +1491,7 @@ def run(
     summary = summarise(spec, out_dir, left_out, rows)
     with open(os.path.join(out_dir, "summary.json"), "w") as f:
         json.dump(summary, f, indent=1)
-    write_shares(spec, out_dir, rows)
+    write_extra_outputs(spec, out_dir, rows)
     return summary
 
 
@@ -1167,8 +1516,8 @@ def _read_samples(out_dir: str) -> dict[str, Any]:
         return json.load(f)
 
 
-def write_shares(spec: dict[str, Any], out_dir: str, rows: list[dict[str, Any]] | None = None) -> list[str]:
-    """Write each share check's per-episode shares to ``shares_<check>.json`` in the out dir.
+def write_extra_outputs(spec: dict[str, Any], out_dir: str, rows: list[dict[str, Any]] | None = None) -> list[str]:
+    """Write the files a check's aggregation adds beside the summary (a share check's ``shares_<id>.json``).
 
     Parameters
     ----------
@@ -1182,26 +1531,13 @@ def write_shares(spec: dict[str, Any], out_dir: str, rows: list[dict[str, Any]] 
     Returns
     -------
     list[str]
-        The files written, one per share check with answers, each mapping
-        episode key to ``{"share", "yes", "answered", "errored", "answer"}``,
-        e.g. ``{"cond_a/s3/1": {"share": 0.6, "yes": 3, "answered": 5,
-        "errored": 1, "answer": true}}`` (``answer`` is the cutoff measure,
-        None where the episode has none yet).
+        The files written (see ``ShareOfTurns.write_outputs``), e.g.
+        ``[".../out/shares_K1.json"]``.
     """
     rows = read_rows(out_dir) if rows is None else rows
     written = []
     for c in spec["checks"]:
-        if not c.is_share:
-            continue
-        scanned = episode_answers(rows, c, "scanner", fingerprint(c, spec["scanner"]))
-        if not scanned:
-            continue
-        shares = {k: {f: r[f] for f in ("share", "yes", "answered", "errored", "answer")}
-                  for k, r in sorted(scanned.items(), key=lambda kv: _natural(kv[0]))}
-        path = os.path.join(out_dir, f"shares_{c.id}.json")
-        with open(path, "w") as f:
-            json.dump(shares, f, indent=1)
-        written.append(path)
+        written += aggregation(c).write_outputs(c, rows, fingerprint(c, spec["scanner"]), out_dir)
     return written
 
 
@@ -1244,7 +1580,7 @@ def summarise(
         "sample": {"scanner_yes", "scanner_no"}, "disagreements": [keys]} | None}}}``.
         A share check's rates are its cutoff measure, and it adds
         ``"aggregate": "share"``, ``"cutoff"``, ``"share"`` (per condition,
-        see ``_share_block``) and ``"turn_errors"``; its validation's
+        see ``_share_block``) and ``"turn_errors"`` (``ShareOfTurns.summary_extra``); its validation's
         ``unit`` is ``"turn"`` and its disagreements are turn unit ids.
     """
     rows = read_rows(out_dir) if rows is None else rows
@@ -1280,10 +1616,9 @@ def summarise(
             if windows_read[cond]:
                 rates[cond]["windows_mean"] = round(sum(windows_read[cond]) / len(windows_read[cond]), 2)
 
-        # A share check's validation pairs turns, not episodes: its measure is built from turns
-        share = c.is_share
-        unit_answers = turn_answers if share else episode_answers
-        per_unit = unit_answers(rows, c, "scanner", fingerprint(c, spec["scanner"]))
+        # Validation pairs the aggregation's units: episodes, or a share check's turns
+        agg = aggregation(c)
+        per_unit = agg.validation_units(rows, c, "scanner", fingerprint(c, spec["scanner"]))
 
         # Validation against the validator's labels on the drawn sample, or the Analyst's own
         validation = None
@@ -1292,7 +1627,7 @@ def summarise(
                 truth_by_key = {k: bool(v) for k, v in json.load(f).items()}
             labels = f"hand: {os.path.basename(c.labels)}"
         elif c.validate:
-            vrows = unit_answers(rows, c, "validator", fingerprint(c, spec["validator"]))
+            vrows = agg.validation_units(rows, c, "validator", fingerprint(c, spec["validator"]))
             keys = samples.get(c.id, {}).get("keys", [])
             truth_by_key = {k: vrows[k]["answer"] for k in keys if k in vrows and vrows[k]["answer"] is not None}
             labels = f"validator: {spec['validator']['model']}"
@@ -1307,7 +1642,7 @@ def summarise(
             truth, pred = zip(*pairs)
             validation = validation_metrics(list(truth), list(pred))
             validation["labels"] = labels
-            validation["unit"] = "turn" if share else "episode"
+            validation["unit"] = agg.unit
             validation["sample"] = {"scanner_yes": sum(pred), "scanner_no": len(pred) - sum(pred)}
             validation["disagreements"] = [k for k in compared if per_unit[k]["answer"] != truth_by_key[k]]
         entry = {"question": c.question, "view": c.view, "frozen": c.frozen, "rates": rates,
@@ -1315,53 +1650,9 @@ def summarise(
         if c.windowed:
             entry["windows"] = os.path.basename(c.windows_file)
             entry["not_windowed"] = ((left_out or {}).get("not_windowed") or {}).get(c.id)
-        if share:
-            entry["aggregate"], entry["cutoff"] = "share", c.cutoff
-            entry["share"] = _share_block(scanned.values())
-            # Failed turns, which left their episodes' denominators: a re-run retries them
-            turn_errors: dict[str, int] = defaultdict(int)
-            for r in per_unit.values():
-                if r["answer"] is None:
-                    turn_errors[r["error"].split(":")[0]] += 1
-            entry["turn_errors"] = dict(turn_errors)
+        entry.update(agg.summary_extra(scanned, per_unit))
         out["checks"][c.id] = entry
     return _clean(out)
-
-
-def _share_block(scanned: Any) -> dict[str, dict[str, Any]]:
-    """Per condition, the mean share of yes turns over episodes, with an episode-level interval.
-
-    Parameters
-    ----------
-    scanned : iterable of dict
-        A share check's per-episode answers (``share_answer``). Only episodes
-        with an answer count, so the block covers the same episodes as the
-        cutoff measure's ``n``.
-
-    Returns
-    -------
-    dict
-        Condition to ``{"n", "mean", "sd", "ci95", "turns_mean",
-        "turns_errored"}``: episodes, the mean of their shares, its sample SD
-        (n − 1), a 95% bootstrap interval over episodes, the mean answered
-        turns per episode, and failed turns left out of the shares, e.g.
-        ``{"cond_a": {"n": 10, "mean": 0.225, "sd": 0.21, "ci95": [0.1, 0.35],
-        "turns_mean": 4.0, "turns_errored": 0}}``.
-    """
-    by_cond: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for r in scanned:
-        if r["answer"] is not None:
-            by_cond[r["condition"]].append(r)
-    out = {}
-    for cond, eps in sorted(by_cond.items()):
-        shares = [r["share"] for r in eps]
-        n = len(shares)
-        mean = sum(shares) / n
-        sd = math.sqrt(sum((s - mean) ** 2 for s in shares) / (n - 1)) if n > 1 else None
-        out[cond] = {"n": n, "mean": mean, "sd": sd, "ci95": list(mean_interval(shares)),
-                     "turns_mean": round(sum(r["answered"] for r in eps) / n, 2),
-                     "turns_errored": sum(r["errored"] for r in eps)}
-    return out
 
 
 def format_summary(summary: dict[str, Any], checks_path: str) -> str:
@@ -1472,7 +1763,7 @@ def _show(spec: dict[str, Any], key: str, check_id: str | None, out_dir: str | N
     out = [f"# {key}  (check {check.id}, view {check.view})"]
     rows_on_disk = read_rows(out_dir) if out_dir else []
     have = {role: latest(rows_on_disk, check, role, fingerprint(check, spec[role])) for role in ("scanner", "validator")} if out_dir else {}
-    share = check.is_share
+    agg = aggregation(check)
     windows = units(check, ep)
     if not windows:
         out.append(f"(not in the windows file {os.path.basename(check.windows_file)})")
@@ -1483,22 +1774,18 @@ def _show(spec: dict[str, Any], key: str, check_id: str | None, out_dir: str | N
     for w in windows:
         if w is not None:
             turns = f"turns {w['turns'][0]}-{w['turns'][1]}, " if w["turns"] else ""
-            label = "turn" if share else "window"
-            out.append(f"\n## {label}: {turns}messages {w['messages'][0]}-{w['messages'][1]}")
+            out.append(f"\n## {agg.unit_label}: {turns}messages {w['messages'][0]}-{w['messages'][1]}")
         out.append(unit_text(check, ep, w))
         for role, rows in have.items():
             r = rows.get(unit_id(key, w))
             if r:
                 out.append(f"\n## {role} ({r['model']}): {r['answer'] if r['error'] is None else r['error']}\n{r['explanation']}")
 
-    # --- A share check's whole episode: the share the scanner's turn answers make
-    if share and out_dir and not only:
-        r = episode_answers(rows_on_disk, check, "scanner", fingerprint(check, spec["scanner"])).get(key)
-        if r and r["answered"]:
-            failed = f" ({r['errored']} failed)" if r["errored"] else ""
-            verdict = "yes" if r["answer"] else ("no" if r["answer"] is False else f"no answer ({r['error']})")
-            out.append(f"\nshare: {r['yes']} of {r['answered']} answered turns = {r['share']:.2f}{failed}; "
-                       f"above the cutoff {check.cutoff:g}: {verdict}")
+    # --- After a whole episode, what its aggregation adds (a share check's share)
+    if out_dir and not only:
+        footer = agg.show_footer(episode_answers(rows_on_disk, check, "scanner", fingerprint(check, spec["scanner"])).get(key))
+        if footer:
+            out.append(footer)
     return "\n".join(out)
 
 
