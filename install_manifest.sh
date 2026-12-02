@@ -60,6 +60,7 @@ LINKED_FILES=(
     "subagents/transcript_analyst/forensic_checks.py"
     "subagents/transcript_analyst/long_transcripts.py"
     "subagents/transcript_analyst/scan_checks.py"
+    "subagents/transcript_analyst/scan_spec.py"
     "subagents/transcript_analyst/transect_tools.py"
     "subagents/transcript_analyst/main.py"
     "subagents/transcript_analyst/system_prompt.py"
