@@ -65,11 +65,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import check_rates  # noqa: E402
-from _label_maps import LabelMapError, find_condition_files, load_conditions  # noqa: E402
-from _report_data import EXCLUDED_ROLES, UNMODIFIED_ROLES, round_folders  # noqa: E402
+import check_rates
+from _label_maps import LabelMapError, find_condition_files, load_conditions
+from _report_data import EXCLUDED_ROLES, UNMODIFIED_ROLES, round_folders
 
 # Strings Inspect's value_to_float maps to a number; any other non-numeric
 # string would come back as a silent 0.0, so those are skipped instead.

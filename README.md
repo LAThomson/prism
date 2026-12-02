@@ -122,6 +122,8 @@ prism/
 └── uninstall.sh
 ```
 
+**Imports between scripts.** A script imports its siblings in `scripts/` plainly (`import spend`, `from _credentials import PROVIDER_SDKS`), with no `sys.path` edits. Run directly (`python scripts/x.py` or `uv run scripts/x.py`), Python puts the script's own folder, symlinks resolved, first on `sys.path`, so a target's linked script still finds the scaffold's unlinked `_` modules; `tests/conftest.py` puts `scripts/` on the path for the tests. The exceptions are deliberate and commented where they occur: code outside `scripts/` loads a script by path (`subagents/runner.py`'s `_load_scaffold_script`), or puts `scripts/` on the path when that script imports siblings of its own (`subagents/uptake_tools.py`), and `build_report.py` puts its symlink's folder first so the launcher it imports roots at the target.
+
 ## License and citation
 
 Prism is released under the [[Apache License 2.0](LICENSE)]. If it contributes to your work, please cite it via [[`CITATION.cff`](CITATION.cff)] or the "Cite this repository" button on GitHub.

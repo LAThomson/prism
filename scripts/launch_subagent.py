@@ -307,9 +307,10 @@ def build_command(role: str, request_path: str, cwd: str | None) -> list[str]:
 def _pilot_problems(investigation: str, request: dict[str, Any]) -> list[str]:
     """Run `check_pilots.pilot_problems` on an Executor request.
 
-    Imported from beside this file's real location, not its symlink's: an
-    installed target links scripts one by one, so a target installed before
-    the gate existed has no ``check_pilots.py`` link of its own.
+    Found beside the scripts' real location even in a target installed
+    before the gate existed, which has no ``check_pilots.py`` link of its
+    own: Python puts a script's folder, symlinks resolved, first on
+    ``sys.path``.
 
     Parameters
     ----------
@@ -323,9 +324,6 @@ def _pilot_problems(investigation: str, request: dict[str, Any]) -> list[str]:
     list[str]
         The gate's problems; empty when the launch may go ahead.
     """
-    here = os.path.dirname(os.path.realpath(__file__))
-    if here not in sys.path:
-        sys.path.insert(0, here)
     from check_pilots import pilot_problems
 
     return pilot_problems(investigation, request)

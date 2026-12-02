@@ -436,6 +436,7 @@ def _load_scaffold_script(stem: str) -> ModuleType:
         The loaded module, cached per stem (so tests can patch its functions).
     """
     path = os.path.join(SCAFFOLD_ROOT, "scripts", f"{stem}.py")
+    # A loader, not a plain import: scripts/ is not on a sub-agent's sys.path
     spec = importlib.util.spec_from_file_location(f"prism_{stem.lstrip('_')}", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {path}")

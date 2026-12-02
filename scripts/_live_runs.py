@@ -25,9 +25,7 @@ import os
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-import launch_subagent  # noqa: E402
+import launch_subagent
 
 # How long a quiet, unfinished log still counts as a run in progress. The
 # lead's gaps between log writes are minutes; a helper-free wait longer than

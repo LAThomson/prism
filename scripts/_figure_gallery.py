@@ -30,13 +30,11 @@ import html
 import importlib
 import os
 import re
-import sys
 from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+from _report_page import SHELL_PATH
 
-from _report_page import SHELL_PATH  # noqa: E402
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def kinds_available() -> list[str]:
