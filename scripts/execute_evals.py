@@ -419,6 +419,10 @@ ERROR_KINDS_SHOWN = 5
 
 _HTTP_STATUS_RE = re.compile(r"(?:error code|status(?:[ _]code)?|http)[:=\s]*(\d{3})\b", re.I)
 _EXCEPTION_NAME_RE = re.compile(r"\b([A-Z]\w*(?:Error|Exception|Timeout))\b")
+# Python's own wording for an import that found no module, e.g. "No module named 'tabulate'"
+_MISSING_MODULE_RE = re.compile(r"No module named '([\w.]+)'")
+# The kind `error_kinds` gives such an error, e.g. "ModuleNotFoundError (tabulate)"
+_MISSING_MODULE_KIND_RE = re.compile(r"^ModuleNotFoundError \(([\w.]+)\)$")
 
 
 def error_kinds(messages: list[str]) -> list[dict[str, Any]]:
@@ -457,13 +461,69 @@ def error_kinds(messages: list[str]) -> list[dict[str, Any]]:
             if len(one_line) > ERROR_EXAMPLE_CHARS:
                 one_line = one_line[:ERROR_EXAMPLE_CHARS] + "…"
             example: str | None = one_line
-        # --- Anything else: its type only ---
+        # --- Anything else: its type only, plus a missing module's name ---
         else:
             kind = name.group(1) if name else "unrecognised error"
+            # The module's name is no scorer output, and it says what to install
+            module = _MISSING_MODULE_RE.search(msg) if kind == "ModuleNotFoundError" else None
+            if module:
+                kind += f" ({module.group(1)})"
             example = None
         group = groups.setdefault(kind, {"kind": kind, "count": 0, "example": example})
         group["count"] += 1
     return sorted(groups.values(), key=lambda g: -g["count"])[:ERROR_KINDS_SHOWN]
+
+
+def missing_modules(kinds: list[dict[str, Any]] | None) -> list[str]:
+    """The modules that grouped sample errors say could not be imported.
+
+    Parameters
+    ----------
+    kinds : list[dict] or None
+        Output of `error_kinds`.
+
+    Returns
+    -------
+    list[str]
+        Module names in first-seen order, e.g. ``["tabulate"]``; empty when
+        no error was a missing module.
+    """
+    found: list[str] = []
+    for k in kinds or []:
+        m = _MISSING_MODULE_KIND_RE.match(k.get("kind", ""))
+        if m and m.group(1) not in found:
+            found.append(m.group(1))
+    return found
+
+
+def preflight_missing_modules(log_paths: list[str | None], kinds: list[list[dict[str, Any]] | None]) -> list[str]:
+    """The modules preflight samples could not import, whether they errored or were re-run.
+
+    Inspect's ``--retry-on-error`` restarts a crashed sample, so a missing
+    module can leave no sample error at all: the crashed attempts are read
+    from each log's re-runs as well.
+
+    Parameters
+    ----------
+    log_paths : list[str or None]
+        The preflight logs (a trial's, a retest's); None entries are skipped.
+    kinds : list[list[dict] or None]
+        Their final sample errors, grouped by `error_kinds`.
+
+    Returns
+    -------
+    list[str]
+        Module names in first-seen order, e.g. ``["tabulate"]``.
+    """
+    found = [k for ks in kinds for k in (ks or [])]
+    for path in log_paths:
+        if not path:
+            continue
+        try:
+            found += sample_details(path).get("rerun_error_kinds") or []
+        except Exception:
+            continue  # an unreadable log has no re-runs to show
+    return missing_modules(found)
 
 
 _TRANSIENT_PATTERNS = [
@@ -2450,6 +2510,9 @@ class PairPlan:
     # eval repo's environment lacks them (e.g. ["openai==3.35.1"]); an
     # `openrouter/` target's own openai pin is policy and not listed.
     added_sdks: list[str] = field(default_factory=list)
+    # The eval's own packages the runner added the same way, by the project's
+    # extra that declares them (see `missing_extra_requirements`)
+    added_extras: dict[str, list[str]] = field(default_factory=dict)
 
 
 def locked_version(lock_path: str, package: str) -> str | None:
@@ -2564,6 +2627,132 @@ def missing_sdk_requirements(cwd: str) -> list[str]:
         else:
             reqs.append(f"{package}=={version}" if version else package)
     return reqs
+
+
+def _eval_names(task_path: str, package: str) -> set[str]:
+    """The project's evals a task belongs to: its folder, and the eval packages it imports.
+
+    Parameters
+    ----------
+    task_path : str
+        The task file, or a task directory (its top-level ``.py`` files are read).
+    package : str
+        The project's import name, e.g. ``"inspect_evals"``.
+
+    Returns
+    -------
+    set[str]
+        e.g. ``{"gdm_stealth"}`` for a copy importing
+        ``from inspect_evals.gdm_stealth import scorer_lib``, or for a task
+        under ``src/inspect_evals/gdm_stealth/``.
+    """
+    names: set[str] = set()
+    # The folder right below the package's own: src/inspect_evals/<eval>/…
+    folder = os.path.abspath(task_path if os.path.isdir(task_path) else os.path.dirname(task_path))
+    parts = Path(folder).parts
+    for i, part in enumerate(parts[:-1]):
+        if part == package:
+            names.add(parts[i + 1])
+    files = sorted(Path(task_path).glob("*.py")) if os.path.isdir(task_path) else [Path(task_path)]
+    imports = re.compile(r"^\s*(?:from|import)\s+" + re.escape(package) + r"\.(\w+)", re.MULTILINE)
+    for f in files:
+        try:
+            names.update(imports.findall(f.read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            continue
+    return names
+
+
+def missing_extra_requirements(cwd: str, task: str) -> dict[str, list[str]]:
+    """The packages a project declares for the task's eval that its environment lacks.
+
+    Projects holding many evals keep each eval's own packages in an extra
+    named after it (inspect_evals' ``gdm_stealth = ["tabulate", …]``), which
+    a plain ``uv run`` never installs. A missing one shows up only when an
+    episode reaches the code that imports it: in r01 the agent's statistics
+    tool crashed, and the retried episodes kept only those that never opened
+    it. The packages are added per run with ``uv run --with``, as the
+    provider SDKs are, so the environment stays untouched.
+
+    An extra is used only when its name is an eval the task belongs to (see
+    `_eval_names`): nothing is guessed from module names.
+
+    Parameters
+    ----------
+    cwd : str
+        Where the pair's commands run (inside the eval repo).
+    task : str
+        The task argument, relative to ``cwd``.
+
+    Returns
+    -------
+    dict[str, list[str]]
+        Extra name -> its missing requirements, a bare name pinned to the
+        lockfile's version, e.g. ``{"gdm_stealth": ["tabulate==0.10.0"]}``;
+        empty without a ``.venv`` and ``pyproject.toml`` to read.
+    """
+    venv = find_venv(cwd)
+    if venv is None:
+        return {}
+    root = os.path.dirname(venv)
+    try:
+        import tomllib  # Python 3.11+; an older environment simply gets no extras
+
+        with open(os.path.join(root, "pyproject.toml"), "rb") as f:
+            project = tomllib.load(f).get("project") or {}
+    except (ImportError, OSError, ValueError):
+        return {}
+    extras = project.get("optional-dependencies") or {}
+    package = normalise_name(str(project.get("name", "")))  # its import name: inspect-evals -> inspect_evals
+    if not extras or not package:
+        return {}
+
+    # --- The extras named after the task's eval, less what is installed ---
+    installed = installed_packages(venv)
+    by_name = {normalise_name(k): k for k in extras}
+    out: dict[str, list[str]] = {}
+    for name in sorted(_eval_names(os.path.join(cwd, task), package)):
+        key = by_name.get(normalise_name(name))
+        if key is None:
+            continue
+        reqs = []
+        for req in extras[key]:
+            dist = re.match(r"[A-Za-z0-9._-]+", req)
+            if not dist or normalise_name(dist.group(0)) in installed:
+                continue
+            # A bare name gets the lockfile's version; anything else is passed as written
+            version = locked_version(os.path.join(root, "uv.lock"), dist.group(0)) if req == dist.group(0) else None
+            reqs.append(f"{req}=={version}" if version else req)
+        if reqs:
+            out[key] = reqs
+    return out
+
+
+def extra_notes(pairs: list[PairPlan]) -> list[str]:
+    """Report notes naming the eval's own packages the runner added.
+
+    Parameters
+    ----------
+    pairs : list[PairPlan]
+        The run's pairs.
+
+    Returns
+    -------
+    list[str]
+        One note per extra, e.g. "Added `tabulate==0.10.0` to every command
+        with `uv run --with`: the project declares them … (its `gdm_stealth`
+        extra) …".
+    """
+    seen: dict[str, list[str]] = {}
+    for p in pairs:
+        for key, reqs in p.added_extras.items():
+            seen.setdefault(key, reqs)
+    return [
+        f"Added {', '.join(f'`{r}`' for r in reqs)} to every command with `uv run --with`: the project "
+        f"declares them as the eval's own packages (its `{key}` extra) and its environment lacks them. "
+        "The environment itself was left unchanged."
+        for key, reqs in seen.items()
+    ]
 
 
 def sdk_notes(pairs: list[PairPlan]) -> list[str]:
@@ -2698,6 +2887,11 @@ def build_pairs(
                 added_sdks = [r for r in added_sdks if not r.startswith("openai")]
             for req in added_sdks:
                 prefix += ["--with", req]
+            # The packages the project declares for this eval alone (an inspect_evals extra)
+            added_extras = missing_extra_requirements(cwd, task)
+            for reqs in added_extras.values():
+                for req in reqs:
+                    prefix += ["--with", req]
 
             def render(log_directory: str, *, limit: int | None, sample_id: Any, epochs: int | None) -> str:
                 parts = prefix + ["inspect", "eval", task, "--model", model, "--display", "plain"]
@@ -2763,6 +2957,7 @@ def build_pairs(
                     trial_samples=n_ids,
                     retest_samples=3 * n_ids,
                     added_sdks=added_sdks,
+                    added_extras=added_extras,
                 )
             )
     return pairs
@@ -3133,6 +3328,7 @@ def run_preflight(status: Status, pairs: list[PairPlan], config: ExecutionConfig
 
     # Read each successful trial's log now: a retest overwrites it.
     shapes: dict[str, dict[str, Any] | Exception | None] = {}
+    trial_missing: dict[str, list[str]] = {}  # modules a trial's samples could not import
     for p in pairs:
         r = trials[p.id]
         if r is not None and r.status == "success" and r.log_path:
@@ -3140,6 +3336,8 @@ def run_preflight(status: Status, pairs: list[PairPlan], config: ExecutionConfig
                 shapes[p.id] = sample_shape(r.log_path)
             except Exception as e:
                 shapes[p.id] = e
+            kinds = shapes[p.id].get("error_kinds") if isinstance(shapes[p.id], dict) else None
+            trial_missing[p.id] = preflight_missing_modules([r.log_path], [kinds])
 
     # A sample error on the single trial earns the --limit 3 retest, under a
     # limit scaled to that pair's own trial: three samples run side by side,
@@ -3223,6 +3421,17 @@ def run_preflight(status: Status, pairs: list[PairPlan], config: ExecutionConfig
                     entry["outcome"] = "sample-deterministic"
             else:
                 entry["outcome"] = "passed-after-retries" if r.process_retries else "passed"
+
+            # A module the eval cannot import is never chance: every episode
+            # that reaches the code needing it crashes, and the retried ones
+            # that finish are selected on not reaching it. Stop the pair here
+            missing = list(trial_missing.get(p.id, []))
+            if p.id in retests and retests[p.id].log_path:
+                retest_kinds = (entry["retest"] or {}).get("error_kinds")
+                missing += [m for m in preflight_missing_modules([retests[p.id].log_path], [retest_kinds]) if m not in missing]
+            if missing:
+                entry["outcome"] = "excluded-missing-module"
+                entry["evidence"] = {"error_class": "missing-module", "missing_modules": missing}
         else:
             cls = r.error_class or "structural"
             entry["outcome"] = {"routing": "excluded-routing", "stalled": "excluded-stalled"}.get(cls, "excluded-structural")
@@ -3552,6 +3761,7 @@ def prepare_run(
         pairs = [p for p in pairs if p.id in wanted]
         notes.append(f"Run restricted with --only to: {', '.join(p.id for p in pairs)}.")
     notes.extend(sdk_notes(pairs))
+    notes.extend(extra_notes(pairs))
 
     # Run directory under the experiment's artefacts.
     exp_dir = os.path.abspath(request["experiment_dir"])

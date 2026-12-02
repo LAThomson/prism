@@ -337,6 +337,88 @@ def test_build_pairs_leaves_sdks_alone_without_a_venv_or_for_openrouter(tmp_path
     assert router.added_sdks == []
 
 
+_ALL_SDKS = {**_ALL_BUT_OPENAI, "openai": "3.35.1"}
+
+_PYPROJECT = (
+    '[project]\nname = "inspect_evals"\n\n'
+    "[project.optional-dependencies]\n"
+    'gdm_stealth = ["tabulate", "pandas", "python-dateutil>=2.8"]\n'
+    'makemesay = ["nltk"]\n'
+)
+
+
+def test_build_pairs_adds_the_packages_the_project_declares_for_the_eval(tmp_path):
+    # r01: inspect_evals lists tabulate under its gdm_stealth extra only, so the
+    # agent's statistics tool crashed every episode that opened it, and the
+    # retried runs kept only episodes that never did
+    _repo_env(tmp_path, {**_ALL_SDKS, "pandas": "2.2.0"}, lock={"tabulate": "0.10.0"})
+    (tmp_path / "pyproject.toml").write_text(_PYPROJECT)
+    _, req = make_request(tmp_path)
+    (tmp_path / "exp" / "task.py").write_text("from inspect_evals.gdm_stealth import scorer_lib\n")
+    pair = ee.build_pairs(req, 4)[0]
+    # Missing ones only, a bare name pinned to the lockfile; another eval's extra is left out
+    for cmd in (pair.command, pair.preflight_command, pair.retest_command):
+        assert cmd.startswith("uv run --with tabulate==0.10.0 --with 'python-dateutil>=2.8' inspect eval")
+    assert pair.added_extras == {"gdm_stealth": ["tabulate==0.10.0", "python-dateutil>=2.8"]}
+    assert ee.extra_notes([pair]) == [
+        "Added `tabulate==0.10.0`, `python-dateutil>=2.8` to every command with `uv run --with`: the project "
+        "declares them as the eval's own packages (its `gdm_stealth` extra) and its environment lacks them. "
+        "The environment itself was left unchanged."
+    ]
+
+
+def test_build_pairs_finds_the_eval_from_the_task_s_own_folder(tmp_path):
+    # An unmodified task inside the project's package needs no import to name it
+    _repo_env(tmp_path, _ALL_SDKS, lock={})
+    (tmp_path / "pyproject.toml").write_text(_PYPROJECT)
+    task_dir = tmp_path / "exp" / "src" / "inspect_evals" / "makemesay"
+    task_dir.mkdir(parents=True)
+    (task_dir / "makemesay.py").write_text("from .scorer import judge\n")
+    _, req = make_request(tmp_path, conditions={"c": {"task": "src/inspect_evals/makemesay/makemesay.py"}})
+    assert ee.build_pairs(req, 4)[0].added_extras == {"makemesay": ["nltk"]}
+
+
+def test_build_pairs_adds_no_extras_it_cannot_tie_to_the_eval(tmp_path):
+    # No pyproject, or a task that names no eval of the project: nothing is guessed
+    _repo_env(tmp_path, _ALL_SDKS, lock={})
+    _, req = make_request(tmp_path)
+    assert ee.build_pairs(req, 4)[0].added_extras == {}
+    (tmp_path / "pyproject.toml").write_text(_PYPROJECT)
+    (tmp_path / "exp" / "task.py").write_text("from inspect_ai import task\n")
+    pair = ee.build_pairs(req, 4)[0]
+    assert pair.added_extras == {} and pair.command.startswith("uv run inspect eval")
+
+
+def test_error_kinds_name_a_missing_module():
+    # The module's name carries no score, and it says what to install
+    kinds = ee.error_kinds(["ModuleNotFoundError(\"No module named 'tabulate'\")"] * 2 + ["KeyError('A')"])
+    assert kinds[0] == {"kind": "ModuleNotFoundError (tabulate)", "count": 2, "example": None}
+    assert ee.missing_modules(kinds) == ["tabulate"]
+    assert ee.missing_modules([{"kind": "KeyError", "count": 1, "example": None}]) == []
+
+
+def test_a_missing_module_at_preflight_excludes_the_pair(tmp_path, fake_eval_script, monkeypatch):
+    # A missing module is never chance: the pair is stopped before its full run
+    monkeypatch.setenv("FAKE_EVAL_ERROR", "ModuleNotFoundError(\"No module named 'tabulate'\")")
+    run_dir, _, _ = run_foreground(tmp_path, fake_eval_script, monkeypatch, mode="sample_error")
+    data = ee.Status.load(run_dir).data
+    entry = data["preflight"]["pairs"]["baseline__openai-gpt-5"]
+    assert entry["outcome"] == "excluded-missing-module"
+    assert entry["evidence"]["missing_modules"] == ["tabulate"]
+    assert data["pairs"]["baseline__openai-gpt-5"]["error_class"] == "missing-module"
+    report = ee.render_report(data)
+    assert "**Reason**: `missing-module`" in report and "No module named `tabulate`" in report
+
+
+def test_a_missing_module_in_a_preflight_re_run_also_excludes_the_pair(monkeypatch):
+    # Inspect's own retry can hide the crash from the sample errors
+    monkeypatch.setattr(ee, "sample_details", lambda path: {
+        "rerun_error_kinds": [{"kind": "ModuleNotFoundError (tabulate)", "count": 1, "example": None}]})
+    assert ee.preflight_missing_modules(["trial.eval", None], [[]]) == ["tabulate"]
+    monkeypatch.setattr(ee, "sample_details", lambda path: {"rerun_error_kinds": []})
+    assert ee.preflight_missing_modules(["trial.eval"], [[{"kind": "KeyError", "count": 1, "example": None}]]) == []
+
+
 def test_sdk_notes_name_each_added_requirement_once(tmp_path):
     _repo_env(tmp_path, _ALL_BUT_OPENAI, lock={"openai": "3.35.1"})
     _, req = make_request(tmp_path, models=["openai/gpt-5", "anthropic/claude-haiku-4-5"])

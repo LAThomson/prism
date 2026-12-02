@@ -600,6 +600,16 @@ def _exclusion_lines(e: dict[str, Any], entry: dict[str, Any], defaults: RunnerD
         kinds_line = _error_kinds_line((entry.get("retest") or {}).get("error_kinds"))
         if kinds_line:
             out.append(kinds_line)
+    elif outcome == "excluded-missing-module":
+        modules = ", ".join(f"No module named `{m}`" for m in ev.get("missing_modules") or [])
+        out.append("  - **Reason**: `missing-module`")
+        out.append(
+            f"  - **Evidence**: a preflight episode crashed on {modules}. The eval's environment lacks a "
+            "package it imports, so every episode that reaches that code would crash and be restarted, and "
+            "the ones that finished would be only those that never reached it. The runner already adds the "
+            "packages a project declares under the eval's own name; this one is not declared there. Install "
+            "it into the eval's environment, then re-run the pair."
+        )
     elif outcome == "excluded-stalled":
         minutes = round((ev.get("limit_seconds") or defaults.preflight_timeout) / 60)
         out.append("  - **Reason**: `provider-not-responding (stalled)`")
