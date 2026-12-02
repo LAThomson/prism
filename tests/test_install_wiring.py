@@ -117,6 +117,18 @@ def test_install_and_uninstall_both_read_the_manifest():
     assert "< <(gitignore_entries)" in (REPO_ROOT / "install.sh").read_text()
 
 
+def test_every_subagent_module_is_linked():
+    # A target's subagents/ is a real folder of per-file links, so the agents
+    # import a module there only if it is linked; r01's Explorer died on a
+    # missing `subagents.uptake_tools`
+    tracked = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "subagents/*.py"], capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert "subagents/uptake_tools.py" in tracked
+    missing = [rel for rel in tracked if rel not in LINKED]
+    assert not missing, f"install_manifest.sh does not link {missing}"
+
+
 def test_every_linked_file_exists_and_is_listed_once():
     assert len(LINKED) == len(set(LINKED)), "a file is listed twice"
     for rel in LINKED:
