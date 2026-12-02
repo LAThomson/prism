@@ -82,6 +82,7 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 ### Fixes
 
+- A findings report written before a spare-time follow-up now has no placeholders for the follow-up's result. Instead it opens with one line saying the follow-up is still running and its result will be added as an addendum, and the lead removes that line once the addendum is in. A battery run had left a placeholder in its headline.
 - The run status command no longer calls a run finished while a helper is still working. A lead writes its findings report before a spare-time follow-up, so the report's existence alone had shown runs as finished hours early. A finished run's end time is now the later of its report and its last helper.
 - The run status command (and the panel's run tab) now reads a science-of-evals run as one while it is still surveying headroom, before its first iteration. It had shown such runs as model forensics at phase 0 when the log carried a "Phase 1" heading and no Explorer had run yet; a `headroom/` folder, a headroom survey's helper or a `## Headroom Survey` heading now marks the run as science of evals.
 
