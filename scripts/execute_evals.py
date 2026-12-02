@@ -1509,14 +1509,42 @@ def machine_capacity(measured: dict[str, Any] | None, nproc: int | None, sandbox
     return max(1, limits[binding]), f"{binding} ({detail})"
 
 
-def target_in_flight(capacity: int, live_runs: int, hand_set_in_flight: int = 0) -> int:
-    """This run's share of the machine: an even split of what hand-set runs leave.
+def hand_set_take(capacity: int, live_runs: int, level: int) -> int:
+    """What a run whose concurrency was set by hand holds: its level, capped by an even share.
+
+    The level a lead or Executor asks for is a ceiling, not a reservation:
+    alone it is kept in full, but while other runs share the machine the run
+    holds no more than an even share, so it can't leave the others at the
+    floor.
+
+    Parameters
+    ----------
+    capacity : int
+        From `machine_capacity`.
+    live_runs : int
+        Live runs on the machine, however sized, this one included.
+    level : int
+        The samples in flight it asked for.
+
+    Returns
+    -------
+    int
+        E.g. 78 alone; 20 beside three other runs on a capacity of 80; 10
+        when it asked for 10. Never below the shared floor.
+    """
+    if live_runs <= 1:
+        return level
+    return min(level, max(capacity // live_runs, AUTO_MIN_SHARED))
+
+
+def target_in_flight(capacity: int, live_runs: int, hand_set_levels: list[int] | None = None) -> int:
+    """An automatically sized run's share of the machine: an even split of what hand-set runs take.
 
     A run never waits for room: arriving beside a run that holds everything,
-    it takes its share at once (the memory headroom covers the overlap) and
-    the older run drops to its share at its next condition start. Runs whose
-    concurrency was set by hand keep their fixed level, so the automatic runs
-    split only what those leave.
+    it takes its share at once (the memory headroom covers the overlap), and
+    the older run's running conditions are retuned down to theirs. A run set
+    by hand takes at most an even share (`hand_set_take`); one asking for
+    less leaves the rest to the automatic runs.
 
     Parameters
     ----------
@@ -1524,19 +1552,21 @@ def target_in_flight(capacity: int, live_runs: int, hand_set_in_flight: int = 0)
         From `machine_capacity`.
     live_runs : int
         Live automatically sized runs on the machine, this one included.
-    hand_set_in_flight : int
-        Samples in flight held by live hand-set runs.
+    hand_set_levels : list[int] | None
+        The levels live hand-set runs asked for.
 
     Returns
     -------
     int
-        E.g. 20 alone, 10 beside one other automatic run, 5 beside a
-        hand-set run holding 15; never below the floors.
+        E.g. 20 alone, 10 beside one other automatic run, 20 for each of
+        three beside a hand-set run asking for 78 of 80; never below the floors.
     """
-    free = capacity - hand_set_in_flight
-    if live_runs <= 1 and hand_set_in_flight <= 0:
+    levels = hand_set_levels or []
+    if live_runs <= 1 and not levels:
         return max(capacity, AUTO_MIN_ALONE)
-    return max(free // max(live_runs, 1), AUTO_MIN_SHARED)
+    runs = max(live_runs, 1) + len(levels)
+    taken = sum(hand_set_take(capacity, runs, level) for level in levels)
+    return max((capacity - taken) // max(live_runs, 1), AUTO_MIN_SHARED)
 
 
 def split_in_flight(in_flight: int, unfinished: int) -> tuple[int, int]:
@@ -1771,17 +1801,17 @@ def unregister_live_run(path: str) -> None:
         pass
 
 
-def machine_load() -> tuple[int, int, int]:
+def machine_load() -> tuple[int, list[int]]:
     """The live runs on this machine, split by how they were sized; dead entries are pruned.
 
     Returns
     -------
-    tuple[int, int, int]
-        ``(automatic runs, hand-set runs, samples in flight held by hand-set
-        runs)``: e.g. ``(1, 1, 30)`` for an automatic run beside a hand-set
-        run of 3 × 10.
+    tuple[int, list[int]]
+        ``(automatic runs, the level each hand-set run asked for)``: e.g.
+        ``(1, [30])`` for an automatic run beside a hand-set run of 3 × 10.
     """
-    automatic = hand_set_runs = hand_set_in_flight = 0
+    automatic = 0
+    hand_set_levels: list[int] = []
     for entry in glob.glob(os.path.join(_run_registry(), "*.json")):
         try:
             with open(entry) as f:
@@ -1791,11 +1821,10 @@ def machine_load() -> tuple[int, int, int]:
         if not _pid_alive(data.get("pid"), data.get("pid_start")):
             unregister_live_run(entry)  # a killed run never cleaned up
         elif data.get("hand_set_in_flight"):
-            hand_set_runs += 1
-            hand_set_in_flight += int(data["hand_set_in_flight"])
+            hand_set_levels.append(int(data["hand_set_in_flight"]))
         else:
             automatic += 1
-    return automatic, hand_set_runs, hand_set_in_flight
+    return automatic, hand_set_levels
 
 
 def count_live_runs() -> int:
@@ -1806,8 +1835,8 @@ def count_live_runs() -> int:
     int
         E.g. 2 while another Prism run is executing evals; at least 1.
     """
-    automatic, hand_set_runs, _ = machine_load()
-    return max(automatic + hand_set_runs, 1)
+    automatic, hand_set_levels = machine_load()
+    return max(automatic + len(hand_set_levels), 1)
 
 
 def run_single(
@@ -3294,37 +3323,50 @@ def run_worker(run_dir: str) -> int:
                         status.data["zero_sample_pairs"] = sorted(status.data["zero_sample_pairs"] + [r.id])
             elif kind == "reduction":
                 status.data["concurrency"]["reductions"].append(asdict(payload))
-            elif kind == "launch":
-                status.data["concurrency"]["auto"]["launches"].append({"pair": payload["id"], **sizing, "conditions_at_once": payload["width"], "connections": payload["connections"]})
-            elif kind == "retune":
-                status.data["concurrency"]["auto"].setdefault("retunes", []).append({"pair": payload["id"], "at": _now(), **sizing, "connections": payload["connections"]})
+            elif kind in ("launch", "retune"):
+                # Automatic sizing's record, or a hand-set run's under its ceiling
+                record = status.data["concurrency"].get("auto") or status.data["concurrency"]["ceiling"]
+                if kind == "launch":
+                    record["launches"].append({"pair": payload["id"], **sizing, "conditions_at_once": payload["width"], "connections": payload["connections"]})
+                else:
+                    record.setdefault("retunes", []).append({"pair": payload["id"], "at": _now(), **sizing, "connections": payload["connections"]})
             status.save()
 
-        # --- Automatic sizing ----------------------------------------------
-        # Only when neither knob was set by the request or the Executor: then
-        # every condition start re-asks the machine's capacity and how many
-        # runs share it, so an older run shrinks when a newer one arrives.
-        # A hand-set run registers too, with its fixed level, so automatic
-        # runs split only what it leaves
+        # --- Sizing against the machine's other runs -------------------------
+        # Every condition start re-asks the machine's capacity and how many
+        # runs share it, and running conditions are retuned to the same share
+        # as runs come and go. With neither knob set by the request or the
+        # Executor, the run is sized automatically. A hand-set run registers
+        # its level, and holds it only while alone: beside other runs the
+        # level is a ceiling on an even share
         conc = status.data["concurrency"]
-        size_launch = None
         sizing: dict[str, int] = {}
+        capacity, basis = machine_capacity(conc.get("measured"), (conc.get("resources") or {}).get("nproc"), bool(conc.get("sandbox_detected")))
         if conc.get("max_parallel_source") == "runner default" and conc.get("max_connections_source") == "runner default":
-            capacity, basis = machine_capacity(conc.get("measured"), (conc.get("resources") or {}).get("nproc"), bool(conc.get("sandbox_detected")))
             conc["auto"] = {"capacity": capacity, "basis": basis, "launches": []}
             registry_entry = register_live_run(run_dir)
 
             def size_launch(unfinished: int) -> tuple[int, int]:
-                automatic, hand_set_runs, hand_set = machine_load()
-                n = target_in_flight(capacity, max(automatic, 1), hand_set)
-                sizing.update(live_runs=max(automatic, 1) + hand_set_runs, in_flight=n)
-                if hand_set:
-                    sizing["hand_set_in_flight"] = hand_set
+                automatic, levels = machine_load()
+                runs = max(automatic, 1) + len(levels)
+                n = target_in_flight(capacity, max(automatic, 1), levels)
+                sizing.update(live_runs=runs, in_flight=n)
+                if levels:
+                    sizing["hand_set_in_flight"] = sum(hand_set_take(capacity, runs, level) for level in levels)
                 return split_in_flight(n, unfinished)
         else:
             # No more conditions run at once than there are to run
             held = max(1, min(config.max_parallel, len(commands))) * conc["max_connections"]
+            conc["ceiling"] = {"level": held, "capacity": capacity, "basis": basis, "launches": []}
             registry_entry = register_live_run(run_dir, hand_set_in_flight=held)
+
+            def size_launch(unfinished: int) -> tuple[int, int]:
+                automatic, levels = machine_load()  # this run is among the levels
+                runs = max(automatic + len(levels), 1)
+                take = hand_set_take(capacity, runs, held)
+                sizing.update(live_runs=runs, in_flight=take)
+                width = max(1, min(config.max_parallel, unfinished, take))
+                return width, max(1, min(conc["max_connections"], take // width))
 
         # Samples finished so far, for the lead's status view and the panel's
         # run tab, which would otherwise see a condition's count only at its end
@@ -3333,7 +3375,7 @@ def run_worker(run_dir: str) -> int:
         counter.start()
         try:
             report = execute(commands, config, capture_dir=os.path.join(_quarantine_dir(run_dir), "eval_output"), on_event=on_event, size_launch=size_launch, skip=skip,
-                             retune=retune_conditions if size_launch else None)
+                             retune=retune_conditions)
         finally:
             stop_counting.set()
             counter.join()

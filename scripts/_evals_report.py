@@ -1052,8 +1052,18 @@ def concurrency_section(data: dict[str, Any], defaults: RunnerDefaults) -> list[
             for l in launches
         ) or "none"
         out.append(f"- **Automatic sizing**: capacity {auto['capacity']}, set by {auto['basis']}; {measured}. Condition starts: {starts}")
+    ceiling = c.get("ceiling")
+    if ceiling:
+        # A hand-set level holds only while the run is alone on the machine
+        starts = "; ".join(
+            f"{l['pair']}: {l['in_flight']} in flight, {l['conditions_at_once']} at once × {l['connections']} (live runs {l['live_runs']})"
+            for l in ceiling.get("launches") or []
+        ) or "none"
+        out.append(f"- **Hand-set level as a ceiling**: {ceiling['level']} in flight while alone, at most an even share of capacity {ceiling['capacity']} while other runs share the machine. Condition starts: {starts}")
+    sized = auto or ceiling
+    if sized:
         # Running conditions follow the share as other runs come and go
-        retunes = "; ".join(f"{r['pair']}: to {r['connections']} at {r['at']} (live runs {r.get('live_runs')})" for r in auto.get("retunes") or [])
+        retunes = "; ".join(f"{r['pair']}: to {r['connections']} at {r['at']} (live runs {r.get('live_runs')})" for r in sized.get("retunes") or [])
         out.append(f"- **Live retunes**: {retunes or 'none'}")
     if c.get("reductions"):
         out.append("- **Reductions applied during execution**: " + "; ".join(f"launch {r['batch']}: {r['previous_level']}→{r['new_level']} ({r['reason']})" for r in c["reductions"]))

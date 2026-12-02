@@ -53,13 +53,24 @@ def test_a_newcomer_takes_its_even_share_at_once():
     assert ee.target_in_flight(30, 20) == ee.AUTO_MIN_SHARED
 
 
-def test_automatic_runs_split_only_what_hand_set_runs_leave():
-    # Beside a hand-set run holding 15 of a capacity of 20, an automatic run
-    # takes the other 5; two automatic runs would split them
-    assert ee.target_in_flight(20, 1, hand_set_in_flight=15) == 5
-    assert ee.target_in_flight(20, 2, hand_set_in_flight=10) == 5
-    # A hand-set run holding everything still leaves a few, as when shared
-    assert ee.target_in_flight(20, 1, hand_set_in_flight=30) == ee.AUTO_MIN_SHARED
+def test_a_hand_set_level_is_a_ceiling_on_an_even_share_while_others_run():
+    # Alone, a hand-set run keeps the level it asked for, even above capacity
+    assert ee.hand_set_take(80, 1, 78) == 78
+    assert ee.hand_set_take(80, 1, 120) == 120
+    # Beside three other runs it drops to an even share; below that, its level
+    assert ee.hand_set_take(80, 4, 78) == 20
+    assert ee.hand_set_take(80, 4, 10) == 10
+    # Never below the shared floor
+    assert ee.hand_set_take(20, 10, 30) == ee.AUTO_MIN_SHARED
+
+
+def test_automatic_runs_split_what_hand_set_runs_take():
+    # Overnight, a run set by hand to 78 of 80 left three automatic runs at
+    # the floor; now it takes an even quarter and they split the rest
+    assert ee.target_in_flight(80, 3, [78]) == 20
+    # A hand-set run asking for less than its share leaves the extra to them
+    assert ee.target_in_flight(80, 3, [10]) == 23
+    assert ee.target_in_flight(20, 1, [15]) == 10
 
 
 def test_every_condition_runs_at_once_with_an_even_part_of_the_samples():
@@ -125,10 +136,10 @@ def test_live_runs_are_counted_and_dead_ones_pruned(tmp_path):
 
 def test_a_hand_set_run_is_counted_with_the_samples_it_holds(tmp_path):
     entry = ee.register_live_run(str(tmp_path), hand_set_in_flight=30)
-    assert ee.machine_load() == (0, 1, 30)
+    assert ee.machine_load() == (0, [30])
     # An automatic run arrives (this test's parent process stands in for it)
     _register_other(os.environ["PRISM_RUN_REGISTRY"], os.getppid())
-    assert ee.machine_load() == (1, 1, 30)
+    assert ee.machine_load() == (1, [30])
     assert ee.count_live_runs() == 2
     ee.unregister_live_run(entry)
 
@@ -349,7 +360,13 @@ def test_the_draft_names_a_stop_from_the_lead_as_a_stop(tmp_path, fake_eval_scri
 def test_a_requested_number_turns_automatic_sizing_off(tmp_path, fake_eval_script, monkeypatch):
     data = _run(tmp_path, fake_eval_script, monkeypatch, overrides={"epochs": 2, "max_parallel": 1, "max_connections": 3})
     assert "auto" not in data["concurrency"]
-    assert "Automatic sizing" not in ee.render_report(data)
+    report = ee.render_report(data)
+    assert "Automatic sizing" not in report
+    # Its level is a ceiling: each start records the share it got, here all
+    # of it, since nothing else ran
+    ceiling = data["concurrency"]["ceiling"]
+    assert ceiling["level"] == 3 and [l["connections"] for l in ceiling["launches"]] == [3, 3]
+    assert "- **Hand-set level as a ceiling**: 3 in flight" in report
     # It still registered while it ran, so other runs could leave its share
     # alone, and left the registry when it ended
     assert not os.listdir(os.environ["PRISM_RUN_REGISTRY"])
