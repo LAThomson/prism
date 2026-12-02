@@ -43,6 +43,7 @@ LINKED_FILES=(
     "subagents/__init__.py"
     "subagents/cli.py"
     "subagents/runner.py"
+    "subagents/uptake_tools.py"
 
     "subagents/environment_explorer/__init__.py"
     "subagents/environment_explorer/agent.py"

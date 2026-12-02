@@ -123,6 +123,16 @@ def test_every_linked_file_exists_and_is_listed_once():
         assert (REPO_ROOT / rel).is_file(), f"install_manifest.sh lists {rel}, which does not exist"
 
 
+def test_every_subagent_module_is_linked():
+    # A sub-agent module left out of the manifest is missing from every
+    # installed repo, so the helper importing it fails on launch (the uptake
+    # check's shared module did this to every run of an overnight battery)
+    modules = sorted(str(p.relative_to(REPO_ROOT)) for p in (REPO_ROOT / "subagents").rglob("*.py")
+                     if "__pycache__" not in p.parts)
+    missing = [m for m in modules if m not in LINKED]
+    assert not missing, f"install_manifest.sh does not link {missing}"
+
+
 def test_every_linked_file_is_gitignored():
     entries = _manifest("gitignore_entries")
     for rel in LINKED:
