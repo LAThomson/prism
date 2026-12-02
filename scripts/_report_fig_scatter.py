@@ -21,7 +21,7 @@ from _report_figkit import (
 from _report_stats import RATE_FMT
 
 
-def render(block, run) -> str:
+def render(block, run, ctx) -> str:
     """Fill a ``<chart kind="scatter">`` block from the run's rates.
 
     Parameters
@@ -33,6 +33,9 @@ def render(block, run) -> str:
         adds a faint dashed y = x line, for two rates of the same kind.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -55,7 +58,7 @@ def render(block, run) -> str:
     if diagonal not in ("yes", "no"):
         raise ReportDataError(f'diagonal must be "yes" or "no", not "{diagonal}"')
     cids = chart_conds(block, run, MIN_POINTS, MAX_POINTS)
-    names = shown_names(run, cids)
+    names = shown_names(run, cids, ctx)
 
     # A point needs both rates; name every condition that lacks one.
     missing = [
@@ -71,14 +74,14 @@ def render(block, run) -> str:
         {
             "name": names[c],
             "kind": role_of(run, c),
-            "about": cond_about(c),
+            "about": cond_about(c, ctx),
             "x": (run.rates[x_key][c].k, run.rates[x_key][c].n),
             "y": (run.rates[y_key][c].k, run.rates[y_key][c].n),
         }
         for c in cids
     ]
-    xm = {"name": measure_label(x_key), "desc": measure_desc(run, x_key)}
-    ym = {"name": measure_label(y_key), "desc": measure_desc(run, y_key)}
+    xm = {"name": measure_label(x_key, ctx), "desc": measure_desc(run, x_key, ctx)}
+    ym = {"name": measure_label(y_key, ctx), "desc": measure_desc(run, y_key, ctx)}
     return figure_html(scatter_svg(points, xm, ym, diagonal == "yes", alt), title)
 
 

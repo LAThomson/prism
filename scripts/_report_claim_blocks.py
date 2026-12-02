@@ -15,17 +15,17 @@ import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
 
-import _report_block_kit as _kit
 from _report_block_kit import (
     Block,
+    FillContext,
+    cells_of,
     comparator_for,
+    cond_label,
     condition,
     fill_nested,
-    need,
-    cells_of,
-    cond_label,
     measure_label,
     model_label,
+    need,
     noise_for,
 )
 from _report_data import Mean, Rate, ReportDataError, RunData, is_edit
@@ -239,7 +239,7 @@ def _order_card(inner: str) -> str:
     return "\n".join(part for *_, part in sorted(placed))
 
 
-def render_claim(block: Block, run: RunData) -> str:
+def render_claim(block: Block, run: RunData, ctx: FillContext) -> str:
     """One claim row: heading, dot plot, check tag, and the writer's card.
 
     Parameters
@@ -250,6 +250,9 @@ def render_claim(block: Block, run: RunData) -> str:
         rates files; ``cond`` is its only attribute.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -280,7 +283,7 @@ def render_claim(block: Block, run: RunData) -> str:
     if not is_edit(cond):
         raise ReportDataError(f"{cid} is a {cond.role} condition; a claim is about an edited condition")
     if cells:
-        per_model = [(model_label(run.conditions[c].model), _record_figures(run, c), c) for c in cells]
+        per_model = [(model_label(run.conditions[c].model, ctx), _record_figures(run, c), c) for c in cells]
         missing = [c for _, f, c in per_model if f is None]
         if missing:
             raise ReportDataError(f"no rates for {', '.join(missing)} and its control")
@@ -296,17 +299,16 @@ def render_claim(block: Block, run: RunData) -> str:
 
     # --- the writer's card: heading to the row, the rest to the body. While
     # it fills, the claim's measure is the default for the values inside it.
-    outer = (_kit._CTX.claim_measure, _kit._CTX.claim_base) if _kit._CTX is not None else (None, None)
-    if _kit._CTX is not None:
-        verdict = run.verdicts.get(cells[0] if cells else cid)
-        _kit._CTX.claim_measure = fig.measure
-        # A cell's comparator is one model's; values in a multi-model card name their cells.
-        _kit._CTX.claim_base = verdict.compared_with if verdict is not None and not cells else None
+    # The nested fill starts from this context, so the card's blocks see both.
+    outer = (ctx.claim_measure, ctx.claim_base)
+    verdict = run.verdicts.get(cells[0] if cells else cid)
+    ctx.claim_measure = fig.measure
+    # A cell's comparator is one model's; values in a multi-model card name their cells.
+    ctx.claim_base = verdict.compared_with if verdict is not None and not cells else None
     try:
-        inner = fill_nested(_order_card(block.inner), run, block.line)
+        inner = fill_nested(_order_card(block.inner), run, block.line, ctx)
     finally:
-        if _kit._CTX is not None:
-            _kit._CTX.claim_measure, _kit._CTX.claim_base = outer
+        ctx.claim_measure, ctx.claim_base = outer
     m = re.match(r"\s*<h([1-6])\b[^>]*>(.*?)</h\1>", inner, flags=re.S)
     if m is None:
         raise ReportDataError("a claim must start with a heading, e.g. <h3>what the evidence shows</h3>")
@@ -407,7 +409,7 @@ def _check_tag(fig: _Figures) -> str:
     return f'<span class="tag {tag}"{title}>{label}</span>'
 
 
-def render_predict_plot(block: Block, run: RunData) -> str:
+def render_predict_plot(block: Block, run: RunData, ctx: FillContext) -> str:
     """Where each explanation expects the edited rate to land, from the control's rate.
 
     Parameters
@@ -419,6 +421,9 @@ def render_predict_plot(block: Block, run: RunData) -> str:
     run : RunData
         The run. ``cond`` is the control, or an edited condition whose round's
         control is used.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -454,7 +459,7 @@ def render_predict_plot(block: Block, run: RunData) -> str:
     return f'<div class="plot">{svg}</div>'
 
 
-def render_rate_grid(block: Block, run: RunData) -> str:
+def render_rate_grid(block: Block, run: RunData, ctx: FillContext) -> str:
     """Rates, counts and 95% intervals for several arms.
 
     Parameters
@@ -464,6 +469,9 @@ def render_rate_grid(block: Block, run: RunData) -> str:
         is the row (and column) order.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -483,7 +491,7 @@ def render_rate_grid(block: Block, run: RunData) -> str:
     fmts = {m: measure_fmt(run, m) for m in measures}
     # An average's column says its unit, since its cells carry no "%".
     head = "".join(
-        f"<th>{html.escape(measure_label(m) + (f' ({fmts[m].unit})' if not fmts[m].is_rate and fmts[m].unit else ''))}</th>"
+        f"<th>{html.escape(measure_label(m, ctx) + (f' ({fmts[m].unit})' if not fmts[m].is_rate and fmts[m].unit else ''))}</th>"
         for m in measures
     )
     rows = []
@@ -501,6 +509,6 @@ def render_rate_grid(block: Block, run: RunData) -> str:
                 lo, hi = r.wilson95
                 cells.append(f"<td>{r.k}/{r.n} · {r.pct:.1f}% [{lo:.1f}–{hi:.1f}]</td>")
         # A cell's row names its model: the same condition appears once per model.
-        name = cond_label(run, cid) + (f" · {model_label(run.conditions[cid].model)}" if run.conditions[cid].model else "")
+        name = cond_label(run, cid, ctx) + (f" · {model_label(run.conditions[cid].model, ctx)}" if run.conditions[cid].model else "")
         rows.append(f"<tr><th scope=\"row\">{html.escape(name)}</th>{''.join(cells)}</tr>")
     return f'<div class="tablewrap"><table class="rate-grid"><thead><tr><th></th>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'

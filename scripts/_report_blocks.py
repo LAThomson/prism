@@ -21,8 +21,7 @@ import re
 from html.parser import HTMLParser
 from typing import Callable
 
-import _report_block_kit as _kit
-from _report_block_kit import Block, FillResult, FillContext, parse_labels, render_labels
+from _report_block_kit import Block, FillContext, FillResult, parse_labels, render_labels
 from _report_chart_blocks import render_chart, render_round_chart
 from _report_claim_blocks import render_claim, render_predict_plot, render_rate_grid
 from _report_data import ReportDataError, RunData
@@ -39,7 +38,8 @@ from _report_text_blocks import (
 # Each block's renderer, by tag: the blocks of the spec's section 5.3, plus the
 # named-value block ``v`` and the page's display names ``labels`` (whose
 # entries are ``<l>`` elements).
-RENDERERS: dict[str, Callable[[Block, RunData], str]] = {
+# Each takes the block, the run and the fill's context (``FillContext``).
+RENDERERS: dict[str, Callable[[Block, RunData, FillContext], str]] = {
     "round-chart": render_round_chart,
     "claim": render_claim,
     "predict-plot": render_predict_plot,
@@ -221,7 +221,7 @@ def _prescan_labels(spans: list[tuple[int, int, Block]], run: RunData) -> dict[t
     return found
 
 
-def fill(source: str, run: RunData) -> FillResult:
+def fill(source: str, run: RunData, outer: FillContext | None = None) -> FillResult:
     """Replace every known block with markup built from the run.
 
     Parameters
@@ -230,6 +230,9 @@ def fill(source: str, run: RunData) -> FillResult:
         Cleaned page source.
     run : RunData
         The loaded run.
+    outer : FillContext or None
+        The context of the fill this one is nested in (``fill_nested`` passes
+        it, for the blocks inside a block); None for a whole page.
 
     Returns
     -------
@@ -239,20 +242,19 @@ def fill(source: str, run: RunData) -> FillResult:
         copied byte for byte.
     """
     spans, errors = _scan(source)
-    outer = _kit._CTX
     if outer is None:
         # A top-level fill: read the display names from this page alone, so
         # nothing carries over from an earlier fill and block order is free.
         ctx = FillContext(errors, _prescan_labels(spans, run))
     else:
         ctx = FillContext(errors, outer.labels, outer.claim_measure, outer.claim_base)
-    _kit._CTX = ctx  # nested blocks report into this call's errors
     out, pos = [], 0
     for start, end, block in spans:
         out.append(source[pos:start])
         pos = end
         try:
-            out.append(RENDERERS[block.tag](block, run))
+            # Each block gets this call's context; nested blocks report into its errors.
+            out.append(RENDERERS[block.tag](block, run, ctx))
         except ReportDataError as e:
             msg = f"line {block.line}: <{block.tag}>: {e}"
             errors.append(msg)
@@ -264,7 +266,6 @@ def fill(source: str, run: RunData) -> FillResult:
             errors.append(msg)
             out.append(f'<span class="block-error">{html.escape(msg)}</span>')
     out.append(source[pos:])
-    _kit._CTX = outer
     page = "".join(out)
     if outer is None:
         page = _tag_proposed_tests(page)

@@ -13,7 +13,7 @@ uncertainty.
 
 from __future__ import annotations
 
-from _report_block_kit import cond_about, attr_list, measure_label, need, noise_for
+from _report_block_kit import attr_list, cond_about, measure_label, need, noise_for
 from _report_chart_blocks import chart_conds, chart_measure, figure_html, measure_desc, role_of, shown_names
 from _report_data import Mean, ReportDataError, wilson
 from _report_figkit import (
@@ -23,7 +23,7 @@ from _report_figkit import (
 from _report_stats import RATE_FMT, MeasureFmt, diff_ci, mean_diff_ci, measure_fmt
 
 
-def render(block, run) -> str:
+def render(block, run, ctx) -> str:
     """Fill a ``<chart kind="profile">`` block from the run's rates.
 
     Parameters
@@ -36,6 +36,9 @@ def render(block, run) -> str:
         control in ``conds``.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -75,7 +78,7 @@ def render(block, run) -> str:
             )
         ref = cids.index(controls[0]) if controls else None
 
-    names = shown_names(run, cids)
+    names = shown_names(run, cids, ctx)
 
     def cell(m: str, c: str):
         """A rate as its count and total; an average as its Mean, drawn in its own units."""
@@ -85,12 +88,12 @@ def render(block, run) -> str:
         return r if isinstance(r, Mean) else (r.k, r.n)
 
     rows = [
-        {"name": names[c], "kind": role_of(run, c), "about": cond_about(c), "cells": {m: cell(m, c) for m in measures}}
+        {"name": names[c], "kind": role_of(run, c), "about": cond_about(c, ctx), "cells": {m: cell(m, c) for m in measures}}
         for c in cids
     ]
     # An average's noise band is in its own units, like its values.
     cols = [
-        {"key": m, "name": measure_label(m), "desc": measure_desc(run, m), "noise": noise_for(run, m), "fmt": measure_fmt(run, m)}
+        {"key": m, "name": measure_label(m, ctx), "desc": measure_desc(run, m, ctx), "noise": noise_for(run, m), "fmt": measure_fmt(run, m)}
         for m in measures
     ]
     # A panel drawn without a band says why in the caption, so a reader

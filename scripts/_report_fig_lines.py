@@ -49,7 +49,7 @@ def _names(block, attr: str) -> list[str]:
     return [s.strip() for s in raw.split(",")] if raw.strip() else []
 
 
-def render(block, run) -> str:
+def render(block, run, ctx) -> str:
     """Fill a ``<chart kind="lines">`` block from the run's rates.
 
     Parameters
@@ -64,6 +64,9 @@ def render(block, run) -> str:
         more than one). ``measure`` defaults to the run's primary measure.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -95,7 +98,7 @@ def render(block, run) -> str:
         condition(run, c)
         if c not in rates or not rates[c].n:
             raise ReportDataError(f"{c} has no rate on '{measure}': mark its cell '-' or pick a measure it was rated on")
-    names = shown_names(run, list(dict.fromkeys(cids)))
+    names = shown_names(run, list(dict.fromkeys(cids)), ctx)
     fmt = measure_fmt(run, measure)
     # A rate's point carries its count and total; an average's its Mean.
     value = (lambda c: {"k": rates[c].k, "n": rates[c].n}) if fmt.is_rate else (lambda c: {"mean": rates[c]})
@@ -104,13 +107,13 @@ def render(block, run) -> str:
             "name": series[i] if series else None,
             "points": [
                 None if c == "-" else
-                {**value(c), "kind": role_of(run, c), "about": cond_about(c), "cond": names[c]}
+                {**value(c), "kind": role_of(run, c), "about": cond_about(c, ctx), "cond": names[c]}
                 for c in row
             ],
         }
         for i, row in enumerate(grid)
     ]  # fmt: skip
-    svg = lines_svg(rows, levels, measure_label(measure), block.attrs.get("x-title") or None, alt, fmt=fmt)
+    svg = lines_svg(rows, levels, measure_label(measure, ctx), block.attrs.get("x-title") or None, alt, fmt=fmt)
     return figure_html(svg, title)
 
 

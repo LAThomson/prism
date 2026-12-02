@@ -45,7 +45,7 @@ def _values(eps: list, name: str) -> tuple[list[float | None], str]:
     return [e.values.get(name) for e in eps], "log"
 
 
-def render(block, run) -> str:
+def render(block, run, ctx) -> str:
     """Fill a ``<chart kind="split">`` block from the run's per-episode data.
 
     Parameters
@@ -61,6 +61,9 @@ def render(block, run) -> str:
         Rows are drawn in ``conds`` order.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -78,7 +81,7 @@ def render(block, run) -> str:
     if measure == by:
         raise ReportDataError(f"measure and by are both '{measure}': split the behaviour by a different feature")
     cids = chart_conds(block, run, 1, MAX_ROWS)
-    names = shown_names(run, cids)
+    names = shown_names(run, cids, ctx)
 
     rows, sources = [], {measure: set(), by: set()}
     for c in cids:
@@ -103,7 +106,7 @@ def render(block, run) -> str:
         with_f = [m for m, f in pairs if f == 1]
         without = [m for m, f in pairs if f == 0]
         rows.append({
-            "name": names[c], "about": cond_about(c),
+            "name": names[c], "about": cond_about(c, ctx),
             "with": (int(sum(with_f)), len(with_f)), "without": (int(sum(without)), len(without)),
         })  # fmt: skip
 
@@ -121,9 +124,9 @@ def render(block, run) -> str:
             same = " (not the graded rates measure of that name)" if name in run.measure_text else ""
             descs[name] = f"The eval logs' per-episode '{name}' score field{same}"
         else:
-            descs[name] = measure_desc(run, name)
-    mm = {"name": measure_label(measure), "desc": descs[measure]}
-    fm = {"name": measure_label(by), "desc": descs[by]}
+            descs[name] = measure_desc(run, name, ctx)
+    mm = {"name": measure_label(measure, ctx), "desc": descs[measure]}
+    fm = {"name": measure_label(by, ctx), "desc": descs[by]}
     return figure_html(split_svg(rows, mm, fm, alt), title)
 
 

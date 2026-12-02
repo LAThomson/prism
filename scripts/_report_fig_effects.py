@@ -48,7 +48,7 @@ def diff_text(d: float) -> str:
     return s
 
 
-def render(block, run) -> str:
+def render(block, run, ctx) -> str:
     """Fill a ``<chart kind="effects">`` block from the run's rates.
 
     Parameters
@@ -62,6 +62,9 @@ def render(block, run) -> str:
         under round headings, in the writer's order within each round.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -94,7 +97,7 @@ def render(block, run) -> str:
             f"{', '.join(controls)} {'is an unmodified control' if len(controls) == 1 else 'are unmodified controls'}: "
             "list only edits, since each edit's effect is measured against its own control automatically"
         )
-    names = shown_names(run, cids)
+    names = shown_names(run, cids, ctx)
     rows_by_round: dict[int, list[dict]] = {}
     for c in cids:
         cond = run.conditions[c]
@@ -114,8 +117,8 @@ def render(block, run) -> str:
         rows_by_round.setdefault(cond.iteration, []).append({
             "name": names[c],
             "kind": role_of(run, c),
-            "about": cond_about(c),
-            "vs": names.get(comp.cid) or cond_label(run, comp.cid),
+            "about": cond_about(c, ctx),
+            "vs": names.get(comp.cid) or cond_label(run, comp.cid, ctx),
             "stacked": stacked,
             # A rate's two counts, or an average's two Means.
             "edit": (rates[c].k, rates[c].n) if fmt.is_rate else rates[c],
@@ -124,11 +127,11 @@ def render(block, run) -> str:
 
     # Rounds in run order; headings only when the rows span more than one.
     many = len(rows_by_round) > 1
-    groups = [{"label": round_label(i) if many else None, "rows": rows_by_round[i]} for i in sorted(rows_by_round)]
+    groups = [{"label": round_label(i, ctx) if many else None, "rows": rows_by_round[i]} for i in sorted(rows_by_round)]
     # In a multi-model run each model has its own band: drawn only when every row is on one model.
     models = {run.conditions[c].model for c in cids}
     band = noise_for(run, measure, cids[0]) if len(models) == 1 else None
-    return figure_html(effects_svg(groups, band, measure_label(measure), alt, fmt=fmt), title)
+    return figure_html(effects_svg(groups, band, measure_label(measure, ctx), alt, fmt=fmt), title)
 
 
 def _lower_first(s: str) -> str:

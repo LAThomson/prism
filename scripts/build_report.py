@@ -89,7 +89,7 @@ from _report_data import CELL_SEP, Mean, ReportDataError, RunData, load_run, rou
 from _report_episodes import samples as _episode_samples  # noqa: E402
 from _report_episodes import episodes  # noqa: E402
 from _report_stats import measure_fmt  # noqa: E402
-from _report_line_edit import same_warnings, apply_edits, opening_view, parse_edits  # noqa: E402
+from _report_line_edit import apply_edits, opening_view, parse_edits, same_warnings  # noqa: E402
 from _report_logs import dump_all  # noqa: E402
 from _report_page import OPENING, assemble, plain_text  # noqa: E402
 from _report_views import page_text, setting_view  # noqa: E402

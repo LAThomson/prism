@@ -1,13 +1,16 @@
 """Shared pieces of the report block renderers.
 
-Holds the ``Block`` and ``FillResult`` records, the per-fill context (``_CTX``),
-the argument and run-lookup helpers, the page's display names (``<labels>``),
-phrase highlighting, and the measure/noise lookups that every renderer module
-uses. This module imports no renderer module at load time.
+Holds the ``Block`` and ``FillResult`` records, the per-fill context
+(``FillContext``), the argument and run-lookup helpers, the page's display
+names (``<labels>``), phrase highlighting, and the measure/noise lookups that
+every renderer module uses. This module imports no renderer module at load
+time.
 
-``_CTX`` is reassigned by ``fill`` (in ``_report_blocks``), so other modules
-must read it as ``_report_block_kit._CTX`` through the module, never copy it
-with ``from _report_block_kit import _CTX``.
+``fill`` (in ``_report_blocks``) makes one ``FillContext`` per call and passes
+it to every renderer as its third argument; a renderer hands it on to the
+helpers that read display names or the enclosing claim's measure, and to
+``fill_nested`` for the blocks inside its own. Nothing here keeps a context
+between calls.
 """
 
 from __future__ import annotations
@@ -133,20 +136,22 @@ def cells_of(run: RunData, cid: str) -> list[str]:
     return [cells[m] for m in run.models if m in cells]
 
 
-def model_label(model: str) -> str:
+def model_label(model: str, ctx: FillContext | None) -> str:
     """A model's display name.
 
     Parameters
     ----------
     model : str
         The model slug of a cell (its log folder's name).
+    ctx : FillContext or None
+        The fill's context, holding the page's display names; None outside a fill.
 
     Returns
     -------
     str
         The writer's ``<l model="...">`` label, else the slug.
     """
-    return writer_label("model", model) or model
+    return writer_label("model", model, ctx) or model
 
 
 def highlight(text: str, find: str) -> str:
@@ -189,18 +194,7 @@ def highlight(text: str, find: str) -> str:
     return f"{head}{html.escape(before)}<mark>{html.escape(find)}</mark>{html.escape(after)}{tail}"
 
 
-def _claim_measure() -> str | None:
-    """The measure of the claim being filled, while its card's blocks fill.
-
-    Returns
-    -------
-    str or None
-        The enclosing claim's measure, or None outside a claim.
-    """
-    return _CTX.claim_measure if _CTX is not None else None
-
-
-def value_measure(run: RunData, block: Block, cid: str) -> str | None:
+def value_measure(run: RunData, block: Block, cid: str, ctx: FillContext) -> str | None:
     """The measure a ``<v>`` for one condition reads.
 
     Parameters
@@ -211,6 +205,9 @@ def value_measure(run: RunData, block: Block, cid: str) -> str | None:
         The value block; a ``measure`` attribute always wins.
     cid : str
         The condition it names.
+    ctx : FillContext
+        The fill's context: inside a claim's card it holds the claim's
+        measure and comparator.
 
     Returns
     -------
@@ -224,11 +221,11 @@ def value_measure(run: RunData, block: Block, cid: str) -> str | None:
     """
     if block.attrs.get("measure"):
         return block.attrs["measure"]
-    if _CTX is not None and _CTX.claim_base == cid and _CTX.claim_measure:
-        return _CTX.claim_measure
+    if ctx.claim_base == cid and ctx.claim_measure:
+        return ctx.claim_measure
     if (verdict := run.verdicts.get(cid)) is not None:
         return verdict.measure
-    return _claim_measure() or run.primary_measure
+    return ctx.claim_measure or run.primary_measure
 
 
 def noise_for(run: RunData, measure: str | None, cid: str | None = None) -> float | None:
@@ -259,16 +256,18 @@ def noise_for(run: RunData, measure: str | None, cid: str | None = None) -> floa
 
 @dataclass
 class FillContext:
-    """State of one top-level ``fill`` call, shared by the blocks it fills.
+    """State of one ``fill`` call, passed to every block it fills.
 
-    ``errors`` is the error list nested blocks report into (so a block inside
-    a claim fails loudly too); ``labels`` holds the writer's display names
-    from its ``<labels>`` block, found by a pre-scan so block order does not
-    matter. ``claim_measure`` is the measure of the claim
+    ``errors`` is the call's error list, which a nested fill's errors are
+    copied into (so a block inside a claim fails loudly too); ``labels``
+    holds the writer's display names from its ``<labels>`` block, found by a
+    pre-scan of the top-level page so block order does not matter, and shared
+    with every nested fill. ``claim_measure`` is the measure of the claim
     whose card is being filled, so a control's value block inside it reads
     the same measure; ``claim_base`` is that claim's comparator when it is an
-    earlier edit, whose figures then read the claim's measure too. Both live
-    only while that ``fill`` runs.
+    earlier edit, whose figures then read the claim's measure too. The claim
+    sets both on its own context while its card fills, and a nested fill
+    starts from them.
     """
 
     errors: list[str]
@@ -276,8 +275,6 @@ class FillContext:
     claim_measure: str | None = None
     claim_base: str | None = None  # the claim's comparator, when it is an earlier edit
 
-
-_CTX: FillContext | None = None
 
 
 # --- display names ------------------------------------------------------------
@@ -317,7 +314,7 @@ def clean_name(name: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def writer_label(kind: str, key: str) -> str | None:
+def writer_label(kind: str, key: str, ctx: FillContext | None) -> str | None:
     """The writer's display name for a condition, measure, round or model, if it gave one.
 
     Parameters
@@ -327,16 +324,18 @@ def writer_label(kind: str, key: str) -> str | None:
         edit's hover note (keyed by condition id).
     key : str
         Condition id, measure key, round number or model name.
+    ctx : FillContext or None
+        The fill's context, holding the page's display names; None outside a fill.
 
     Returns
     -------
     str or None
         The label, or None outside a fill or when the page names none.
     """
-    return _CTX.labels.get((kind, key)) if _CTX is not None else None
+    return ctx.labels.get((kind, key)) if ctx is not None else None
 
 
-def cond_label(run: RunData, cid: str) -> str:
+def cond_label(run: RunData, cid: str, ctx: FillContext | None) -> str:
     """A condition's display name.
 
     Parameters
@@ -345,6 +344,8 @@ def cond_label(run: RunData, cid: str) -> str:
         The run.
     cid : str
         Condition id.
+    ctx : FillContext or None
+        The fill's context, holding the page's display names; None outside a fill.
 
     Returns
     -------
@@ -355,16 +356,20 @@ def cond_label(run: RunData, cid: str) -> str:
     base = run.conditions[cid].base if cid in run.conditions else None
     if cid not in run.conditions and cells_of(run, cid):
         base, cid = cid, cells_of(run, cid)[0]
-    return writer_label("cond", cid) or (base and writer_label("cond", base)) or clean_name(run.conditions[cid].name)
+    return (
+        writer_label("cond", cid, ctx) or (base and writer_label("cond", base, ctx)) or clean_name(run.conditions[cid].name)
+    )
 
 
-def cond_about(cid: str) -> str | None:
+def cond_about(cid: str, ctx: FillContext | None) -> str | None:
     """The writer's brief note on what an edit was, shown when a reader hovers its name in a chart.
 
     Parameters
     ----------
     cid : str
         Condition id.
+    ctx : FillContext or None
+        The fill's context, holding the page's display names; None outside a fill.
 
     Returns
     -------
@@ -373,39 +378,43 @@ def cond_about(cid: str) -> str | None:
         will be deployed whatever it scores"; None when the page gives none.
     """
     base = cid.partition(CELL_SEP)[0]
-    return writer_label("about", cid) or writer_label("about", base)
+    return writer_label("about", cid, ctx) or writer_label("about", base, ctx)
 
 
-def measure_label(measure: str) -> str:
+def measure_label(measure: str, ctx: FillContext | None) -> str:
     """A measure's display name.
 
     Parameters
     ----------
     measure : str
         Measure key.
+    ctx : FillContext or None
+        The fill's context, holding the page's display names; None outside a fill.
 
     Returns
     -------
     str
         The writer's label, else the cleaned key.
     """
-    return writer_label("measure", measure) or clean_name(measure)
+    return writer_label("measure", measure, ctx) or clean_name(measure)
 
 
-def round_label(index: int) -> str:
+def round_label(index: int, ctx: FillContext | None) -> str:
     """A round's display name.
 
     Parameters
     ----------
     index : int
         Round number (0 is the start).
+    ctx : FillContext or None
+        The fill's context, holding the page's display names; None outside a fill.
 
     Returns
     -------
     str
         The writer's label (e.g. "Prediction 1"), else "Start" or "Round N".
     """
-    return writer_label("round", str(index)) or ("Start" if index == 0 else f"Round {index}")
+    return writer_label("round", str(index), ctx) or ("Start" if index == 0 else f"Round {index}")
 
 
 def parse_labels(block: Block, run: RunData) -> dict[tuple[str, str], str]:
@@ -470,7 +479,7 @@ def parse_labels(block: Block, run: RunData) -> dict[tuple[str, str], str]:
     return out
 
 
-def render_labels(block: Block, run: RunData) -> str:
+def render_labels(block: Block, run: RunData, ctx: FillContext) -> str:
     """The page's display names: checked here, shown nowhere themselves.
 
     Parameters
@@ -479,6 +488,8 @@ def render_labels(block: Block, run: RunData) -> str:
         ``<labels>`` (see ``parse_labels``).
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context (unused: the names reach it through the pre-scan).
 
     Returns
     -------
@@ -490,7 +501,7 @@ def render_labels(block: Block, run: RunData) -> str:
     return ""
 
 
-def fill_nested(text: str, run: RunData, line: int) -> str:
+def fill_nested(text: str, run: RunData, line: int, ctx: FillContext) -> str:
     """Fill the data blocks inside a block's inner html.
 
     Parameters
@@ -503,6 +514,10 @@ def fill_nested(text: str, run: RunData, line: int) -> str:
     line : int
         Source line of the outer block's opening tag; nested error lines are
         shifted to be page-relative.
+    ctx : FillContext
+        The context of the ``fill`` call filling the outer block: the nested
+        fill starts from its labels and claim measure, and reports into its
+        errors.
 
     Returns
     -------
@@ -512,12 +527,11 @@ def fill_nested(text: str, run: RunData, line: int) -> str:
     """
     from _report_blocks import fill  # deferred: _report_blocks imports this module
 
-    res = fill(text, run)
-    if _CTX is not None:
-        for err in res.errors:
-            err = re.sub(r"^line (\d+)", lambda m: f"line {int(m[1]) + line - 1}", err)
-            if err not in _CTX.errors:  # scan errors were already reported by the outer pass
-                _CTX.errors.append(err)
+    res = fill(text, run, ctx)
+    for err in res.errors:
+        err = re.sub(r"^line (\d+)", lambda m: f"line {int(m[1]) + line - 1}", err)
+        if err not in ctx.errors:  # scan errors were already reported by the outer pass
+            ctx.errors.append(err)
     return res.html
 
 

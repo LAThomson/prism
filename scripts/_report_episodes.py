@@ -27,7 +27,7 @@ from typing import Any
 
 from inspect_ai.log import read_eval_log
 
-from _report_block_kit import writer_label
+from _report_block_kit import FillContext, writer_label
 from _report_data import ReportDataError, RunData
 from _report_logs import answer_graded, final_answer
 
@@ -354,7 +354,7 @@ def field_values(run, cids: list[str], field: str) -> dict[str, list[float]]:
     return out
 
 
-def field_title(field: str, source: str = "log") -> str:
+def field_title(field: str, source: str, ctx: FillContext) -> str:
     """A field's name in plain words, for an axis title or a legend.
 
     Parameters
@@ -365,6 +365,8 @@ def field_title(field: str, source: str = "log") -> str:
         ``"rows"`` or ``"log"`` (see `field_source`). The writer's label for a
         measure names the graded measure, so it is used only for its rows,
         never for a log score field that happens to share the name.
+    ctx : FillContext
+        The fill's context, holding the page's display names.
 
     Returns
     -------
@@ -379,8 +381,8 @@ def field_title(field: str, source: str = "log") -> str:
         return text[:1].upper() + text[1:]
     words = " ".join(field.replace("_", " ").split())
     if source == "rows":
-        return writer_label("measure", field) or "Per-episode " + words
-    return f"Per-episode {words} (the eval's scorer)" if writer_label("measure", field) else f"Per-episode {words}"
+        return writer_label("measure", field, ctx) or "Per-episode " + words
+    return f"Per-episode {words} (the eval's scorer)" if writer_label("measure", field, ctx) else f"Per-episode {words}"
 
 
 def clear_cache() -> None:

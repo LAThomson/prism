@@ -17,14 +17,14 @@ from inspect_ai.log import read_eval_log
 
 from _report_block_kit import (
     Block,
-    _claim_measure,
+    FillContext,
     condition,
     control_for,
     highlight,
-    need,
-    value_measure,
     model_label,
+    need,
     noise_for,
+    value_measure,
 )
 from _report_data import Condition, Mean, ReportDataError, RunData, is_edit
 from _report_stats import measure_fmt
@@ -273,7 +273,7 @@ def _read_base_file(run: RunData, file: str) -> str:
 # --- renderers --------------------------------------------------------------
 
 
-def render_v(block: Block, run: RunData) -> str:
+def render_v(block: Block, run: RunData, ctx: FillContext) -> str:
     """A named run value: rate, count, average, SD, noise, n, kappa or cost.
 
     Parameters
@@ -287,6 +287,9 @@ def render_v(block: Block, run: RunData) -> str:
         the primary measure's.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -298,7 +301,7 @@ def render_v(block: Block, run: RunData) -> str:
     """
     (k,) = need(block, "k")
     if k == "noise":
-        measure = block.attrs.get("measure") or _claim_measure() or run.primary_measure
+        measure = block.attrs.get("measure") or ctx.claim_measure or run.primary_measure
         # In a multi-model run each model has its own band: `cond` names a
         # cell (any condition on that model) to say which.
         cell = block.attrs.get("cond")
@@ -328,7 +331,7 @@ def render_v(block: Block, run: RunData) -> str:
         if kappa is None:
             raise ReportDataError(f"no kappa recorded for {cid}")
         return f"{kappa:.2f}"
-    measure = value_measure(run, block, cid)
+    measure = value_measure(run, block, cid, ctx)
     rate = run.rates.get(measure or "", {}).get(cid)
     if rate is None:
         raise ReportDataError(f"no rate for {cid} on measure '{measure}'")
@@ -393,7 +396,7 @@ def _date_range(stamps: list[str]) -> str:
     return f"{lo.day} {lo:%b %Y} – {hi.day} {hi:%b %Y}"
 
 
-def render_run_facts(block: Block, run: RunData) -> str:
+def render_run_facts(block: Block, run: RunData, ctx: FillContext) -> str:
     """The run's facts line: model, serving route, eval, dates and cost.
 
     Parameters
@@ -403,6 +406,9 @@ def render_run_facts(block: Block, run: RunData) -> str:
     run : RunData
         The run. Model, eval and dates come from the logs' headers; the route
         is the model id's provider prefix; cost is the spend total.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -418,7 +424,7 @@ def render_run_facts(block: Block, run: RunData) -> str:
         # A multi-model run lists every model (by the page's names), routes in the same order.
         served = list(dict.fromkeys(h.eval.model for h in headers))
         if run.models and len(served) > 1:
-            facts.append(("Models", ", ".join(model_label(m) for m in run.models)))
+            facts.append(("Models", ", ".join(model_label(m, ctx) for m in run.models)))
         else:
             facts.append(("Model", served[0]))
         routes = list(dict.fromkeys(_PROVIDERS.get(m.split("/")[0].lower(), m.split("/")[0]) for m in served if "/" in m))
@@ -601,7 +607,7 @@ def _draft_diff(run: RunData, cid: str) -> str:
     return _diff_spans("\n".join(old), "\n".join(new))
 
 
-def render_edit_text(block: Block, run: RunData) -> str:
+def render_edit_text(block: Block, run: RunData, ctx: FillContext) -> str:
     """A condition's wording change against base.
 
     Parameters
@@ -611,6 +617,9 @@ def render_edit_text(block: Block, run: RunData) -> str:
         to one file.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -639,7 +648,7 @@ def render_edit_text(block: Block, run: RunData) -> str:
     return "".join(out)
 
 
-def render_env_quote(block: Block, run: RunData) -> str:
+def render_env_quote(block: Block, run: RunData, ctx: FillContext) -> str:
     """A highlighted quote from a base environment file.
 
     Parameters
@@ -648,6 +657,9 @@ def render_env_quote(block: Block, run: RunData) -> str:
         ``<env-quote file="..." find="..."></env-quote>``.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -730,7 +742,7 @@ def answer_label(answer: str) -> tuple[str, str | None]:
     return text[:_ANSWER_MAX].rsplit(" ", 1)[0] + " …", text
 
 
-def render_excerpt(block: Block, run: RunData) -> str:
+def render_excerpt(block: Block, run: RunData, ctx: FillContext) -> str:
     """A highlighted passage from one episode, labelled from the log.
 
     Parameters
@@ -739,6 +751,9 @@ def render_excerpt(block: Block, run: RunData) -> str:
         ``<excerpt sample="c_xxxx[/id]/epoch" find="..."></excerpt>``.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -758,7 +773,7 @@ def render_excerpt(block: Block, run: RunData) -> str:
     who, cls = ("Edited", "ed") if is_edit(run.conditions[s.cid]) else ("Control", "ctl")
     # A multi-model run's quote names its model, since the same condition ran on several.
     if run.conditions[s.cid].model:
-        who += f" · {html.escape(model_label(run.conditions[s.cid].model))}"
+        who += f" · {html.escape(model_label(run.conditions[s.cid].model, ctx))}"
     if s.graded is not None:
         # The eval's grade, not the model's answer: say what it scored.
         what = f"{s.graded} scored" if s.graded else "scored"
@@ -775,7 +790,7 @@ def render_excerpt(block: Block, run: RunData) -> str:
     )
 
 
-def render_proposed_edit(block: Block, run: RunData) -> str:
+def render_proposed_edit(block: Block, run: RunData, ctx: FillContext) -> str:
     """A wording change proposed but not run.
 
     Parameters
@@ -784,6 +799,9 @@ def render_proposed_edit(block: Block, run: RunData) -> str:
         ``<proposed-edit file="..." find="...">replacement</proposed-edit>``.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------

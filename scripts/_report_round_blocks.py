@@ -15,11 +15,12 @@ import re
 from _report_block_kit import (
     ATTR_RE,
     Block,
+    FillContext,
+    cells_of,
     comparator_for,
+    cond_label,
     condition,
     fill_nested,
-    cells_of,
-    cond_label,
     measure_label,
     model_label,
     round_label,
@@ -28,7 +29,7 @@ from _report_chart_blocks import chart_measure
 from _report_claim_blocks import figures, plain_reason
 from _report_data import Condition, Mean, Rate, ReportDataError, RunData, is_edit
 from _report_stats import MeasureFmt, measure_fmt
-from _report_text_blocks import before_dir, short_change, env_files
+from _report_text_blocks import before_dir, env_files, short_change
 
 # The edits table shows each edit's largest changed region only, cut to about
 # a line or two (the spec's approved mock-up has cells of 10 to 30 words); the
@@ -94,7 +95,7 @@ def _signed(delta: float) -> str:
     return f"{'−' if delta < 0 else '+'}{abs(delta):.1f}"
 
 
-def render_rounds(block: Block, run: RunData) -> str:
+def render_rounds(block: Block, run: RunData, ctx: FillContext) -> str:
     """The round list: one entry per round, with check chips and the round's summary.
 
     Parameters
@@ -109,6 +110,9 @@ def render_rounds(block: Block, run: RunData) -> str:
         "Round N" unless the page's ``<labels>`` names them.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -124,7 +128,7 @@ def render_rounds(block: Block, run: RunData) -> str:
         rid = attrs.get("round", "")
         if rid != "report" and (not rid.isdigit() or int(rid) not in indexes):
             raise ReportDataError(f"note needs round=\"N\" naming a round of this run, or round=\"report\" (got '{rid}')")
-        idx, text = (rid if rid == "report" else int(rid)), fill_nested(m.group(2), run, block.line)
+        idx, text = (rid if rid == "report" else int(rid)), fill_nested(m.group(2), run, block.line, ctx)
         if "severity" in attrs:
             if attrs["severity"] not in ("major", "minor"):
                 raise ReportDataError(f"severity must be major or minor, not '{attrs['severity']}'")
@@ -165,10 +169,10 @@ def render_rounds(block: Block, run: RunData) -> str:
             # A multi-model run lists each edit once per model, and each model
             # can have its own check, so the chip says which model it is.
             model = run.conditions[cid].model
-            name = cond_label(run, cid) + (f" on {model_label(model)}" if model else "")
+            name = cond_label(run, cid, ctx) + (f" on {model_label(model, ctx)}" if model else "")
             chips.append(f'<span class="{cls}">{mark}{html.escape(name)} {change}</span>')
         record = html.escape(rnd.summary) if rnd.summary else None
-        items.append(entry(rnd.index, round_label(rnd.index), chips, record))
+        items.append(entry(rnd.index, round_label(rnd.index, ctx), chips, record))
     if "report" in summaries or "report" in problems:
         items.append(entry("report", "Report", [], None))
     no_mark = f" · no mark: {' or '.join(sorted(unmarked))}" if unmarked else ""
@@ -238,7 +242,7 @@ def _wording(run: RunData, cond: Condition, find: str | None = None) -> tuple[st
     return was, now + more if now != "–" else now
 
 
-def render_edits_table(block: Block, run: RunData) -> str:
+def render_edits_table(block: Block, run: RunData, ctx: FillContext) -> str:
     """Every edited condition: original wording, edited wording, rate and check.
 
     Parameters
@@ -253,6 +257,9 @@ def render_edits_table(block: Block, run: RunData) -> str:
         edit not measured on it shows "–".
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -311,7 +318,7 @@ def render_edits_table(block: Block, run: RunData) -> str:
         fig = figures(run, cond.cid)
         if cond.base:
             per = [(run.conditions[c].model, values(c)) for c in cells_of(run, cond.base)]
-            rate = "<br>".join(f"{html.escape(model_label(m))}: {t}" for m, t in per if t) or "–"
+            rate = "<br>".join(f"{html.escape(model_label(m, ctx))}: {t}" for m, t in per if t) or "–"
         else:
             rate = values(cond.cid) or "–"
         if fig and fig.check:
@@ -326,7 +333,7 @@ def render_edits_table(block: Block, run: RunData) -> str:
         # An edit stacked on an earlier edit shows only what it adds, and its
         # rate starts from that edit's, so the row says which edit it built on.
         base = run.conditions[v.compared_with] if (v := run.verdicts.get(cond.cid)) and v.compared_with else None
-        on = f'<span class="on">+ on {html.escape(cond_label(run, base.cid))}:</span> ' if base is not None else ""
+        on = f'<span class="on">+ on {html.escape(cond_label(run, base.cid, ctx))}:</span> ' if base is not None else ""
         rows.append(f"<tr{cls}><td>{on}{html.escape(was)}</td><td>{html.escape(now)}</td><td>{rate}</td><td>{check}</td></tr>")
     if not rows:
         raise ReportDataError("the run has no edited conditions")
@@ -334,14 +341,14 @@ def render_edits_table(block: Block, run: RunData) -> str:
     # by name (with an average's unit), and averages from verdicts as "Result".
     if measure:
         fmt = measure_fmt(run, measure)
-        col = measure_label(measure) + (f" ({fmt.unit})" if not fmt.is_rate and fmt.unit else "")
+        col = measure_label(measure, ctx) + (f" ({fmt.unit})" if not fmt.is_rate and fmt.unit else "")
     else:
         col = "Rate" if kinds <= {"rate"} else "Result"
     table = (
         '<div class="tablewrap"><table class="edits"><thead><tr><th>Original wording</th><th>Edited wording</th>'
         f'<th>{html.escape(col)}</th><th>Check</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
     )
-    return table + fill_nested(_SHOW_RE.sub("", block.inner), run, block.line)
+    return table + fill_nested(_SHOW_RE.sub("", block.inner), run, block.line, ctx)
 
 
 # One writer pick inside <edits-table>: <show cond="c_x" find="..."/>.

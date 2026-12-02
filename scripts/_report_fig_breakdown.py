@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from _report_block_kit import cond_about, attr_list, need
+from _report_block_kit import attr_list, cond_about, need
 from _report_chart_blocks import chart_conds, figure_html, shown_names
 from _report_data import ReportDataError
 from _report_figkit import (
@@ -276,7 +276,7 @@ def apply_order(cats: list[dict], counts: dict[str, list[int]], order: list[str]
 # --- the block ---------------------------------------------------------------------------
 
 
-def render(block, run) -> str:
+def render(block, run, ctx) -> str:
     """Fill a ``<chart kind="breakdown">`` block from the run's eval logs.
 
     Parameters
@@ -290,6 +290,9 @@ def render(block, run) -> str:
         fixes the category order by display name.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -322,7 +325,7 @@ def render(block, run) -> str:
         values = field_values(run, cids, by)
         source = field_source(run, cids, by)
         # The legend's lead is short: "Accuracy", not "Per-episode accuracy".
-        lead = field_title(by, source).removeprefix("Per-episode ")
+        lead = field_title(by, source, ctx).removeprefix("Per-episode ")
         lead = lead[:1].upper() + lead[1:]
         average = by in run.rates and run.info(by).kind == "mean" and source == "rows"
         cats, counts = value_categories(values, by, lead, average)
@@ -330,8 +333,8 @@ def render(block, run) -> str:
     if order:
         cats, counts = apply_order(cats, counts, order)
 
-    names = shown_names(run, cids)
-    rows = [{"name": names[c], "about": cond_about(c), "counts": counts[c]} for c in cids]
+    names = shown_names(run, cids, ctx)
+    rows = [{"name": names[c], "about": cond_about(c, ctx), "counts": counts[c]} for c in cids]
     return figure_html(breakdown_svg(rows, cats, alt, lead), title)
 
 

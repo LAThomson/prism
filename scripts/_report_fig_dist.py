@@ -61,7 +61,7 @@ def _unit(field: str, values: list[float], average: bool = False) -> dict:
 # --- the block ---------------------------------------------------------------------------
 
 
-def render(block, run) -> str:
+def render(block, run, ctx) -> str:
     """Fill a ``<chart kind="dist">`` block from the run's per-episode values.
 
     Parameters
@@ -75,6 +75,9 @@ def render(block, run) -> str:
         ``scale="log"`` draws a log axis, for spread-out values only.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -99,9 +102,9 @@ def render(block, run) -> str:
     if set(distinct) <= {0.0, 1.0}:
         raise ReportDataError(f"'{field}' is yes/no; show its rate with kind=\"bars\"")
 
-    names = shown_names(run, cids)
-    rows = [{"name": names[c], "kind": role_of(run, c), "about": cond_about(c), "values": values[c]} for c in cids]
-    return figure_html(dist_svg(rows, alt, field_title(field, field_source(run, cids, field)), unit, log=scale == "log"), title)
+    names = shown_names(run, cids, ctx)
+    rows = [{"name": names[c], "kind": role_of(run, c), "about": cond_about(c, ctx), "values": values[c]} for c in cids]
+    return figure_html(dist_svg(rows, alt, field_title(field, field_source(run, cids, field), ctx), unit, log=scale == "log"), title)
 
 
 # --- layout constants -------------------------------------------------------------------

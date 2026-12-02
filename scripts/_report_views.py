@@ -90,8 +90,8 @@ def setting_view(run: RunData) -> str:
         if not is_edit(cond):
             continue
         verdict = run.verdicts.get(cond.cid)
-        against = cond_label(run, verdict.compared_with) if verdict is not None and verdict.compared_with else "the unmodified environment"
-        parts.append(f"#### {cond.cid} ({cond_label(run, cond.cid)}), against {against}")
+        against = cond_label(run, verdict.compared_with, None) if verdict is not None and verdict.compared_with else "the unmodified environment"
+        parts.append(f"#### {cond.cid} ({cond_label(run, cond.cid, None)}), against {against}")
         before = before_dir(run, cond)
         if before is None or cond.env_dir is None or not cond.env_dir.is_dir():
             parts += ["", "(no environment folder to compare)", ""]

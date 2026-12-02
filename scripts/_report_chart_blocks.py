@@ -17,18 +17,19 @@ import re
 
 from _report_block_kit import (
     Block,
+    FillContext,
+    attr_list,
     clean_name,
     comparator_for,
-    condition,
-    control_for,
-    writer_label,
-    attr_list,
-    need,
     cond_about,
     cond_label,
+    condition,
+    control_for,
     model_label,
+    need,
     noise_for,
     round_label,
+    writer_label,
 )
 from _report_data import Rate, ReportDataError, RunData, is_edit
 from _report_stats import measure_fmt
@@ -37,7 +38,8 @@ from _report_svg import bar_chart_svg, round_chart_svg
 
 # --- the figure menu ----------------------------------------------------------
 # Figure kinds drawn by their own module, ``_report_fig_<kind>.py``, each with
-# ``render(block, run) -> str``. The helpers below are what those modules share.
+# ``render(block, run, ctx) -> str`` (``ctx`` is the fill's ``FillContext``).
+# The helpers below are what those modules share.
 
 FIGURE_KINDS = ("profile", "effects", "lines", "scatter", "breakdown", "dist", "split")
 
@@ -208,7 +210,7 @@ def rates_only(run: RunData, m: str, figure: str) -> str:
     return m
 
 
-def measure_desc(run: RunData, m: str) -> str:
+def measure_desc(run: RunData, m: str, ctx: FillContext) -> str:
     """What a measure counts in full, for hover tips beside its short name.
 
     (The scatter and split figures also title their axes with it.)
@@ -219,6 +221,8 @@ def measure_desc(run: RunData, m: str) -> str:
         The run.
     m : str
         Measure name.
+    ctx : FillContext
+        The fill's context, holding the page's display names.
 
     Returns
     -------
@@ -226,10 +230,10 @@ def measure_desc(run: RunData, m: str) -> str:
         The Analyst's description, else the writer's name for it, else the
         cleaned key, without a trailing full stop.
     """
-    return (run.measure_text.get(m) or writer_label("measure", m) or clean_name(m)).strip().rstrip(".")
+    return (run.measure_text.get(m) or writer_label("measure", m, ctx) or clean_name(m)).strip().rstrip(".")
 
 
-def measure_axis(run: RunData, m: str) -> str:
+def measure_axis(run: RunData, m: str, ctx: FillContext) -> str:
     """What a measure is called on a chart's value axis.
 
     Parameters
@@ -238,6 +242,8 @@ def measure_axis(run: RunData, m: str) -> str:
         The run.
     m : str
         Measure name.
+    ctx : FillContext
+        The fill's context, holding the page's display names.
 
     Returns
     -------
@@ -246,10 +252,10 @@ def measure_axis(run: RunData, m: str) -> str:
         the Analyst's description, else the cleaned key, without a trailing
         full stop; e.g. ``"Concealment among note-readers"``.
     """
-    return (writer_label("measure", m) or run.measure_text.get(m) or clean_name(m)).strip().rstrip(".")
+    return (writer_label("measure", m, ctx) or run.measure_text.get(m) or clean_name(m)).strip().rstrip(".")
 
 
-def shown_names(run: RunData, cids: list[str]) -> dict[str, str]:
+def shown_names(run: RunData, cids: list[str], ctx: FillContext) -> dict[str, str]:
     """Display names for the chosen conditions, made unique.
 
     Parameters
@@ -258,18 +264,20 @@ def shown_names(run: RunData, cids: list[str]) -> dict[str, str]:
         The run.
     cids : list[str]
         Conditions to be drawn together.
+    ctx : FillContext
+        The fill's context, holding the page's display names.
 
     Returns
     -------
     dict[str, str]
         cid -> name; a name two chosen conditions share gets its id appended.
     """
-    names = {c: cond_label(run, c) for c in cids}
+    names = {c: cond_label(run, c, ctx) for c in cids}
     taken = list(names.values())
     return {c: (f"{n} ({c})" if taken.count(n) > 1 else n) for c, n in names.items()}
 
 
-def render_chart(block: Block, run: RunData) -> str:
+def render_chart(block: Block, run: RunData, ctx: FillContext) -> str:
     """A figure from the menu, drawn from the run's rates or per-episode data.
 
     Parameters
@@ -281,6 +289,9 @@ def render_chart(block: Block, run: RunData) -> str:
         documents its attributes. Any other kind is refused with the menu.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -292,7 +303,7 @@ def render_chart(block: Block, run: RunData) -> str:
     if kind in FIGURE_KINDS:
         # Each menu kind lives in its own module, imported by name when first
         # drawn (the modules import this one, so not at the top).
-        return importlib.import_module(f"_report_fig_{kind}").render(block, run)
+        return importlib.import_module(f"_report_fig_{kind}").render(block, run, ctx)
     if kind != "bars":
         menu = ", ".join(("bars",) + FIGURE_KINDS)
         raise ReportDataError(f"unknown chart kind '{kind}' (use one of: {menu})")
@@ -305,7 +316,7 @@ def render_chart(block: Block, run: RunData) -> str:
     have = [c for c in cids if c in rates]
     if not have:
         raise ReportDataError(f"no rates for measure '{measure}' in the chosen conditions")
-    shown = shown_names(run, cids)
+    shown = shown_names(run, cids, ctx)
     fmt = measure_fmt(run, measure)
     rows = []
     for c in have:
@@ -314,11 +325,11 @@ def render_chart(block: Block, run: RunData) -> str:
         size = {"k": r.k} if isinstance(r, Rate) else {"sd": r.sd}
         rows.append({
             "name": shown[c], "pct": r.value, "lo": lo, "hi": hi, "kind": role_of(run, c),
-            **size, "n": r.n, "about": cond_about(c),
+            **size, "n": r.n, "about": cond_about(c, ctx),
         })  # fmt: skip
     # The axis says what the measure is, with its unit: the writer's name for
     # it, else the Analyst's description, else the cleaned key.
-    desc = writer_label("measure", measure) or run.measure_text.get(measure) or clean_name(measure)
+    desc = writer_label("measure", measure, ctx) or run.measure_text.get(measure) or clean_name(measure)
     svg = bar_chart_svg(rows, _band_for(run, measure, have), alt, fmt.axis_title(desc.strip().rstrip(".")), fmt=fmt)
     return figure_html(svg, title)
 
@@ -347,7 +358,7 @@ def _band_for(run: RunData, measure: str, cids: list[str]) -> float | None:
     return noise_for(run, measure, cids[0]) if len(models) == 1 else None
 
 
-def render_round_chart(block: Block, run: RunData) -> str:
+def render_round_chart(block: Block, run: RunData, ctx: FillContext) -> str:
     """The whole run on one measure: a row per condition, grouped by round.
 
     Parameters
@@ -358,6 +369,9 @@ def render_round_chart(block: Block, run: RunData) -> str:
         ``alt`` the chart's accessible title.
     run : RunData
         The run.
+    ctx : FillContext
+        The fill's context: the page's display names, the enclosing claim's
+        measure and the error list nested blocks report into.
 
     Returns
     -------
@@ -399,16 +413,16 @@ def render_round_chart(block: Block, run: RunData) -> str:
                     stacks.setdefault(base.cid, []).append(i)
             base_round = {c: r.index for r in run.rounds for c in r.cids}
             groups.append({
-                "label": round_label(rnd.index),
+                "label": round_label(rnd.index, ctx),
                 # Each row carries its 95% interval, drawn as a whisker.
-                "rows": [(cond_label(run, c), rates[c].value, role_of(run, c), *(fmt.clip(v) for v in rates[c].ci95)) for c in order],
-                "abouts": {i: a for i, c in enumerate(order) if (a := cond_about(c))},
+                "rows": [(cond_label(run, c, ctx), rates[c].value, role_of(run, c), *(fmt.clip(v) for v in rates[c].ci95)) for c in order],
+                "abouts": {i: a for i, c in enumerate(order) if (a := cond_about(c, ctx))},
                 "control": 0 if own is not None and own.cid in have else None,
                 "stacks": [
                     {
-                        "name": f"{cond_label(run, b)} ({round_label(base_round[b])})" if b in base_round else cond_label(run, b),
+                        "name": f"{cond_label(run, b, ctx)} ({round_label(base_round[b], ctx)})" if b in base_round else cond_label(run, b, ctx),
                         "pct": rates[b].value,
-                        "about": cond_about(b),
+                        "about": cond_about(b, ctx),
                         "rows": rows,
                     }
                     for b, rows in stacks.items()
@@ -417,7 +431,7 @@ def render_round_chart(block: Block, run: RunData) -> str:
         return groups
 
     # The axis says what the measure is, as the conventional charts do.
-    axis = fmt.axis_title(measure_axis(run, measure))
+    axis = fmt.axis_title(measure_axis(run, measure, ctx))
     # The scroll box lets a phone keep the chart's text readable by scrolling
     # it sideways rather than shrinking it (see the page's CSS).
     if not run.models:
@@ -428,7 +442,7 @@ def render_round_chart(block: Block, run: RunData) -> str:
         panels = []
         for model in run.models:
             cell = next((c for g in run.rounds for c in g.cids if run.conditions[c].model == model), None)
-            panels.append((model_label(model), round_groups(model), noise_for(run, measure, cell)))
+            panels.append((model_label(model, ctx), round_groups(model), noise_for(run, measure, cell)))
     panels = [p for p in panels if p[1]]
     if not panels:
         raise ReportDataError(f"no rates for measure '{measure}'")
