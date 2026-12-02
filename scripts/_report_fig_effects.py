@@ -74,10 +74,8 @@ def render(block, run) -> str:
         A control in ``conds``, an edit with no comparator, or an edit or
         comparator with no rate on the measure.
     """
-    from _report_blocks import (
-        _comparator_for, _need, chart_conds, chart_measure, cond_about, cond_label, figure_html,
-        measure_label, noise_for, role_of, round_label, shown_names,
-    )  # fmt: skip
+    from _report_block_kit import _comparator_for, cond_about, cond_label, measure_label, _need, noise_for, round_label
+    from _report_chart_blocks import chart_conds, chart_measure, figure_html, role_of, shown_names
     from _report_data import is_edit
 
     title, alt = _need(block, "title", "alt")

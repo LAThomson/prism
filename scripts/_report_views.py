@@ -20,7 +20,8 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
-from _report_blocks import _before_dir, _base_dir, cond_label, env_text_files
+from _report_text_blocks import _base_dir, _before_dir, env_text_files
+from _report_block_kit import cond_label
 from _report_data import RunData, is_edit
 
 # Files bigger than this are data (question banks, logs), not wording. Small,

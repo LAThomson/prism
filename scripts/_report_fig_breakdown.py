@@ -17,7 +17,8 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from _report_blocks import _list, _need, chart_conds, cond_about, figure_html, shown_names
+from _report_block_kit import cond_about, _list, _need
+from _report_chart_blocks import chart_conds, figure_html, shown_names
 from _report_data import ReportDataError
 from _report_figkit import (
     FIG_W, LEGEND_ROW, LEGEND_SIZE, Key, Linear, cut, esc, figure, hit, label, legend, num, pct, text_w,

@@ -82,7 +82,8 @@ from typing import Any
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import launch_subagent  # noqa: E402
-from _report_blocks import FillResult, fill, parse_page_source  # noqa: E402
+from _report_blocks import fill, parse_page_source  # noqa: E402
+from _report_block_kit import FillResult  # noqa: E402
 from _report_checks import check  # noqa: E402
 from _report_data import CELL_SEP, Mean, ReportDataError, RunData, load_run, round_folders  # noqa: E402
 from _report_episodes import _samples as _episode_samples  # noqa: E402

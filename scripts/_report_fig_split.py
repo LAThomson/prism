@@ -67,7 +67,8 @@ def render(block, run) -> str:
     str
         The figure with its caption.
     """
-    from _report_blocks import _need, chart_conds, cond_about, figure_html, measure_desc, measure_label, rates_only, shown_names
+    from _report_block_kit import cond_about, measure_label, _need
+    from _report_chart_blocks import chart_conds, figure_html, measure_desc, rates_only, shown_names
     from _report_episodes import episodes
 
     title, alt = _need(block, "title", "alt")

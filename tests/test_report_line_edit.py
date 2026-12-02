@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from _report_blocks import FillResult
+from _report_block_kit import FillResult
 from _report_line_edit import apply_edits, opening_parts, opening_view, parse_edits
 
 SOURCE = """<labels><l cond="c_1">Control</l></labels>

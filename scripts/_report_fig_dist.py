@@ -21,7 +21,8 @@ from __future__ import annotations
 import math
 import random
 
-from _report_blocks import _need, chart_conds, cond_about, figure_html, role_of, shown_names
+from _report_block_kit import cond_about, _need
+from _report_chart_blocks import chart_conds, figure_html, role_of, shown_names
 from _report_data import ReportDataError
 from _report_episodes import TRANSCRIPT_FIELDS, field_source, field_title, field_values
 from _report_figkit import (

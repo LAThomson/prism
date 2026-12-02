@@ -5,11 +5,13 @@ blocks" (section 5.3 of ``docs/superpowers/specs/2026-11-23-html-reports-design.
 taught to the Writer by its contract). ``fill`` replaces each block with
 markup built from the run's data, so every figure, quote and final answer is
 exact. Writer prose outside the blocks passes through byte for byte. The
-renderers live in ``_report_block_kit`` (shared pieces and display names),
-``_report_text_blocks``, ``_report_claim_blocks``, ``_report_round_blocks``
-and ``_report_chart_blocks``; this module parses the
-page, dispatches each block through ``RENDERERS`` (whose keys are the block
-names) and re-exports every name the rest of the codebase imports from here.
+renderers live in ``_report_text_blocks`` (values, quotes and run facts),
+``_report_claim_blocks`` (evidence cards and the plots and tables in them),
+``_report_round_blocks`` (the round list and edits table) and
+``_report_chart_blocks`` (the figure menu and round chart), all built on the
+shared pieces and display names of ``_report_block_kit``. This module parses
+the page and dispatches each block through ``RENDERERS`` (whose keys are the
+block names); every other name is imported from the module that defines it.
 """
 
 from __future__ import annotations
@@ -20,96 +22,12 @@ from html.parser import HTMLParser
 from typing import Callable
 
 import _report_block_kit as _kit
-from _report_block_kit import (  # noqa: F401 - re-exported private names
-    _ABOUT_MAX_WORDS,
-    _ATTR_RE,
-    _CHANGE_CONTEXT_WORDS,
-    _CONTEXT_CHARS,
-    _L_RE,
-    _LONG_CHANGE_WORDS,
-    _SENTENCE_END_RE,
-    Block,
-    FillResult,
-    _clean_name,
-    _claim_measure,
-    _comparator_for,
-    _condition,
-    _control_for,
-    _fill_nested,
-    _FillContext,
-    _highlight,
-    _label,
-    _list,
-    _need,
-    _parse_labels,
-    _value_measure,
-    cells_of,
-    cond_about,
-    cond_label,
-    measure_label,
-    model_label,
-    noise_for,
-    render_labels,
-    round_label,
-)
-from _report_chart_blocks import (  # noqa: F401 - re-exported names
-    _CAPTION_EXTRA_RE,
-    FIGURE_KINDS,
-    check_caption,
-    chart_conds,
-    chart_measure,
-    figure_html,
-    measure_desc,
-    rates_only,
-    render_chart,
-    render_round_chart,
-    role_of,
-    shown_names,
-)
-from _report_claim_blocks import (  # noqa: F401 - re-exported names
-    _CARD_PLOT_TAGS,
-    _REASONS,
-    _check_tag,
-    _Figures,
-    _figures,
-    _order_card,
-    _plain_reason,
-    _record_figures,
-    _TopLevel,
-    render_claim,
-    render_predict_plot,
-    render_rate_grid,
-)
+from _report_block_kit import Block, FillResult, _FillContext, _parse_labels, render_labels
+from _report_chart_blocks import render_chart, render_round_chart
+from _report_claim_blocks import render_claim, render_predict_plot, render_rate_grid
 from _report_data import ReportDataError, RunData
-from _report_round_blocks import (  # noqa: F401 - re-exported names
-    _SHOW_RE,
-    _signed,
-    _wording,
-    render_edits_table,
-    render_rounds,
-)
-from _report_text_blocks import (  # noqa: F401 - re-exported names
-    _ANSWER_MAX,
-    _CODE_CONTEXT_LINES,
-    _CODE_SUFFIXES,
-    _DUMP_MARKER_RE,
-    _HASH_COMMENT_SUFFIXES,
-    _LEADING_VERDICT_RE,
-    _PROVIDERS,
-    _answer_label,
-    _base_dir,
-    _before_dir,
-    _code_scan,
-    _date_range,
-    _diff_spans,
-    _draft_diff,
-    _highlight_code,
-    _log_headers,
-    _read_base_file,
-    _short_change,
-    _strip_dump_markers,
-    env_files,
-    env_text_files,
+from _report_round_blocks import render_edits_table, render_rounds
+from _report_text_blocks import (
     render_edit_text,
     render_env_quote,
     render_excerpt,

@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
-from _report_blocks import FillResult
+from _report_block_kit import FillResult
 from _report_checks import _V_RE, _word_count
 from _report_page import OPENING_PARTS, SETTING_RE, plain_text
 

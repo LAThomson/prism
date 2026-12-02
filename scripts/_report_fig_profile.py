@@ -13,10 +13,8 @@ uncertainty.
 
 from __future__ import annotations
 
-from _report_blocks import (
-    _list, _need, chart_conds, chart_measure, cond_about, figure_html, measure_desc,
-    measure_label, noise_for, role_of, shown_names,
-)  # fmt: skip
+from _report_block_kit import cond_about, _list, measure_label, _need, noise_for
+from _report_chart_blocks import chart_conds, chart_measure, figure_html, measure_desc, role_of, shown_names
 from _report_data import Mean, ReportDataError, wilson
 from _report_figkit import (
     FIG_W, LEGEND_ROW, Key, Linear, cut, esc, few_ticks, figure, hit, hwhisker, label, legend, marker, num, pct,

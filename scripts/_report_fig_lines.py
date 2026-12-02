@@ -20,9 +20,8 @@ weaker evidence.
 
 from __future__ import annotations
 
-from _report_blocks import (
-    _condition, _need, chart_measure, cond_about, figure_html, measure_label, role_of, shown_names,
-)  # fmt: skip
+from _report_block_kit import cond_about, _condition, measure_label, _need
+from _report_chart_blocks import chart_measure, figure_html, role_of, shown_names
 from _report_data import Mean, ReportDataError, wilson
 from _report_figkit import (
     FIG_W, LEGEND_ROW, LEGEND_TIPS, Key, Linear, cut, esc, figure, hit, label, legend, marker, nice_ticks, num, pct,

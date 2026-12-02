@@ -18,7 +18,8 @@ import html
 import itertools
 import re
 
-from _report_blocks import FillResult, _answer_label, _base_dir, _comparator_for, _log_headers, env_text_files
+from _report_block_kit import FillResult, _comparator_for
+from _report_text_blocks import _answer_label, _base_dir, env_text_files, _log_headers
 from _report_data import CELL_SEP, Mean, RunData, is_edit
 from _report_stats import measure_fmt
 from _report_page import OPENING, SETTING_RE, plain_text
