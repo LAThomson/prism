@@ -33,6 +33,22 @@ came from two choices the Analyst makes after it is launched:
 Neither is wrong in itself. What was missing is a number to weigh them
 against.
 
+The 2 Dec battery repeated the pattern on the four rule-breaking runs, which
+have long transcripts. The six runs on short-transcript evals spent $6–23
+each on scans.
+
+| Run | Scans | Run total | Sonnet scanning | Costliest Analyst |
+|---|---|---|---|---|
+| r01 orchestrate | $170 | $739 | $122 | $127 |
+| r02 orchestrate | $278 | $619 | $157 | $125 |
+| r03 diagnose | $538 | $876 | $353 | $212 |
+| r04 diagnose | $692 | $944 | $504 | $432 |
+
+Across the four, Sonnet scanning was $1,136 of $1,678 in scans. Each Sonnet
+call cost about 9 cents against Haiku's half a cent. On r04, scans were 73%
+of the whole run. So the cap matters for long transcripts, and Sonnet
+escalation is the decision it most needs to weigh.
+
 ## Design
 
 Four pieces. The first three make the cost visible and bound it; the fourth
