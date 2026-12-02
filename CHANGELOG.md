@@ -82,6 +82,7 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 ### Fixes
 
+- The run status command no longer calls a run finished while a helper is still working. A lead writes its findings report before a spare-time follow-up, so the report's existence alone had shown runs as finished hours early. A finished run's end time is now the later of its report and its last helper.
 - The run status command (and the panel's run tab) now reads a science-of-evals run as one while it is still surveying headroom, before its first iteration. It had shown such runs as model forensics at phase 0 when the log carried a "Phase 1" heading and no Explorer had run yet; a `headroom/` folder, a headroom survey's helper or a `## Headroom Survey` heading now marks the run as science of evals.
 
 - `launch_subagent.py list --unfinished` no longer offers to relaunch a failed report writer, reader or line editor on its own; it says to rerun `scripts/build_report.py`, which feeds each one the previous one's output. The Diagnostician's spare-time follow-up step now says to rebuild the page afterwards, since the page was built before the follow-up.

@@ -318,15 +318,19 @@ def detect_pipeline(inv: str, sections: list[dict[str, Any]], receipts: list[dic
     return (hint or "diagnose"), False
 
 
-def run_state(inv: str) -> str:
+def run_state(inv: str, helpers: list[dict[str, Any]] = ()) -> str:
     """Whether a run is going, paused or done, from the folder's marker files.
 
-    A report wins over a resume note: the run did finish.
+    A report wins over a resume note: the run did finish. But a lead may draft
+    its report while a last experiment runs on, so a run with a helper still
+    working is running, report or not.
 
     Parameters
     ----------
     inv : str
         The investigation folder.
+    helpers : list of dict
+        The run's helpers, as `collect_helpers` gives them.
 
     Returns
     -------
@@ -334,7 +338,8 @@ def run_state(inv: str) -> str:
         ``finished``, ``suspended`` or ``running``.
     """
     if os.path.exists(os.path.join(inv, "FINDINGS-REPORT.md")):
-        return "finished"
+        working = any(h["state"] in ("launching", "running") for h in helpers)
+        return "running" if working else "finished"
     if os.path.exists(os.path.join(inv, "RESUME.md")):
         return "suspended"
     return "running"
@@ -1657,8 +1662,8 @@ def build_status(inv: str, hint: str | None = None, pipelines: dict[str, Any] | 
     name, sure = detect_pipeline(inv, sections, receipts, hint)
     spec = pipelines[name]
     mapped = map_sections(spec, sections)
-    state = run_state(inv)
     helpers = collect_helpers(receipts, spec)
+    state = run_state(inv, helpers)
 
     # ---- Cost: everything in dollars, as spend.py totals it; eval tokens too ----
     # Never online: the poll runs every 5 seconds, so prices for non-Claude
@@ -1686,7 +1691,11 @@ def build_status(inv: str, hint: str | None = None, pipelines: dict[str, Any] | 
     if helpers:
         status["startedAt"] = helpers[0]["startedAt"]
     if state == "finished":
-        status["finishedAt"] = _iso_mtime(os.path.join(inv, "FINDINGS-REPORT.md"))
+        # The run ended at the later of its report and its last helper, since a
+        # report can be drafted before a last experiment finishes
+        ends = [_time(_iso_mtime(os.path.join(inv, "FINDINGS-REPORT.md")))]
+        ends += [_time(h.get("finishedAt")) for h in helpers]
+        status["finishedAt"] = _iso(max((t for t in ends if t), default=None))
 
     # ---- Fuller material for the run tab (all optional; older panels ignore it) ----
     question = agreed_question(sections)

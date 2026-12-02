@@ -311,7 +311,16 @@ def test_suspended_run(forensics, tmp_path):
     assert _status(forensics, tmp_path)["state"] == "suspended"
 
 
+def _finish_helpers(inv: Path, finished: str = "2026-11-08T11:00:00+00:00") -> None:
+    """Mark every running helper's receipt as cleanly finished at ``finished``."""
+    for path in inv.rglob("receipt_*.json"):
+        body = json.loads(path.read_text())
+        if body["state"] == "running":
+            path.write_text(json.dumps({**body, "state": "finished", "exit_code": 0, "finished_at": finished}))
+
+
 def test_finished_run_points_at_the_report(forensics, tmp_path):
+    _finish_helpers(forensics)
     _write(forensics / "RESUME.md", "# RESUME\n")
     _write(forensics / "FINDINGS-REPORT.md", "# Findings\n")
     s = _status(forensics, tmp_path)
@@ -322,6 +331,30 @@ def test_finished_run_points_at_the_report(forensics, tmp_path):
     assert s["finishedAt"]
     assert "Round 2: no candidate out" not in s["steps"]  # round 2 had no Ledger Delta
     assert s["steps"][-1] == "Round 2 done"
+
+
+def test_early_report_with_a_helper_still_working_is_running(forensics, tmp_path):
+    # A lead may draft its report while a last experiment runs on (seen in a
+    # battery run): the run is not finished until no helper is still working
+    _write(forensics / "FINDINGS-REPORT.md", "# Findings\n")
+    _receipt(forensics, "iterations/03_round3/artefacts", "executor", "iter_03", 1, "running", alive=True,
+             started="2026-11-08T12:00:00+00:00")
+    s = _status(forensics, tmp_path)
+    assert s["state"] == "running"
+    assert s["report"] is None
+    assert "finishedAt" not in s
+
+
+def test_finished_run_ends_when_its_last_helper_did(forensics, tmp_path):
+    # A helper that finished after the report was written moves the end time on
+    _finish_helpers(forensics)
+    report = _write(forensics / "FINDINGS-REPORT.md", "# Findings\n")
+    os.utime(report, (1_700_000_000, 1_700_000_000))  # 2023-11-14
+    _receipt(forensics, "iterations/03_round3/artefacts", "executor", "iter_03", 1, "finished",
+             started="2026-11-08T12:00:00+00:00", finished="2026-11-08T13:00:00+00:00", exit_code=0)
+    s = _status(forensics, tmp_path)
+    assert s["state"] == "finished"
+    assert s["finishedAt"].startswith("2026-11-08T13:00:00")
 
 
 def test_no_receipts_yet(tmp_path):
