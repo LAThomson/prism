@@ -232,6 +232,24 @@ def test_index_orders_runs_by_when_they_started_not_when_their_page_was_built(tm
     assert "most recent run first" in index
 
 
+def test_index_heads_each_month_of_runs(tmp_path):
+    """One header per month a run started in, newest first, each over its own runs."""
+    runs = [
+        _inv(tmp_path, name="dec", title="December run", dates="1 Dec 2026"),
+        _inv(tmp_path, name="nov_late", title="Late November", dates="30 Nov 2026"),
+        _inv(tmp_path, name="nov_early", title="Early November", dates="8–9 Nov 2026"),
+        _inv(tmp_path, name="oct", title="October run", dates="28 Oct 2026 – 2 Nov 2026"),
+    ]
+    index = serve_report._index_html({p.name: str(p) for p in runs})
+    marks = [index.index(s) for s in (
+        ">December 2026</h2>", ">December run</a>",
+        ">November 2026</h2>", ">Late November</a>", ">Early November</a>",
+        ">October 2026</h2>", ">October run</a>",
+    )]
+    assert marks == sorted(marks)
+    assert index.count("</h2>") == 3 and index.count('<ol class="runs">') == 3
+
+
 def test_index_reads_the_facts_file_the_build_wrote_and_the_page_only_without_one(tmp_path):
     """The build's facts file wins; a page with none, or a newer page than its facts, is read itself."""
     inv = _inv(tmp_path, title="From the page")

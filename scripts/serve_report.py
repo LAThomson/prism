@@ -288,7 +288,7 @@ def _index_html(reg: dict[str, str]) -> str:
     Runs are ordered by when they started (from their logs, as the page
     records it), not when their page was built, so rebuilding an old run's
     page doesn't lift it to the top. A page with no dates falls back to
-    its build time.
+    its build time. A header for each month splits up a long list.
 
     Parameters
     ----------
@@ -310,8 +310,15 @@ def _index_html(reg: dict[str, str]) -> str:
             started = run_started(facts)
             rows.append((mtime if started is None else started, mtime, slug, Path(inv), facts))
     rows.sort(key=lambda r: r[:3], reverse=True)
-    items = []
-    for _, mtime, slug, inv, f in rows:
+
+    # --- One list per month the runs started in, under its own header ---
+    # Rows are already newest first, so each month's runs arrive together
+    months: list[tuple[str, list[str]]] = []
+    for when, mtime, slug, inv, f in rows:
+        month = datetime.fromtimestamp(when).strftime("%B %Y")  # e.g. "November 2026"
+        if not months or months[-1][0] != month:
+            months.append((month, []))
+        items = months[-1][1]
         built = datetime.fromtimestamp(mtime).strftime("%-d %b %Y")
         meta = " · ".join(x for x in (f["model"], f["dates"] and f"run {f['dates']}", f["cost"]) if x)
         kind = run_kind(inv)
@@ -322,7 +329,9 @@ def _index_html(reg: dict[str, str]) -> str:
             f'<span class="meta">{html.escape(meta)}</span>'
             f'<span class="where">{html.escape(f"{inv.parent.parent.name}/investigations/{inv.name}")} · page built {built}</span></li>'
         )
-    body = f'<ol class="runs">{"".join(items)}</ol>' if items else '<p class="empty">No report pages yet.</p>'
+    body = "".join(
+        f'<h2>{html.escape(month)}</h2><ol class="runs">{"".join(items)}</ol>' for month, items in months
+    ) or '<p class="empty">No report pages yet.</p>'
     legend = "".join(f'<span class="{c}">{html.escape(KIND_NAMES[c])}</span>' for c in ("soe", "mf"))
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -336,6 +345,8 @@ body {{ margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 s
 main {{ max-width: 900px; margin: 0 auto; padding: 28px 16px 64px; }}
 h1 {{ font-size: 1.5rem; margin: 0 0 4px; }}
 .sub {{ color: var(--ink-3); font-size: 0.9rem; margin: 0 0 20px; }}
+h2 {{ font-size: 0.95rem; font-weight: 600; color: var(--ink-3); margin: 26px 0 10px; padding-bottom: 4px; border-bottom: 1px solid var(--rule); }}
+h2:first-of-type {{ margin-top: 0; }}
 .runs {{ list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }}
 .runs li {{ background: var(--card); border: 1px solid var(--rule); border-radius: 8px; padding: 12px 16px; display: grid; gap: 2px; }}
 /* A stripe down the left in the run's colour: sand for science of evals, blue for model forensics */
