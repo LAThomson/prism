@@ -123,7 +123,6 @@ AUTO_MAX_IN_FLIGHT = 80  # Inspect backs off on rate limits; above 40 at once is
 AUTO_MIN_CONTAINER_MB = 100  # idle sandboxes read ~2 MB; this covers the eval process's share
 AUTO_MIN_ALONE = DEFAULT_MAX_PARALLEL * DEFAULT_MAX_CONNECTIONS  # never below the old default alone
 AUTO_MIN_SHARED = 4  # a run sharing the machine still makes progress
-AUTO_PER_CONDITION = 10  # samples per condition process when splitting across conditions
 MEASURE_INTERVAL = 10  # seconds between sandbox memory samples during preflight
 RUN_REGISTRY_ENV = "PRISM_RUN_REGISTRY"  # where live runs register; default ~/.cache/prism/live_runs
 
@@ -1541,7 +1540,11 @@ def target_in_flight(capacity: int, live_runs: int, hand_set_in_flight: int = 0)
 
 
 def split_in_flight(in_flight: int, unfinished: int) -> tuple[int, int]:
-    """Spread samples in flight over conditions running at once.
+    """Spread samples in flight evenly over every unfinished condition, all running at once.
+
+    Running every arm together keeps them in the same stretch of time, so
+    provider drift over the hours of a batch can't differ between arms. As
+    conditions finish, the ones left are retuned up to their larger part.
 
     Parameters
     ----------
@@ -1553,10 +1556,11 @@ def split_in_flight(in_flight: int, unfinished: int) -> tuple[int, int]:
     Returns
     -------
     tuple[int, int]
-        ``(conditions at once, connections each)``: 30 over eleven → ``(3, 10)``;
-        10 → ``(2, 5)``; 30 with one condition left → ``(1, 30)``.
+        ``(conditions at once, connections each)``: 30 over eleven → ``(11, 2)``;
+        30 with one condition left → ``(1, 30)``; 4 over seven → ``(4, 1)``,
+        the other three starting as slots free.
     """
-    width = max(1, min(max(unfinished, 1), max(2, round(in_flight / AUTO_PER_CONDITION))))
+    width = max(1, min(max(unfinished, 1), in_flight))
     return width, max(1, in_flight // width)
 
 
@@ -1988,6 +1992,7 @@ def execute(
         if size_launch is None:
             return max(1, ceiling or 1), None
         width, connections = size_launch(len(queue) + len(running))
+        width = min(width, EXECUTE_POOL)  # never more at once than threads to wait on them
         return max(1, min(width, ceiling) if ceiling else width), connections
 
     with ThreadPoolExecutor(max_workers=EXECUTE_POOL) as pool:

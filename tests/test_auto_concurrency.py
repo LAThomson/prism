@@ -62,11 +62,13 @@ def test_automatic_runs_split_only_what_hand_set_runs_leave():
     assert ee.target_in_flight(20, 1, hand_set_in_flight=30) == ee.AUTO_MIN_SHARED
 
 
-def test_samples_in_flight_are_spread_over_conditions():
-    assert ee.split_in_flight(30, 11) == (3, 10)
-    assert ee.split_in_flight(10, 11) == (2, 5)
-    assert ee.split_in_flight(15, 4) == (2, 7)
+def test_every_condition_runs_at_once_with_an_even_part_of_the_samples():
+    # All arms at the same time, so none runs hours after another
+    assert ee.split_in_flight(30, 11) == (11, 2)
+    assert ee.split_in_flight(15, 4) == (4, 3)
     assert ee.split_in_flight(30, 1) == (1, 30)
+    # Fewer samples than conditions: one each, the rest wait for a slot
+    assert ee.split_in_flight(4, 7) == (4, 1)
 
 
 def test_only_the_connections_flag_changes():
@@ -203,8 +205,9 @@ def test_a_freed_slot_starts_the_next_condition_at_once(tmp_path, monkeypatch):
 
 def test_each_start_is_resized_and_an_older_run_shrinks_when_another_arrives(tmp_path, monkeypatch):
     # The worker's own sizing rule over the machine's live runs, with a
-    # capacity of 30: alone, three conditions at ten; once a second run
-    # registers mid-run, later starts get its even share of fifteen
+    # capacity of 30 over five conditions: alone, six each; once a second run
+    # registers after three have started, the last two start with a fifth of
+    # its even share of fifteen
     seen = _engine(monkeypatch, {"a": 0.15, "b": 0.15, "c": 0.15, "d": 0.05, "e": 0.05})
     registry = os.environ["PRISM_RUN_REGISTRY"]
     ee.register_live_run(str(tmp_path))
@@ -220,9 +223,9 @@ def test_each_start_is_resized_and_an_older_run_shrinks_when_another_arrives(tmp
     report = ee.execute(_commands(tmp_path, ["a", "b", "c", "d", "e"]), _config(2), size_launch=size_launch)
     assert [r.status for r in report.results] == ["success"] * 5
     connections = {cid: cmd.split("--max-connections ")[1] for cid, _, cmd in seen["started"]}
-    assert [connections[c] for c in "abc"] == ["10", "10", "10"]
-    assert connections["d"] == "7" and connections["e"] == "7"
-    assert seen["peak"] == 3
+    assert [connections[c] for c in "abc"] == ["6", "6", "6"]
+    assert connections["d"] == "3" and connections["e"] == "3"
+    assert seen["peak"] == 5
 
 
 def test_resource_contention_halves_how_many_run_at_once_once(tmp_path, monkeypatch):
