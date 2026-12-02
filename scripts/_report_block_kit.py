@@ -16,7 +16,7 @@ import html
 import re
 from dataclasses import dataclass, field
 
-from _report_data import CELL_SEP, Condition, Mean, Rate, ReportDataError, RunData
+from _report_data import CELL_SEP, Condition, ReportDataError, RunData
 
 # At most this many characters of context either side of a highlighted phrase,
 # trimmed to whole sentences: the spec's approved mock-up quotes the phrase's
@@ -29,12 +29,6 @@ _SENTENCE_END_RE = re.compile(r"[.!?…]['\"”’)]*\s+|\n")
 # this many words either side, once either side runs past _LONG_CHANGE_WORDS.
 _CHANGE_CONTEXT_WORDS = 6
 _LONG_CHANGE_WORDS = 40
-# The edits table shows each edit's largest changed region only, cut to about
-# a line or two (the spec's approved mock-up has cells of 10 to 30 words); the
-# rest are counted.
-_TABLE_REGIONS = 1
-_TABLE_CELL_WORDS = 30
-_TABLE_CONTEXT_WORDS = 3
 
 
 @dataclass
@@ -78,6 +72,24 @@ def _need(block: Block, *names: str) -> list[str]:
     if missing:
         raise ReportDataError(f"missing attribute {', '.join(missing)}")
     return [block.attrs[n] for n in names]
+
+
+def _list(block: Block, name: str) -> list[str]:
+    """Split a comma-separated attribute into trimmed items.
+
+    Parameters
+    ----------
+    block : Block
+        The block.
+    name : str
+        Attribute name.
+
+    Returns
+    -------
+    list[str]
+        Non-empty items (empty when the attribute is absent).
+    """
+    return [x.strip() for x in block.attrs.get(name, "").split(",") if x.strip()]
 
 
 def _condition(run: RunData, cid: str):
@@ -512,19 +524,6 @@ def _fill_nested(text: str, run: RunData, line: int) -> str:
             if err not in _CTX.errors:  # scan errors were already reported by the outer pass
                 _CTX.errors.append(err)
     return res.html
-
-
-@dataclass
-class _Figures:
-    """One edited condition's figures: its check, its rate and its control's."""
-
-    check: str | None  # "passed" / "failed" / "none" (no check run) / None when only rates are known
-    control: Rate | Mean  # a Mean when the measure is an average (see RunData.info)
-    edited: Rate | Mean
-    reason: str | None = None
-    note: str = ""
-    kappa: float | None = None
-    measure: str | None = None  # the measure both values are on; None means the run's primary measure
 
 
 def _control_for(run: RunData, cond: Condition) -> Condition | None:

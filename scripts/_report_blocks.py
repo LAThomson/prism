@@ -6,7 +6,8 @@ taught to the Writer by its contract). ``fill`` replaces each block with
 markup built from the run's data, so every figure, quote and final answer is
 exact. Writer prose outside the blocks passes through byte for byte. The
 renderers live in ``_report_block_kit`` (shared pieces and display names),
-``_report_text_blocks`` and ``_report_claim_blocks``; this module parses the
+``_report_text_blocks``, ``_report_claim_blocks``, ``_report_round_blocks``
+and ``_report_chart_blocks``; this module parses the
 page, dispatches each block through ``RENDERERS`` (whose keys are the block
 names) and re-exports every name the rest of the codebase imports from here.
 """
@@ -27,9 +28,6 @@ from _report_block_kit import (  # noqa: F401 - re-exported private names
     _L_RE,
     _LONG_CHANGE_WORDS,
     _SENTENCE_END_RE,
-    _TABLE_CELL_WORDS,
-    _TABLE_CONTEXT_WORDS,
-    _TABLE_REGIONS,
     Block,
     FillResult,
     _clean_name,
@@ -38,10 +36,10 @@ from _report_block_kit import (  # noqa: F401 - re-exported private names
     _condition,
     _control_for,
     _fill_nested,
-    _Figures,
     _FillContext,
     _highlight,
     _label,
+    _list,
     _need,
     _parse_labels,
     _value_measure,
@@ -54,22 +52,9 @@ from _report_block_kit import (  # noqa: F401 - re-exported private names
     render_labels,
     round_label,
 )
-from _report_claim_blocks import (  # noqa: F401 - re-exported names
+from _report_chart_blocks import (  # noqa: F401 - re-exported names
     _CAPTION_EXTRA_RE,
-    _CARD_PLOT_TAGS,
-    _REASONS,
-    _SHOW_RE,
     FIGURE_KINDS,
-    _check_tag,
-    _figures,
-    _list,
-    _order_card,
-    _plain_reason,
-    _prescan_labels,
-    _record_figures,
-    _signed,
-    _TopLevel,
-    _wording,
     check_caption,
     chart_conds,
     chart_measure,
@@ -77,16 +62,32 @@ from _report_claim_blocks import (  # noqa: F401 - re-exported names
     measure_desc,
     rates_only,
     render_chart,
-    render_claim,
-    render_edits_table,
-    render_predict_plot,
-    render_rate_grid,
     render_round_chart,
-    render_rounds,
     role_of,
     shown_names,
 )
+from _report_claim_blocks import (  # noqa: F401 - re-exported names
+    _CARD_PLOT_TAGS,
+    _REASONS,
+    _check_tag,
+    _Figures,
+    _figures,
+    _order_card,
+    _plain_reason,
+    _record_figures,
+    _TopLevel,
+    render_claim,
+    render_predict_plot,
+    render_rate_grid,
+)
 from _report_data import ReportDataError, RunData
+from _report_round_blocks import (  # noqa: F401 - re-exported names
+    _SHOW_RE,
+    _signed,
+    _wording,
+    render_edits_table,
+    render_rounds,
+)
 from _report_text_blocks import (  # noqa: F401 - re-exported names
     _ANSWER_MAX,
     _CODE_CONTEXT_LINES,
@@ -273,6 +274,33 @@ def _scan(source: str) -> tuple[list[tuple[int, int, Block]], list[str]]:
 
 
 # --- filling ----------------------------------------------------------------
+
+
+def _prescan_labels(spans: list[tuple[int, int, Block]], run: RunData) -> dict[tuple[str, str], str]:
+    """Collect the display names of every ``<labels>`` block on the page.
+
+    Parameters
+    ----------
+    spans : list[tuple[int, int, Block]]
+        The page's outermost blocks.
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    dict[tuple[str, str], str]
+        ``(kind, key) -> label``. A block with a bad entry is left out; its own
+        renderer reports the error.
+    """
+    found: dict[tuple[str, str], str] = {}
+    for _, _, block in spans:
+        if block.tag != "labels":
+            continue
+        try:
+            found.update(_parse_labels(block, run))
+        except ReportDataError:
+            continue
+    return found
 
 
 def fill(source: str, run: RunData) -> FillResult:
