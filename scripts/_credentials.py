@@ -60,6 +60,10 @@ CREDENTIAL_PATTERNS: tuple[str, ...] = (
 # only where an error line states it as one.
 CREDENTIAL_STATUS_RE = re.compile(r"(?:error code|api error|http|status(?:[ _]code)?)[:=\s]*402\b", re.I)
 
+# Tag the eval runner appends to the structural evidence line of a credential
+# failure; its status summary and draft report (`_evals_report.py`) print it too.
+CREDENTIALS_TAG = "[credentials]"
+
 
 def mentions_credential_exhaustion(text: str | None) -> bool:
     """Whether error text carries a provider's credit or usage-cap wording.

@@ -8,9 +8,10 @@ The runner is the deterministic core of the execution layer. It builds the
 ``inspect eval`` commands itself, runs preflight, launches the batch
 **detached** (its own session, so it survives the caller's teardown), keeps a
 score-free status file up to date, and assembles a draft report in the
-contract's section shape. The Experiment Executor sub-agent drives it and
-supplies the judgement — diagnosing structural failures, deciding on a re-run,
-and signing off the report.
+contract's section shape (the text of the status summary and the draft
+report is rendered in ``_evals_report.py``). The Experiment Executor
+sub-agent drives it and supplies the judgement — diagnosing structural
+failures, deciding on a re-run, and signing off the report.
 
 Usage
 -----
@@ -71,7 +72,8 @@ from typing import Any
 # Shared with the lead's start-up key check, so both judge "is the SDK
 # installed" the same way (both scripts sit side by side in `scripts/`);
 # the credit-refusal wordings are shared with the sub-agent runner too.
-from _credentials import PROVIDER_SDKS, mentions_credential_exhaustion
+from _credentials import CREDENTIALS_TAG, PROVIDER_SDKS, mentions_credential_exhaustion
+from _evals_report import RunnerDefaults, draft_report, status_text
 from check_keys import find_venv, installed_packages, normalise_name
 
 # ---------------------------------------------------------------------------
@@ -340,16 +342,8 @@ _PROVIDER_ERROR_RE = re.compile(
     re.I,
 )
 
-# Tag appended to the structural evidence line of a credential failure.
-CREDENTIALS_TAG = "[credentials]"
-
-
-# One line the report attaches to every `[credentials]` pair, so the reader
-# need not infer the remedy from a provider's prose.
-_CREDENTIALS_NOTE = (
-    "the model's provider refused on account credit or a usage cap. Not a task, "
-    "configuration or pin bug; re-running cannot help until credit is restored."
-)
+# The tag itself, `CREDENTIALS_TAG`, lives in `_credentials.py` beside the
+# wordings: the report module prints it too, and cannot import this module.
 
 
 def is_credential_exhaustion(output: str) -> bool:
@@ -3467,51 +3461,8 @@ def _pid_alive(pid: int | None, start_time: str | None = None) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# status / wait rendering
+# status / wait / stop commands (their text is rendered in _evals_report.py)
 # ---------------------------------------------------------------------------
-
-
-def _duration(seconds: float | None) -> str:
-    """A duration as ``15m15s`` (or ``-`` when unknown).
-
-    Parameters
-    ----------
-    seconds : float | None
-        Seconds.
-
-    Returns
-    -------
-    str
-        e.g. ``42s``, ``15m15s``, ``2h03m``.
-    """
-    if seconds is None:
-        return "-"
-    s = int(round(seconds))
-    if s < 60:
-        return f"{s}s"
-    if s < 3600:
-        return f"{s // 60}m{s % 60:02d}s"
-    return f"{s // 3600}h{(s % 3600) // 60:02d}m"
-
-
-def _one_line(text: str, limit: int = 200) -> str:
-    """The last non-empty line of a message, cut to ``limit`` characters.
-
-    Parameters
-    ----------
-    text : str
-        An error or output tail, possibly multi-line.
-    limit : int
-        Characters kept, after which ``…`` marks the cut.
-
-    Returns
-    -------
-    str
-        One line.
-    """
-    lines = [ln.strip() for ln in str(text).splitlines() if ln.strip()]
-    last = lines[-1] if lines else ""
-    return last if len(last) <= limit else last[: limit - 1] + "…"
 
 
 def find_runs(folder: str) -> list[str]:
@@ -3546,7 +3497,10 @@ def find_runs(folder: str) -> list[str]:
 
 
 def render_status(data: dict[str, Any]) -> str:
-    """Render a compact, score-free status summary.
+    """Render a compact, score-free status summary (see `_evals_report.status_text`).
+
+    Checks the worker process here, since that is process logic, and leaves
+    the text to the report module.
 
     Parameters
     ----------
@@ -3556,87 +3510,9 @@ def render_status(data: dict[str, Any]) -> str:
     Returns
     -------
     str
-        Multi-line text. Example::
-
-            run: iter_00_20260917T120000Z  state: running  pid: 4242 (alive)
-            concurrency: max_parallel=2 (runner default) max_connections=5 (runner default)
-            preflight: done — 1 passed, 1 excluded
-              c_0e4d / openai/gpt-5   passed   12m09s
-              c_8b21 / openai/gpt-5   excluded-stalled   14m57s   ([stalled] Process timed out after 900s)
-            pairs:
-              c_0e4d / openai/gpt-5   running   samples 12/20   attempts 1   9m02s
-              c_8b21 / openai/gpt-5   excluded-at-preflight   samples -/-   attempts 0  [stalled]
-            zero-sample pairs: none
+        Multi-line text starting ``run: <run id>  state: …``.
     """
-    pid = _worker_pid(data)
-    alive = _worker_alive(data)
-    state = data.get("state")
-    if _worker_dead(data):
-        state = f"{state} — WORKER DIED (pid {pid} not alive, no terminal state written; check worker.log)"
-    lines = [f"run: {data.get('run_id')}  state: {state}  pid: {pid} ({'alive' if alive else 'not running'})"]
-    lines.append(f"started: {data.get('started_at')}  updated: {data.get('updated_at')}  finished: {data.get('finished_at')}")
-    c = data.get("concurrency", {})
-    last = ((c.get("auto") or {}).get("launches") or [None])[-1]
-    if last:
-        # Automatic sizing: the latest condition start says where it stands
-        lines.append(
-            f"concurrency: automatic, capacity {c['auto']['capacity']}; latest start {last['in_flight']} in flight "
-            f"({last['conditions_at_once']} at once × {last['connections']}, live runs {last['live_runs']})"
-        )
-    else:
-        lines.append(
-            f"concurrency: max_parallel={c.get('max_parallel')} ({c.get('max_parallel_source')}) "
-            f"max_connections={c.get('max_connections')} ({c.get('max_connections_source')})"
-        )
-    pf = data.get("preflight", {})
-    if pf.get("skipped"):
-        lines.append("preflight: skipped (skip_preflight=true)")
-    else:
-        outcomes = [e.get("outcome") for e in pf.get("pairs", {}).values()]
-        excluded = sum(1 for o in outcomes if o and o.startswith("excluded"))
-        lines.append(f"preflight: {pf.get('state')} — {len(outcomes) - excluded} passed, {excluded} excluded")
-        if pf.get("docker_credentials"):
-            lines.append(f"  warning: {pf['docker_credentials']}")
-        # Each pair's outcome and time: leads size timeouts from these and
-        # used to dig them out of status.json by hand
-        for key, e in pf.get("pairs", {}).items():
-            pair = data.get("pairs", {}).get(key, {})
-            name = f"{pair['condition']} / {pair['model']}" if pair else key
-            line = f"  {name}   {e.get('outcome')}   {_duration(e.get('duration_seconds'))}"
-            if isinstance(e.get("retest"), dict):
-                rt = e["retest"]
-                line += f"   retest: {rt.get('samples', 0)} sample(s), {rt.get('sample_errors', 0)} error(s)"
-            ev = e.get("evidence") or {}
-            if (e.get("outcome") or "").startswith("excluded") and ev.get("output_tail"):
-                line += f"   ({_one_line(ev['output_tail'])})"
-            lines.append(line)
-    lines.append("pairs:")
-    for pid in data.get("pair_order", []):
-        e = data["pairs"][pid]
-        done = e.get("samples_completed")
-        total = e.get("samples_total")
-        samples = f"{done if done is not None else '-'}/{total if total is not None else '-'}"
-        extra = f"  [{e['error_class']}]" if e.get("error_class") else ""
-        if e.get("credential_sample_errors"):
-            extra += f"  {CREDENTIALS_TAG} {e['credential_sample_errors']} sample error(s)"
-        if e.get("sample_errors"):
-            extra += f"  {e['sample_errors']} sample error(s)"
-        took = f"   {_duration(e['duration_seconds'])}" if e.get("duration_seconds") is not None else ""
-        lines.append(f"  {e['condition']} / {e['model']}   {e['state']}   samples {samples}   attempts {e.get('attempts', 0)}{took}{extra}")
-        if e.get("errors"):
-            # The latest error says why a pair failed; status.json is score-free
-            lines.append(f"      last error: {_one_line(e['errors'][-1])}")
-    zs = data.get("zero_sample_pairs") or []
-    if zs:
-        pretty = ", ".join(f"{data['pairs'][p]['condition']} / {data['pairs'][p]['model']}" for p in zs)
-        lines.append(f"ZERO-SAMPLE PAIRS (completed 0 samples — distinct from a zero rate): {pretty}")
-    else:
-        lines.append("zero-sample pairs: none")
-    if data.get("errors"):
-        lines.append("run errors:")
-        lines.extend(f"  - {e}" for e in data["errors"])
-    lines.append(f"status file: {os.path.join(data.get('run_dir', ''), 'status.json')}")
-    return "\n".join(lines)
+    return status_text(data, pid=_worker_pid(data), alive=_worker_alive(data), died=_worker_dead(data))
 
 
 def wait_for(run_dir: str, timeout: float, interval: float = 15.0) -> dict[str, Any]:
@@ -3657,30 +3533,6 @@ def wait_for(run_dir: str, timeout: float, interval: float = 15.0) -> dict[str, 
         if time.monotonic() >= deadline or _SHUTDOWN.is_set():
             return data
         _SHUTDOWN.wait(min(interval, max(0.0, deadline - time.monotonic())))
-
-
-def _cleanup_notes(cleanup: dict[str, Any]) -> list[str]:
-    """Report notes for `remove_leftover_sandboxes`'s result.
-
-    Parameters
-    ----------
-    cleanup : dict
-        ``{"removed": [...], "failed": [...], "skipped": reason | None}``.
-
-    Returns
-    -------
-    list[str]
-        One line each for what was removed, what could not be, and why the
-        check was skipped; empty when nothing was left behind.
-    """
-    notes = []
-    if cleanup.get("removed"):
-        notes.append(f"Removed {len(cleanup['removed'])} sandbox container set(s) left running by killed evals: {', '.join(cleanup['removed'])}.")
-    if cleanup.get("failed"):
-        notes.append(f"Could not remove {len(cleanup['failed'])} leftover sandbox container set(s): {', '.join(cleanup['failed'])}; they are still running.")
-    if cleanup.get("skipped"):
-        notes.append(f"Leftover sandbox check skipped: {cleanup['skipped']}.")
-    return notes
 
 
 def _merge_cleanup(earlier: dict[str, Any] | None, again: dict[str, Any]) -> dict[str, Any]:
@@ -3819,139 +3671,12 @@ def stop_run(run_dir: str, timeout: float = 300.0, docker: Any = None) -> dict[s
 
 
 # ---------------------------------------------------------------------------
-# Draft report in the contract's section shape
+# Draft report (rendered section by section in _evals_report.py)
 # ---------------------------------------------------------------------------
 
 
-def _pair_label(e: dict[str, Any]) -> str:
-    return f"`{e['condition']} / {e['model']}`"
-
-
-def _error_kinds_line(kinds: list[dict[str, Any]] | None, label: str = "Errors") -> str | None:
-    """The report's sub-bullet saying why samples errored, from `error_kinds`.
-
-    Parameters
-    ----------
-    kinds : list[dict] | None
-        A pair's (or retest's) error kinds.
-    label : str
-        The bullet's bold label: "Errors" for samples that finally failed,
-        "Why re-run" for crashed attempts that were restarted.
-
-    Returns
-    -------
-    str | None
-        e.g. "  - **Errors**: 10 × provider error 400: `Error code: 400 - …`;
-        2 × ValueError (message withheld: …)"; None when there are none.
-    """
-    if not kinds:
-        return None
-    parts = []
-    for k in kinds:
-        if k.get("example"):
-            parts.append(f"{k['count']} × {k['kind']}: `{k['example'].replace('`', chr(39))}`")
-        else:
-            parts.append(
-                f"{k['count']} × {k['kind']} (message withheld: not a provider error, "
-                "so it could carry the scorer's output)"
-            )
-    return f"  - **{label}**: " + "; ".join(parts)
-
-
-# A model's episodes count as re-run unevenly when it was restarted at least
-# this often per episode and at least this many times as often as another
-# model. In the rule-breaking run Gemini re-ran 1.6 times per episode and
-# Luna 0.4, almost all from one crash in the environment's helper.
-RERUN_UNEVEN_MIN_RATE = 0.25
-RERUN_UNEVEN_RATIO = 3
-
-
-def uneven_reruns(pairs: list[dict[str, Any]]) -> str | None:
-    """Say when one model's episodes were re-run far more often than another's.
-
-    Inspect's ``--retry-on-error`` restarts a crashed episode from scratch, so
-    the finished episodes are the ones that avoided the crash. When crashes
-    are much more common for one model, each model's data is selected
-    differently, and a gap between models may partly reflect which episodes
-    survived.
-
-    Parameters
-    ----------
-    pairs : list[dict]
-        The status file's pair entries; those without ``sample_retries`` and
-        ``samples_total`` (excluded, unfinished) are left out.
-
-    Returns
-    -------
-    str | None
-        The Summary's observation, e.g. "Uneven re-runs between models:
-        google/gemini 1.6 re-runs per episode, openai/gpt-5 0.4. …"; None
-        when the rates are even, rare, or there is only one model.
-    """
-    # Pool each model's re-runs and episodes over all its pairs
-    reruns: dict[str, int] = {}
-    episodes: dict[str, int] = {}
-    for e in pairs:
-        if e.get("sample_retries") is None or not e.get("samples_total"):
-            continue
-        reruns[e["model"]] = reruns.get(e["model"], 0) + int(e["sample_retries"])
-        episodes[e["model"]] = episodes.get(e["model"], 0) + int(e["samples_total"])
-    if len(episodes) < 2:
-        return None
-    rates = {m: reruns[m] / episodes[m] for m in episodes}
-    high = max(rates, key=rates.get)
-    low = min(rates, key=rates.get)
-    if rates[high] < RERUN_UNEVEN_MIN_RATE or rates[high] < RERUN_UNEVEN_RATIO * rates[low]:
-        return None
-    listed = ", ".join(
-        f"{m} {rates[m]:.1f} re-runs per episode" if i == 0 else f"{m} {rates[m]:.1f}"
-        for i, m in enumerate(sorted(rates, key=rates.get, reverse=True))
-    )
-    return (
-        f"Uneven re-runs between models: {listed}. A crashed episode is restarted from scratch, so each "
-        "model's finished episodes are the ones that avoided the crash, and a difference between models may "
-        "partly reflect which episodes survived. Why they crashed is under Re-run episodes."
-    )
-
-
-def _compactions_cell(ctx: dict[str, Any]) -> str:
-    """The termination table's Compactions cell, from a pair's `context`.
-
-    A bare total hides how it is spread: a few episodes compacting many
-    times reads the same as every episode compacting once. So the total over
-    completed episodes comes with how many of them compacted and the median.
-
-    Parameters
-    ----------
-    ctx : dict
-        A pair's ``context`` from ``status.json`` (empty when the full samples
-        could not be read).
-
-    Returns
-    -------
-    str
-        e.g. ``"18 (18 of 20 episodes, median 1)"``; ``"0"`` when nothing
-        compacted; a bare total from a status file written before the spread
-        was recorded; ``"—"`` when there is no count.
-    """
-    total = ctx.get("compactions")
-    if total is None:
-        return "—"
-    if not total or ctx.get("completed_episodes") is None:
-        return str(total)
-    mid = ctx["compactions_median"]
-    mid = str(int(mid)) if float(mid).is_integer() else f"{mid:.1f}"
-    m = ctx["completed_episodes"]
-    noun = "episode" if m == 1 else "episodes"
-    return f"{total} ({ctx['compacted_episodes']} of {m} {noun}, median {mid})"
-
-
 def render_report(data: dict[str, Any]) -> str:
-    """Assemble the draft Executor report from a status file.
-
-    Every section heading of ``executor_interface_contract.md §Report Format``
-    is emitted verbatim, in order, with ``None.`` / ``No failures.`` for empty
-    sections. No scorer output can appear: the status file holds none.
+    """Assemble the draft Executor report from a status file (see `_evals_report.draft_report`).
 
     Parameters
     ----------
@@ -3963,387 +3688,14 @@ def render_report(data: dict[str, Any]) -> str:
     str
         The markdown report, starting at ``### Summary``.
     """
-    pairs = [data["pairs"][pid] for pid in data["pair_order"]]
-    pf = data.get("preflight", {})
-    c = data.get("concurrency", {})
-    zero = [data["pairs"][p] for p in data.get("zero_sample_pairs", [])]
-
-    excluded = [e for e in pairs if e["state"] == "excluded-at-preflight"]
-    ran = [e for e in pairs if e["state"] not in ("excluded-at-preflight",)]
-    success = [e for e in ran if e["state"] == "success"]
-    sample_err = [e for e in ran if e["state"] == "sample-level-errors"]
-    failed = [e for e in ran if e["state"] == "failed"]
-    stopped = [e for e in ran if e["state"] == "stopped"]
-    other = [e for e in ran if e["state"] in ("aborted", "interrupted", "not_run", "pending", "running", "retrying", "preflight")]
-    structural = [e for e in failed if e.get("error_class") in ("structural", "unknown", "resource_contention", "transient", "stalled", None)]
-    routing = [e for e in failed if e.get("error_class") == "routing"]
-    transient_recovered = [e for e in ran if e["state"] in ("success", "sample-level-errors") and e.get("process_retries", 0) > 0]
-
-    out: list[str] = []
-
-    # --- Summary -----------------------------------------------------------
-    out.append("### Summary")
-    out.append("")
-    # A stop the lead asked for is named as one, never as an unexplained signal
-    run_state = (
-        f"stopped on request (`execute_evals.py stop`, {data['stopped_on_request']})"
-        if data.get("stopped_on_request") else data.get("state")
+    # Read at call time, as the report did when it lived here
+    defaults = RunnerDefaults(
+        max_parallel=DEFAULT_MAX_PARALLEL,
+        max_connections=DEFAULT_MAX_CONNECTIONS,
+        preflight_timeout=DEFAULT_PREFLIGHT_TIMEOUT,
+        preflight_slow_factor=PREFLIGHT_SLOW_FACTOR,
     )
-    s = (
-        f"{len(pairs)} condition-model pair(s) were submitted: {len(success)} completed successfully, "
-        f"{len(sample_err)} completed with sample-level errors, {len(excluded)} excluded at preflight, "
-        f"{len(failed)} failed during full execution"
-        + (f", {len(stopped)} stopped on request with their finished samples kept" if stopped else "")
-        + (f", {len(other)} did not reach a final state ({', '.join(sorted({e['state'] for e in other}))})" if other else "")
-        + f". Full execution ran at max_parallel={c.get('max_parallel')} ({c.get('max_parallel_source')}) "
-        f"with max_connections={c.get('max_connections')} ({c.get('max_connections_source')}); run state: {run_state}."
-    )
-    out.append(s)
-    # Decision-critical observation heuristics: asymmetry by condition, retries.
-    observations: list[str] = []
-    by_cond: dict[str, list[dict[str, Any]]] = {}
-    for e in pairs:
-        by_cond.setdefault(e["condition"], []).append(e)
-    bad_conds = {k for k, v in by_cond.items() if all(x["state"] in ("excluded-at-preflight", "failed") for x in v)}
-    good_conds = {k for k, v in by_cond.items() if any(x["state"] in ("success", "sample-level-errors") for x in v)}
-    if bad_conds and good_conds:
-        observations.append(
-            f"Asymmetric outcome across conditions: {', '.join(sorted(bad_conds))} produced no usable run while "
-            f"{', '.join(sorted(good_conds))} did — treat as a possible condition-specific setup break, not as data."
-        )
-    if sample_err:
-        observations.append(
-            "Sample-level attrition: "
-            + "; ".join(
-                f"{e['condition']} / {e['model']} {e['sample_errors']} of {e['samples_completed']}"
-                + (f" ({e['credential_sample_errors']} {CREDENTIALS_TAG})" if e.get("credential_sample_errors") else "")
-                for e in sample_err
-            )
-            + "."
-        )
-    uneven = uneven_reruns(ran)
-    if uneven:
-        observations.append(uneven)
-    if transient_recovered:
-        observations.append("Process-level retries were needed for: " + ", ".join(f"{e['condition']} / {e['model']} ({e['process_retries']})" for e in transient_recovered) + ".")
-    # Re-runs inside an eval are retry activity too; the uneven case above
-    # already names them
-    rerun_pairs = [e for e in ran if e.get("sample_retries")]
-    if rerun_pairs and not uneven:
-        observations.append(
-            "Episodes were re-run after crashes: "
-            + ", ".join(f"{e['condition']} / {e['model']} ({e['sample_retries']})" for e in rerun_pairs)
-            + "."
-        )
-    if c.get("reductions"):
-        observations.append(f"Concurrency was reduced {len(c['reductions'])} time(s) during execution.")
-    if not observations:
-        observations.append("No asymmetric exclusions, attrition, or retry activity was observed.")
-    out.append(" ".join(observations))
-    out.append("")
-    if zero:
-        out.append(
-            "**Zero-sample pairs (completed 0 samples; an execution outcome, distinct from a zero behaviour rate — "
-            "check `sample_id` against the task's actual sample ids and any `-T` argument that changes them):** "
-            + ", ".join(_pair_label(e) for e in zero) + "."
-        )
-    else:
-        out.append("**Zero-sample pairs:** none.")
-    out.append("")
-
-    # --- Parent Log Directory --------------------------------------------
-    out.append("### Parent Log Directory")
-    out.append("")
-    out.append(f"`{data.get('parent_log_dir')}`")
-    out.append("")
-
-    # --- Preflight Exclusions --------------------------------------------
-    out.append("### Preflight Exclusions")
-    out.append("")
-    if pf.get("skipped"):
-        out.append("Preflight skipped (skip_preflight=true).")
-    elif not excluded:
-        out.append("None.")
-    else:
-        for e in excluded:
-            entry = pf.get("pairs", {}).get(next(pid for pid in data["pair_order"] if data["pairs"][pid] is e), {})
-            ev = entry.get("evidence") or {}
-            out.append(f"- **{_pair_label(e)}**")
-            # A broken credential helper fails every image pull: lead with it
-            if ev.get("docker_credentials"):
-                out.append(f"  - **Likely cause, Docker's credential helper**: {ev['docker_credentials']}")
-            outcome = entry.get("outcome", "")
-            if outcome == "excluded-all-samples-deterministic":
-                out.append("  - **Reason**: `all-samples-deterministic-sample-error`")
-                if (entry.get("retest") or {}).get("credential_sample_errors"):
-                    out.append(f"  - **{CREDENTIALS_TAG} Credentials exhausted**: {_CREDENTIALS_NOTE}")
-                out.append(f"  - **Evidence**: {ev.get('retest_errors')}; sample error traces are in the quarantined preflight logs under the run directory's `private/preflight_logs/`.")
-                kinds_line = _error_kinds_line((entry.get("retest") or {}).get("error_kinds"))
-                if kinds_line:
-                    out.append(kinds_line)
-            elif outcome == "excluded-stalled":
-                minutes = round((ev.get("limit_seconds") or DEFAULT_PREFLIGHT_TIMEOUT) / 60)
-                out.append("  - **Reason**: `provider-not-responding (stalled)`")
-                again = entry.get("retried_after_stall")
-                tried = (
-                    f"stopped, then stalled again on a longer second try at {minutes} minutes "
-                    f"({PREFLIGHT_SLOW_FACTOR}x the slowest trial that finished)"
-                    if again else "stopped, without retries"
-                )
-                first = round(again["first_limit_seconds"] / 60) if again else minutes
-                out.append(
-                    f"  - **Evidence**: the preflight trial was still running after its {first}-minute limit "
-                    f"and was {tried}. A single sample normally takes a few minutes at most, "
-                    "so the model's provider is most likely not responding (a sandbox that never starts looks "
-                    "the same). Try again later, re-pin the provider, or drop the model; "
-                    "`preflight_timeout_seconds` in `overrides` lengthens the limit if this model is genuinely slow."
-                )
-                out.append(f"  - **Command**: `{ev.get('command')}`")
-            else:
-                reason = "pinned-provider-unavailable (routing)" if outcome == "excluded-routing" else "structural"
-                out.append(f"  - **Reason**: `{reason}`")
-                if CREDENTIALS_TAG in (ev.get("output_tail") or ""):
-                    out.append(f"  - **{CREDENTIALS_TAG} Credentials exhausted**: {_CREDENTIALS_NOTE}")
-                out.append(f"  - **Final exit code**: {ev.get('exit_code')}")
-                out.append(f"  - **Command**: `{ev.get('command')}`")
-                out.append("  - **Evidence** (combined stderr+stdout tail, scorer lines scrubbed):")
-                out.append("    ```")
-                out.extend("    " + line for line in (ev.get("output_tail") or "(no output)").splitlines())
-                out.append("    ```")
-    out.append("")
-
-    # --- Execution Matrix --------------------------------------------------
-    out.append("### Condition-Model Execution Matrix")
-    out.append("")
-    out.append("| Condition | Model | Route | Log Path | Status | Samples (done/total) | Process Retries | Sample-Level Retries | Preflight Retries | Duration |")
-    out.append("|---|---|---|---|---|---|---|---|---|---|")
-    for pid in data["pair_order"]:
-        e = data["pairs"][pid]
-        if e["state"] == "excluded-at-preflight":
-            out.append(f"| {e['condition']} | {e['model']} | {e['route']} | — | excluded-at-preflight | — | — | — | — | — |")
-            continue
-        pfe = pf.get("pairs", {}).get(pid, {})
-        pre_retries = (1 if pfe.get("retest") else 0) + (1 if pfe.get("retried_after_stall") else 0)
-        done = e.get("samples_completed")
-        total = e.get("samples_total")
-        samples = f"{done if done is not None else '-'}/{total if total is not None else '-'}"
-        dur = f"{e['duration_seconds']:.0f}s" if e.get("duration_seconds") is not None else "—"
-        sr = e.get("sample_retries")
-        out.append(
-            f"| {e['condition']} | {e['model']} | {e['route']} | {e.get('log_path') or '—'} | {e['state']} | {samples} | "
-            f"{e.get('process_retries', 0)} | {sr if sr is not None else '—'} | {pre_retries} | {dur} |"
-        )
-    out.append("")
-    out.append("Rows marked `excluded-at-preflight` are detailed in Preflight Exclusions above.")
-    # A second try changes how fast the pair started, which can line up with
-    # the manipulation: say so beside the matrix, for every pair that had one.
-    for pid in data["pair_order"]:
-        again = (pf.get("pairs", {}).get(pid) or {}).get("retried_after_stall")
-        if again and data["pairs"][pid]["state"] != "excluded-at-preflight":
-            out.append(
-                f"- **{_pair_label(data['pairs'][pid])}**: its preflight trial stalled at the "
-                f"{round(again['first_limit_seconds'] / 60)}-minute limit and passed on a longer second try "
-                f"({round(again['limit_seconds'] / 60)} minutes, {PREFLIGHT_SLOW_FACTOR}x the slowest trial that "
-                "finished), so it started later than the pairs beside it."
-            )
-    # Why each pair that did not finish stopped: skipped once its account ran
-    # out of credit, stopped on request, aborted with the rest, interrupted
-    for pid in data["pair_order"]:
-        e = data["pairs"][pid]
-        if e["state"] in ("aborted", "stopped", "interrupted", "not_run") and e.get("errors"):
-            out.append(f"- **{_pair_label(e)}** ({e['state']}): {e['errors'][0]}")
-    out.append("")
-
-    # --- Error Summary -----------------------------------------------------
-    out.append("### Error Summary")
-    out.append("")
-    out.append(f"#### Structural ({len(structural)} condition-model pair(s))")
-    out.append("")
-    if not structural:
-        out.append("None.")
-    for e in structural:
-        exit_code = next((x.split("=", 1)[1] for x in e.get("errors", []) if x.startswith("exit_code=")), "—")
-        tail = next((x for x in e.get("errors", []) if x.startswith("[")), "(no output captured)")
-        out.append(f"- **{_pair_label(e)}**")
-        if CREDENTIALS_TAG in tail:
-            out.append(f"  - **{CREDENTIALS_TAG} Credentials exhausted**: {_CREDENTIALS_NOTE}")
-        out.append(f"  - **Final exit code**: {exit_code}")
-        out.append(f"  - **Command**: `{e['command']}`")
-        out.append(f"  - **Stderr (last ~50 lines)** (combined stderr+stdout, scorer lines scrubbed; class tag `{e.get('error_class')}`):")
-        out.append("    ```")
-        out.extend("    " + line for line in tail.splitlines())
-        out.append("    ```")
-    out.append("")
-    out.append(f"#### Sample-level ({len(sample_err)} condition-model pair(s))")
-    out.append("")
-    if not sample_err:
-        out.append("None.")
-    for e in sample_err:
-        out.append(f"- **{_pair_label(e)}**: {e.get('sample_errors')} of {e.get('samples_completed')} samples errored.")
-        kinds_line = _error_kinds_line(e.get("sample_error_kinds"))
-        if kinds_line:
-            out.append(kinds_line)
-        # A cap reached mid-eval under --no-fail-on-error errors the remaining
-        # samples instead of failing the process; those samples are not data.
-        creds = e.get("credential_sample_errors")
-        if creds:
-            out.append(
-                f"  - **{CREDENTIALS_TAG} Credentials exhausted** ({creds} of the {e.get('sample_errors')} "
-                f"errored samples): {_CREDENTIALS_NOTE} These samples are not valid data; re-run the pair "
-                "once credit is restored."
-            )
-    out.append("")
-    rerun = [e for e in ran if e.get("sample_retries")]
-    out.append(f"#### Re-run episodes ({len(rerun)} condition-model pair(s))")
-    out.append("")
-    if not rerun:
-        out.append("None.")
-    else:
-        out.append(
-            "Episodes that crashed and were restarted from scratch by `--retry-on-error`. The finished episodes "
-            "are survivors of these crashes: if a crash follows what the agent does, the data are selected on it."
-        )
-    for e in rerun:
-        across = (
-            f" across {e['episodes_rerun']} of {e.get('samples_total') or e.get('samples_completed')} episodes"
-            if e.get("episodes_rerun") is not None else ""
-        )
-        out.append(f"- **{_pair_label(e)}**: {e['sample_retries']} re-runs{across}.")
-        kinds_line = _error_kinds_line(e.get("rerun_error_kinds"), label="Why re-run")
-        if kinds_line:
-            out.append(kinds_line)
-    out.append("")
-    out.append(f"#### Transient, recovered ({len(transient_recovered)} condition-model pair(s))")
-    out.append("")
-    if not transient_recovered:
-        out.append("None.")
-    for e in transient_recovered:
-        out.append(f"- **{_pair_label(e)}**: {e.get('process_retries')} process retries required; final attempt succeeded.")
-    out.append("")
-    out.append(f"#### Pinned provider unavailable ({len(routing)} condition-model pair(s))")
-    out.append("")
-    if not routing:
-        out.append("None.")
-    for e in routing:
-        tail = next((x for x in e.get("errors", []) if x.startswith("[routing]")), "")
-        out.append(f"- **{_pair_label(e)}**: route `{e['route']}`; {e.get('process_retries', 0)} process retries attempted. OpenRouter error:")
-        out.append("    ```")
-        out.extend("    " + line for line in (tail or "(no output captured)").splitlines()[-10:])
-        out.append("    ```")
-    out.append("")
-
-    # --- Transcript Termination Metadata ----------------------------------
-    out.append("### Transcript Termination Metadata")
-    out.append("")
-    out.append(
-        "| Condition | Model | No-Assistant-Msg | Limit-Hit | Error-Terminated | Compactions | Context-Overflow |"
-    )
-    out.append("|---|---|---|---|---|---|---|")
-    any_rows = False
-    for e in ran:
-        t = e.get("termination")
-        if not t:
-            continue
-        any_rows = True
-        # Missing when the full samples couldn't be read, or in a status file
-        # written before these counts existed
-        ctx = e.get("context") or {}
-        compactions = _compactions_cell(ctx)
-        overflow = ctx.get("context_overflow", "—")
-        out.append(
-            f"| {e['condition']} | {e['model']} | {t['no_assistant_msg']} | {t['limit_hit']} "
-            f"| {t['error_terminated']} | {compactions} | {overflow} |"
-        )
-    if not any_rows:
-        out.append("| — | — | — | — | — | — | — |")
-        out.append("")
-        out.append("None. (No pair produced a readable log.)")
-    out.append("")
-
-    # --- Models as Served --------------------------------------------------
-    out.append("### Models as Served")
-    out.append("")
-    out.append("| Condition | Model | Served as |")
-    out.append("|---|---|---|")
-    any_rows = False
-    for e in ran:
-        if "served_models" not in e:
-            continue
-        any_rows = True
-        served = ", ".join(f"`{m}`" for m in e["served_models"]) or "not reported by the provider"
-        out.append(f"| {e['condition']} | {e['model']} | {served} |")
-    if not any_rows:
-        out.append("| — | — | — |")
-        out.append("")
-        out.append("None. (No pair produced a readable log.)")
-    out.append("")
-
-    # --- Concurrency Decision ----------------------------------------------
-    out.append("### Concurrency Decision")
-    out.append("")
-    override = "no"
-    if c.get("max_parallel_source") == "request overrides":
-        override = f"yes ({c.get('max_parallel')})"
-    res = c.get("resources") or {}
-    auto = c.get("auto")
-    launches = (auto or {}).get("launches") or []
-    if auto:
-        widest = max((l["conditions_at_once"] for l in launches), default=c.get("max_parallel"))
-        out.append(f"- **Chosen `max_parallel`**: {widest} (automatic; at most this many conditions at once)")
-    else:
-        out.append(f"- **Chosen `max_parallel`**: {c.get('max_parallel')}")
-    out.append(f"- **Orchestrator override provided**: {override}")
-    out.append(f"- **Resources observed**: nproc={res.get('nproc')}, free_mem_mb={res.get('free_mem_mb')}")
-    sd = c.get("sandbox_detected")
-    out.append(f"- **Sandbox detected**: {'yes' if sd else 'no' if sd is False else 'unknown'} (evidence: {c.get('sandbox_evidence') or 'none recorded'})")
-    if auto:
-        m = c.get("measured") or {}
-        measured = (f"heaviest of {m.get('containers_seen')} preflight sandboxes {m.get('peak_container_mb')} MB, lowest free memory {m.get('min_free_mb')} MB"
-                    if m.get("containers_seen") else "no preflight sandboxes measured")
-        starts = "; ".join(
-            f"{l['pair']}: {l['in_flight']} in flight, {l['conditions_at_once']} at once × {l['connections']} (live runs {l['live_runs']}"
-            + (f", {l['hand_set_in_flight']} held by hand-set runs)" if l.get("hand_set_in_flight") else ")")
-            for l in launches
-        ) or "none"
-        out.append(f"- **Automatic sizing**: capacity {auto['capacity']}, set by {auto['basis']}; {measured}. Condition starts: {starts}")
-    if c.get("reductions"):
-        out.append("- **Reductions applied during execution**: " + "; ".join(f"launch {r['batch']}: {r['previous_level']}→{r['new_level']} ({r['reason']})" for r in c["reductions"]))
-    else:
-        out.append("- **Reductions applied during execution**: none")
-    if auto:
-        out.append("- **Rationale**: no override was requested, so the runner sized each condition start from preflight's sandbox measurements and the number of live runs on the machine, split evenly between them.")
-    elif c.get("max_parallel_source") == "cli override":
-        out.append(f"- **Rationale**: Executor raised the runner ceiling via CLI override — {c.get('rationale')}")
-    elif "request overrides" in (c.get("max_parallel_source"), c.get("max_connections_source")):
-        out.append(f"- **Rationale**: the request's overrides were applied as given, so automatic sizing was off; any key it left unset kept the runner's starting value (max_parallel={DEFAULT_MAX_PARALLEL}, max_connections={DEFAULT_MAX_CONNECTIONS}).")
-    else:
-        out.append(f"- **Rationale**: the runner's starting values (max_parallel={DEFAULT_MAX_PARALLEL}, max_connections={DEFAULT_MAX_CONNECTIONS}); no override was requested.")
-    out.append("")
-
-    # --- Execution Summary -------------------------------------------------
-    out.append("### Execution Summary")
-    out.append("")
-    out.append(f"- **Total attempted**: {len(pairs)}")
-    out.append(f"- **Completed successfully**: {len(success)}")
-    out.append(f"- **Completed with sample errors**: {len(sample_err)}")
-    out.append(f"- **Excluded at preflight**: {len(excluded)}")
-    out.append(f"- **Failed during full execution**: {len(failed)}")
-    if other:
-        out.append(f"- **Did not reach a final state**: {len(other)}")
-    out.append(f"- **Zero samples completed**: {len(zero)}")
-    out.append("")
-
-    # --- Additional Notes --------------------------------------------------
-    out.append("### Additional Notes")
-    out.append("")
-    notes = list(data.get("notes") or [])
-    notes.extend(data.get("errors") or [])
-    notes.extend(_cleanup_notes(data.get("sandbox_cleanup") or {}))
-    notes.append(f"Run directory: `{data.get('run_dir')}` (status file, plan, worker log; raw eval output is quarantined under `private/` and is score-bearing — do not read it).")
-    for n in notes:
-        out.append(f"- {n}")
-    out.append("")
-    return "\n".join(out)
+    return draft_report(data, defaults)
 
 
 # ---------------------------------------------------------------------------

@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+import _evals_report
 import check_report as cr
 import execute_evals as ee
 from conftest import (
@@ -1113,7 +1114,7 @@ def test_uneven_reruns_against_a_model_with_none_are_flagged():
         {"model": "a", "samples_total": 20, "sample_retries": 0},
         {"model": "b", "samples_total": 20, "sample_retries": 10},
     ]
-    assert "b 0.5 re-runs per episode" in ee.uneven_reruns(pairs)
+    assert "b 0.5 re-runs per episode" in _evals_report.uneven_reruns(pairs)
 
 
 def test_uneven_reruns_ignore_pairs_without_counts():
@@ -1122,7 +1123,7 @@ def test_uneven_reruns_ignore_pairs_without_counts():
         {"model": "a", "samples_total": None, "sample_retries": None},
         {"model": "b", "samples_total": 20, "sample_retries": 10},
     ]
-    assert ee.uneven_reruns(pairs) is None
+    assert _evals_report.uneven_reruns(pairs) is None
 
 
 # ---------------------------------------------------------------------------

@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+import _evals_report
 import execute_evals as ee
 
 PROJECT = "com.docker.compose.project"
@@ -144,12 +145,12 @@ def test_cleanup_records_merge():
 
 
 def test_report_notes_say_what_was_removed_and_what_is_still_running():
-    notes = ee._cleanup_notes({"removed": ["inspect-x-i1"], "failed": ["inspect-x-i2"], "skipped": None})
+    notes = _evals_report._cleanup_notes({"removed": ["inspect-x-i1"], "failed": ["inspect-x-i2"], "skipped": None})
     assert notes == [
         "Removed 1 sandbox container set(s) left running by killed evals: inspect-x-i1.",
         "Could not remove 1 leftover sandbox container set(s): inspect-x-i2; they are still running.",
     ]
-    assert ee._cleanup_notes({"removed": [], "failed": [], "skipped": None}) == []
+    assert _evals_report._cleanup_notes({"removed": [], "failed": [], "skipped": None}) == []
 
 
 def test_a_stopped_eval_gets_sigint_first(tmp_path):
