@@ -80,6 +80,17 @@ def test_every_condition_runs_at_once_with_an_even_part_of_the_samples():
     assert ee.split_in_flight(30, 1) == (1, 30)
     # Fewer samples than conditions: one each, the rest wait for a slot
     assert ee.split_in_flight(4, 7) == (4, 1)
+    # A small machine's memory limits how many eval processes run at once
+    assert ee.split_in_flight(30, 11, most=4) == (4, 7)
+
+
+def test_how_many_eval_processes_fit_follows_free_memory():
+    # Each `inspect eval` process holds memory of its own besides its samples:
+    # a quarter of free memory goes to them
+    assert ee.max_conditions(12_000) == 7
+    assert ee.max_conditions(1_000) == 2
+    assert ee.max_conditions(400_000) == ee.EXECUTE_POOL
+    assert ee.max_conditions(None) == ee.EXECUTE_POOL
 
 
 def test_only_the_connections_flag_changes():

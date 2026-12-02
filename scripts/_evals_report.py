@@ -243,11 +243,19 @@ def status_text(data: dict[str, Any], *, pid: int | None, alive: bool, died: boo
     lines.append(f"started: {data.get('started_at')}  updated: {data.get('updated_at')}  finished: {data.get('finished_at')}")
     c = data.get("concurrency", {})
     last = ((c.get("auto") or {}).get("launches") or [None])[-1]
-    if last:
-        # Automatic sizing: the latest condition start says where it stands
+    ceiling = c.get("ceiling")
+    if ceiling and (ceiling.get("launches") or ceiling.get("retunes")):
+        # A hand-set level: the share it holds now, from its latest start or retune
+        latest = max(ceiling.get("launches", [])[-1:] + ceiling.get("retunes", [])[-1:], key=lambda e: e.get("at") or "")
+        lines.append(f"concurrency: hand-set {ceiling['level']}, now {latest['in_flight']} in flight (live runs {latest['live_runs']})")
+    elif last:
+        # Automatic sizing: the latest condition start says where it stands,
+        # and the latest retune where running conditions went since
+        retuned = (c["auto"].get("retunes") or [None])[-1]
         lines.append(
             f"concurrency: automatic, capacity {c['auto']['capacity']}; latest start {last['in_flight']} in flight "
             f"({last['conditions_at_once']} at once × {last['connections']}, live runs {last['live_runs']})"
+            + (f"; latest retune {retuned['connections']} each at {retuned['at']} (live runs {retuned['live_runs']})" if retuned else "")
         )
     else:
         lines.append(
@@ -1036,6 +1044,8 @@ def concurrency_section(data: dict[str, Any], defaults: RunnerDefaults) -> list[
     if auto:
         widest = max((l["conditions_at_once"] for l in launches), default=c.get("max_parallel"))
         out.append(f"- **Chosen `max_parallel`**: {widest} (automatic; at most this many conditions at once)")
+    elif c.get("ceiling"):
+        out.append(f"- **Chosen `max_parallel`**: {c.get('max_parallel')} (hand-set; at most this many conditions at once)")
     else:
         out.append(f"- **Chosen `max_parallel`**: {c.get('max_parallel')}")
     out.append(f"- **Orchestrator override provided**: {override}")

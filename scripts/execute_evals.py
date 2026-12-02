@@ -123,6 +123,8 @@ AUTO_MAX_IN_FLIGHT = 80  # Inspect backs off on rate limits; above 40 at once is
 AUTO_MIN_CONTAINER_MB = 100  # idle sandboxes read ~2 MB; this covers the eval process's share
 AUTO_MIN_ALONE = DEFAULT_MAX_PARALLEL * DEFAULT_MAX_CONNECTIONS  # never below the old default alone
 AUTO_MIN_SHARED = 4  # a run sharing the machine still makes progress
+AUTO_PROCESS_MB = 400  # an `inspect eval` process's own memory, apart from its samples
+AUTO_PROCESS_SHARE = 0.25  # of free memory, for those processes
 MEASURE_INTERVAL = 10  # seconds between sandbox memory samples during preflight
 RUN_REGISTRY_ENV = "PRISM_RUN_REGISTRY"  # where live runs register; default ~/.cache/prism/live_runs
 
@@ -1569,12 +1571,38 @@ def target_in_flight(capacity: int, live_runs: int, hand_set_levels: list[int] |
     return max((capacity - taken) // max(live_runs, 1), AUTO_MIN_SHARED)
 
 
-def split_in_flight(in_flight: int, unfinished: int) -> tuple[int, int]:
-    """Spread samples in flight evenly over every unfinished condition, all running at once.
+def max_conditions(free_mem_mb: float | None) -> int:
+    """How many eval processes may run at once, from the machine's free memory.
+
+    Each `inspect eval` process holds memory of its own besides its samples'
+    sandboxes, which capacity doesn't count, so running every condition at
+    once on a small machine needs its own limit.
+
+    Parameters
+    ----------
+    free_mem_mb : float | None
+        Free memory when the run started; None when it couldn't be read.
+
+    Returns
+    -------
+    int
+        A quarter of free memory over `AUTO_PROCESS_MB` each, between 2 and
+        `EXECUTE_POOL`: 7 with 12 GB free; `EXECUTE_POOL` when unknown.
+    """
+    if not free_mem_mb:
+        return EXECUTE_POOL
+    return max(2, min(EXECUTE_POOL, int(free_mem_mb * AUTO_PROCESS_SHARE // AUTO_PROCESS_MB)))
+
+
+def split_in_flight(in_flight: int, unfinished: int, most: int = EXECUTE_POOL) -> tuple[int, int]:
+    """Spread samples in flight evenly over the unfinished conditions, as many at once as fit.
 
     Running every arm together keeps them in the same stretch of time, so
     provider drift over the hours of a batch can't differ between arms. As
     conditions finish, the ones left are retuned up to their larger part.
+    All run at once unless there are more conditions than samples in
+    flight, or than eval processes fit (``most``); then the rest start as
+    slots free. The remainder of an uneven split is left unused.
 
     Parameters
     ----------
@@ -1582,6 +1610,8 @@ def split_in_flight(in_flight: int, unfinished: int) -> tuple[int, int]:
         Samples to keep in flight.
     unfinished : int
         Conditions not yet finished (running or waiting).
+    most : int
+        The most eval processes at once (`max_conditions`).
 
     Returns
     -------
@@ -1590,7 +1620,7 @@ def split_in_flight(in_flight: int, unfinished: int) -> tuple[int, int]:
         30 with one condition left → ``(1, 30)``; 4 over seven → ``(4, 1)``,
         the other three starting as slots free.
     """
-    width = max(1, min(max(unfinished, 1), in_flight))
+    width = max(1, min(max(unfinished, 1), in_flight, most))
     return width, max(1, in_flight // width)
 
 
@@ -1665,13 +1695,17 @@ def find_ctl_task(tasks: list[dict[str, Any]], log_dir: str) -> dict[str, Any] |
     return None
 
 
-def retune_args(task_id: str, view: dict[str, Any], connections: int) -> list[str]:
-    """The `inspect ctl config` arguments that set a running eval to this many in flight.
+RETUNE_REASON = "Prism runner: this run's share of the machine changed"
+
+
+def retune_calls(task_id: str, view: dict[str, Any], connections: int) -> list[list[str]]:
+    """The `inspect ctl config` calls that set a running eval to this many in flight.
 
     A launch's ``--max-connections`` becomes one connection limit per model
     the eval calls (the model under test and any helper models), each named
     by the model; the samples limit follows it unless set. Both move
     together, so the sandbox, subprocess and tool limits stay as they are.
+    ``--key`` sets one limit per call, so each model gets a call of its own.
 
     Parameters
     ----------
@@ -1684,17 +1718,20 @@ def retune_args(task_id: str, view: dict[str, Any], connections: int) -> list[st
 
     Returns
     -------
-    list[str]
-        E.g. ``["config", "T1", "--max-samples", "8", "--key",
-        "openrouter/google/gemini-3.1-flash-lite", "8", "--reason", "...", "--json"]``.
+    list[list[str]]
+        E.g. ``[["config", "T1", "--max-samples", "8", "--reason", "...", "--json"],
+        ["config", "T1", "--key", "openrouter/google/gemini-3.1-flash-lite", "8", "--reason", "...", "--json"]]``.
     """
-    args = ["config", task_id, "--max-samples", str(connections)]
+    tail = ["--reason", RETUNE_REASON, "--json"]
+    calls = [["config", task_id, "--max-samples", str(connections)] + tail]
     keys = ((view.get("knobs") or {}).get("concurrency") or {}).get("keys") or []
     for key in keys:
-        # Model limits are named provider/model; sandboxes and subprocesses are not
-        if "/" in key.get("name", "") and key.get("adjustable", True):
-            args += ["--key", key["name"], str(connections)]
-    return args + ["--reason", "Prism runner: this run's share of the machine changed", "--json"]
+        name = key.get("name", "")
+        # Model limits are named provider/model; sandboxes and subprocesses
+        # are not, and each model's token-counting limit is left as it is
+        if "/" in name and not name.endswith("_count_tokens") and key.get("adjustable", True):
+            calls.append(["config", task_id, "--key", name, str(connections)] + tail)
+    return calls
 
 
 def _ctl_json(argv: list[str], cwd: str | None, run: Any) -> dict[str, Any] | None:
@@ -1711,7 +1748,7 @@ def _ctl_json(argv: list[str], cwd: str | None, run: Any) -> dict[str, Any] | No
         return None
 
 
-def retune_conditions(changes: list[tuple[CommandSpec, int]], run: Any = None) -> set[str]:
+def retune_conditions(changes: list[tuple[CommandSpec, int]], run: Any = None) -> dict[str, str]:
     """Set each running condition to its new samples in flight, without stopping it.
 
     Parameters
@@ -1723,33 +1760,40 @@ def retune_conditions(changes: list[tuple[CommandSpec, int]], run: Any = None) -
 
     Returns
     -------
-    set[str]
-        The ids of the conditions Inspect retuned. One missing has no live
-        eval yet, an Inspect without ``inspect ctl``, or a refused change, and
-        keeps the size it has.
+    dict[str, str]
+        Condition id → ``"applied"``; ``"absent"`` when Inspect lists no
+        running eval for it yet (still starting up), to be tried again; or
+        ``"failed"`` when the control channel couldn't be used (an Inspect
+        without ``inspect ctl``, a refused change), which counts towards
+        giving up on that condition.
     """
     run = run or subprocess.run
-    applied: set[str] = set()
-    listings: dict[tuple[tuple[str, ...], str | None], list[dict[str, Any]]] = {}
+    outcomes: dict[str, str] = {}
+    listings: dict[tuple[tuple[str, ...], str | None], list[dict[str, Any]] | None] = {}
     for cmd, connections in changes:
         prefix = ctl_prefix(cmd.command)
         if prefix is None:
+            outcomes[cmd.id] = "failed"
             continue
         # One listing per environment covers every condition run from it
         where = (tuple(prefix), cmd.cwd)
         if where not in listings:
             listing = _ctl_json(prefix + ["task", "list", "--json"], cmd.cwd, run)
-            listings[where] = (listing or {}).get("tasks") or []
+            listings[where] = None if listing is None else listing.get("tasks") or []
+        if listings[where] is None:
+            outcomes[cmd.id] = "failed"
+            continue
         task = find_ctl_task(listings[where], cmd.log_dir)
         if task is None:
+            outcomes[cmd.id] = "absent"
             continue
         view = _ctl_json(prefix + ["config", task["task_id"], "--json"], cmd.cwd, run)
-        if view is None:
-            continue
-        outcome = _ctl_json(prefix + retune_args(task["task_id"], view, connections), cmd.cwd, run)
-        if outcome and outcome.get("applied"):
-            applied.add(cmd.id)
-    return applied
+        done = view is not None
+        for call in retune_calls(task["task_id"], view or {}, connections) if done else []:
+            outcome = _ctl_json(prefix + call, cmd.cwd, run)
+            done = done and bool(outcome and outcome.get("applied"))
+        outcomes[cmd.id] = "applied" if done else "failed"
+    return outcomes
 
 
 def _run_registry() -> str:
@@ -2007,8 +2051,10 @@ def execute(
     queue: list[tuple[float, CommandSpec]] = [(0.0, c) for c in commands]
     running: dict[Any, tuple[CommandSpec, int, int]] = {}  # future -> (command, launch number, width then)
     sized: dict[Any, int] = {}  # future -> the connections it runs at now, when sized automatically
-    retune_failures: dict[str, int] = {}
+    retune_failures: dict[Any, int] = {}  # future -> failed retunes of that attempt
     next_retune = time.monotonic() + RETUNE_INTERVAL
+    retuning: tuple[Any, list[tuple[Any, CommandSpec]], int] | None = None  # (its future, what it asked, target)
+    retune_pool = ThreadPoolExecutor(max_workers=1)
     completed_results: dict[str, EvalResult] = {}
     retry_counts: dict[str, int] = {c.id: 0 for c in commands}
     ceiling: int | None = None if size_launch else config.max_parallel  # lowered on resource contention
@@ -2067,20 +2113,33 @@ def execute(
             # --- Retune running conditions to the current share ---------------
             # Only those still running after this wait: a finished one has
             # nothing left to retune
-            if retune is not None and size_launch is not None and time.monotonic() >= next_retune:
+            # Retunes run on a thread of their own (each is several `inspect
+            # ctl` processes), so finishes, retries and starts never wait on them
+            if retuning is not None and retuning[0].done():
+                pending, asked, target = retuning
+                retuning = None
+                try:
+                    outcomes = pending.result()
+                except Exception:
+                    outcomes = {}
+                for f, cmd in asked:
+                    outcome = outcomes.get(cmd.id, "failed")
+                    if f not in running or outcome == "absent":
+                        continue  # finished meanwhile, or still starting up: try again later
+                    if outcome == "applied":
+                        sized[f] = target
+                        retune_failures.pop(f, None)
+                        emit("retune", {"id": cmd.id, "connections": target})
+                    else:
+                        retune_failures[f] = retune_failures.get(f, 0) + 1
+            if retune is not None and size_launch is not None and retuning is None and time.monotonic() >= next_retune:
                 next_retune = time.monotonic() + RETUNE_INTERVAL
                 _, target = width_and_connections()
-                due = [(f, running[f][0]) for f in running if f not in done and f in sized
-                       and sized[f] != target and retune_failures.get(running[f][0].id, 0) < RETUNE_GIVE_UP]
-                if target and due:
-                    applied = retune([(cmd, target) for _, cmd in due])
-                    for f, cmd in due:
-                        if cmd.id in applied:
-                            sized[f] = target
-                            retune_failures.pop(cmd.id, None)
-                            emit("retune", {"id": cmd.id, "connections": target})
-                        else:
-                            retune_failures[cmd.id] = retune_failures.get(cmd.id, 0) + 1
+                # Failures count per attempt, so a retried condition starts afresh
+                asked = [(f, running[f][0]) for f in running if f not in done and f in sized
+                         and sized[f] != target and retune_failures.get(f, 0) < RETUNE_GIVE_UP]
+                if target and asked:
+                    retuning = (retune_pool.submit(retune, [(cmd, target) for _, cmd in asked]), asked, target)
 
             for future in done:
                 cmd, launch_no, width_then = running.pop(future)
@@ -2203,6 +2262,10 @@ def execute(
                         completed_results[remaining_cmd.id] = aborted
                         emit("result", aborted)
                     queue = []
+
+    # A retune still talking to Inspect is left to finish on its own; its
+    # evals have ended, so it changes nothing
+    retune_pool.shutdown(wait=False, cancel_futures=True)
 
     # Handle shutdown: anything queued, and anything stopped mid-run
     if _SHUTDOWN.is_set():
@@ -3327,7 +3390,7 @@ def run_worker(run_dir: str) -> int:
                 # Automatic sizing's record, or a hand-set run's under its ceiling
                 record = status.data["concurrency"].get("auto") or status.data["concurrency"]["ceiling"]
                 if kind == "launch":
-                    record["launches"].append({"pair": payload["id"], **sizing, "conditions_at_once": payload["width"], "connections": payload["connections"]})
+                    record["launches"].append({"pair": payload["id"], "at": _now(), **sizing, "conditions_at_once": payload["width"], "connections": payload["connections"]})
                 else:
                     record.setdefault("retunes", []).append({"pair": payload["id"], "at": _now(), **sizing, "connections": payload["connections"]})
             status.save()
@@ -3353,7 +3416,7 @@ def run_worker(run_dir: str) -> int:
                 sizing.update(live_runs=runs, in_flight=n)
                 if levels:
                     sizing["hand_set_in_flight"] = sum(hand_set_take(capacity, runs, level) for level in levels)
-                return split_in_flight(n, unfinished)
+                return split_in_flight(n, unfinished, most=max_conditions((conc.get("resources") or {}).get("free_mem_mb")))
         else:
             # No more conditions run at once than there are to run
             held = max(1, min(config.max_parallel, len(commands))) * conc["max_connections"]
