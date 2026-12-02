@@ -25,11 +25,6 @@ _CONTEXT_CHARS = 110
 # Where a sentence (or a line of a file) ends.
 _SENTENCE_END_RE = re.compile(r"[.!?…]['\"”’)]*\s+|\n")
 
-# A changed region of a wording diff is shortened to its changed words and
-# this many words either side, once either side runs past _LONG_CHANGE_WORDS.
-_CHANGE_CONTEXT_WORDS = 6
-_LONG_CHANGE_WORDS = 40
-
 
 @dataclass
 class Block:
@@ -53,7 +48,7 @@ class FillResult:
 # --- helpers shared by the renderers --------------------------------------
 
 
-def _need(block: Block, *names: str) -> list[str]:
+def need(block: Block, *names: str) -> list[str]:
     """Fetch required attributes, failing with a clear message.
 
     Parameters
@@ -74,7 +69,7 @@ def _need(block: Block, *names: str) -> list[str]:
     return [block.attrs[n] for n in names]
 
 
-def _list(block: Block, name: str) -> list[str]:
+def attr_list(block: Block, name: str) -> list[str]:
     """Split a comma-separated attribute into trimmed items.
 
     Parameters
@@ -92,7 +87,7 @@ def _list(block: Block, name: str) -> list[str]:
     return [x.strip() for x in block.attrs.get(name, "").split(",") if x.strip()]
 
 
-def _condition(run: RunData, cid: str):
+def condition(run: RunData, cid: str):
     """Look up a condition by id.
 
     Parameters
@@ -151,10 +146,10 @@ def model_label(model: str) -> str:
     str
         The writer's ``<l model="...">`` label, else the slug.
     """
-    return _label("model", model) or model
+    return writer_label("model", model) or model
 
 
-def _highlight(text: str, find: str) -> str:
+def highlight(text: str, find: str) -> str:
     """Escape a window of text around the first match, with the match marked.
 
     Parameters
@@ -205,7 +200,7 @@ def _claim_measure() -> str | None:
     return _CTX.claim_measure if _CTX is not None else None
 
 
-def _value_measure(run: RunData, block: Block, cid: str) -> str | None:
+def value_measure(run: RunData, block: Block, cid: str) -> str | None:
     """The measure a ``<v>`` for one condition reads.
 
     Parameters
@@ -263,7 +258,7 @@ def noise_for(run: RunData, measure: str | None, cid: str | None = None) -> floa
 
 
 @dataclass
-class _FillContext:
+class FillContext:
     """State of one top-level ``fill`` call, shared by the blocks it fills.
 
     ``errors`` is the error list nested blocks report into (so a block inside
@@ -282,7 +277,7 @@ class _FillContext:
     claim_base: str | None = None  # the claim's comparator, when it is an earlier edit
 
 
-_CTX: _FillContext | None = None
+_CTX: FillContext | None = None
 
 
 # --- display names ------------------------------------------------------------
@@ -300,12 +295,12 @@ _CTX: _FillContext | None = None
 # cleaned form ("Note author reattributed").
 
 _L_RE = re.compile(r"<l\b([^>]*)>(.*?)</l\s*>", re.S)
-_ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
+ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
 # An edit's hover note (``<l cond="..." about="...">``) stays a brief phrase.
 _ABOUT_MAX_WORDS = 14
 
 
-def _clean_name(name: str) -> str:
+def clean_name(name: str) -> str:
     """A raw snake_case name made readable.
 
     Parameters
@@ -322,7 +317,7 @@ def _clean_name(name: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def _label(kind: str, key: str) -> str | None:
+def writer_label(kind: str, key: str) -> str | None:
     """The writer's display name for a condition, measure, round or model, if it gave one.
 
     Parameters
@@ -360,7 +355,7 @@ def cond_label(run: RunData, cid: str) -> str:
     base = run.conditions[cid].base if cid in run.conditions else None
     if cid not in run.conditions and cells_of(run, cid):
         base, cid = cid, cells_of(run, cid)[0]
-    return _label("cond", cid) or (base and _label("cond", base)) or _clean_name(run.conditions[cid].name)
+    return writer_label("cond", cid) or (base and writer_label("cond", base)) or clean_name(run.conditions[cid].name)
 
 
 def cond_about(cid: str) -> str | None:
@@ -378,7 +373,7 @@ def cond_about(cid: str) -> str | None:
         will be deployed whatever it scores"; None when the page gives none.
     """
     base = cid.partition(CELL_SEP)[0]
-    return _label("about", cid) or _label("about", base)
+    return writer_label("about", cid) or writer_label("about", base)
 
 
 def measure_label(measure: str) -> str:
@@ -394,7 +389,7 @@ def measure_label(measure: str) -> str:
     str
         The writer's label, else the cleaned key.
     """
-    return _label("measure", measure) or _clean_name(measure)
+    return writer_label("measure", measure) or clean_name(measure)
 
 
 def round_label(index: int) -> str:
@@ -410,10 +405,10 @@ def round_label(index: int) -> str:
     str
         The writer's label (e.g. "Prediction 1"), else "Start" or "Round N".
     """
-    return _label("round", str(index)) or ("Start" if index == 0 else f"Round {index}")
+    return writer_label("round", str(index)) or ("Start" if index == 0 else f"Round {index}")
 
 
-def _parse_labels(block: Block, run: RunData) -> dict[tuple[str, str], str]:
+def parse_labels(block: Block, run: RunData) -> dict[tuple[str, str], str]:
     """Read and check a ``<labels>`` block's entries.
 
     Parameters
@@ -441,7 +436,7 @@ def _parse_labels(block: Block, run: RunData) -> dict[tuple[str, str], str]:
     rounds = {str(r.index) for r in run.rounds}
     out: dict[tuple[str, str], str] = {}
     for m in _L_RE.finditer(block.inner):
-        attrs = dict(_ATTR_RE.findall(m.group(1)))
+        attrs = dict(ATTR_RE.findall(m.group(1)))
         kinds = [k for k in ("cond", "measure", "round", "model") if k in attrs]
         if len(kinds) != 1:
             raise ReportDataError("each <l> names exactly one of cond, measure, round or model")
@@ -451,7 +446,7 @@ def _parse_labels(block: Block, run: RunData) -> dict[tuple[str, str], str]:
             raise ReportDataError(f'<l {kind}="{key}"> has no name')
         # In a multi-model run a condition is named once, for all its cells.
         if kind == "cond" and not cells_of(run, key):
-            _condition(run, key)
+            condition(run, key)
         if kind == "model" and key not in run.models:
             raise ReportDataError(f"unknown model '{key}' (the run's models: {', '.join(run.models) or 'one, unnamed'})")
         # A run without records has no measures to check a name against.
@@ -481,7 +476,7 @@ def render_labels(block: Block, run: RunData) -> str:
     Parameters
     ----------
     block : Block
-        ``<labels>`` (see ``_parse_labels``).
+        ``<labels>`` (see ``parse_labels``).
     run : RunData
         The run.
 
@@ -491,11 +486,11 @@ def render_labels(block: Block, run: RunData) -> str:
         Nothing; the names are applied by the other blocks through the
         pre-scan in ``fill``. A bad entry is reported here.
     """
-    _parse_labels(block, run)
+    parse_labels(block, run)
     return ""
 
 
-def _fill_nested(text: str, run: RunData, line: int) -> str:
+def fill_nested(text: str, run: RunData, line: int) -> str:
     """Fill the data blocks inside a block's inner html.
 
     Parameters
@@ -526,7 +521,7 @@ def _fill_nested(text: str, run: RunData, line: int) -> str:
     return res.html
 
 
-def _control_for(run: RunData, cond: Condition) -> Condition | None:
+def control_for(run: RunData, cond: Condition) -> Condition | None:
     """The control condition that ran in the same round.
 
     Parameters
@@ -553,7 +548,7 @@ def _control_for(run: RunData, cond: Condition) -> Condition | None:
     return (shared or controls or [None])[0]
 
 
-def _comparator_for(run: RunData, cond: Condition) -> Condition | None:
+def comparator_for(run: RunData, cond: Condition) -> Condition | None:
     """The condition an edit's change is measured against.
 
     Parameters
@@ -567,7 +562,7 @@ def _comparator_for(run: RunData, cond: Condition) -> Condition | None:
     -------
     Condition or None
         The condition its verdict names in ``compared_with`` (the earlier
-        edit it was stacked on), else its round's control (``_control_for``).
+        edit it was stacked on), else its round's control (``control_for``).
         E.g. "unlearning threat removed" built on round one's "deployment
         wish" edit is compared with that edit (52.5% -> 31%), not with round
         two's unmodified control (6%).
@@ -575,4 +570,4 @@ def _comparator_for(run: RunData, cond: Condition) -> Condition | None:
     verdict = run.verdicts.get(cond.cid)
     if verdict is not None and verdict.compared_with:
         return run.conditions[verdict.compared_with]
-    return _control_for(run, cond)
+    return control_for(run, cond)

@@ -67,12 +67,12 @@ def render(block, run) -> str:
     str
         The figure with its caption.
     """
-    from _report_block_kit import cond_about, measure_label, _need
+    from _report_block_kit import cond_about, measure_label, need
     from _report_chart_blocks import chart_conds, figure_html, measure_desc, rates_only, shown_names
     from _report_episodes import episodes
 
-    title, alt = _need(block, "title", "alt")
-    measure, by = _need(block, "measure", "by")
+    title, alt = need(block, "title", "alt")
+    measure, by = need(block, "measure", "by")
     # The behaviour is a rate within each group; an average's split would need other statistics.
     rates_only(run, measure, "split")
     if measure == by:

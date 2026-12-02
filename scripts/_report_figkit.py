@@ -35,7 +35,7 @@ if TYPE_CHECKING:  # the stats module imports this one
 # plots' in ``_report_svg``.
 
 # Legend text per row kind; the band's entry is written with its width.
-_RC_LEGEND = {
+RC_LEGEND = {
     "control": "Unmodified control",
     "pass": "Edit, check passed",
     "fail": "Edit, check failed",
@@ -596,7 +596,7 @@ def role_key(kind: str, noise: float | None = None, fmt: MeasureFmt | None = Non
         return Key("band", fmt.band_label(noise or 0), fmt.band_tip(noise or 0))
     if kind == "interval":
         return Key("interval", "95% interval", fmt.interval_tip())
-    return Key(kind, _RC_LEGEND[kind], LEGEND_TIPS[kind])
+    return Key(kind, RC_LEGEND[kind], LEGEND_TIPS[kind])
 
 
 def _swatch(kind: str, x: float, y: float) -> str:

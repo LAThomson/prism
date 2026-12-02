@@ -22,7 +22,7 @@ from html.parser import HTMLParser
 from typing import Callable
 
 import _report_block_kit as _kit
-from _report_block_kit import Block, FillResult, _FillContext, _parse_labels, render_labels
+from _report_block_kit import Block, FillResult, FillContext, parse_labels, render_labels
 from _report_chart_blocks import render_chart, render_round_chart
 from _report_claim_blocks import render_claim, render_predict_plot, render_rate_grid
 from _report_data import ReportDataError, RunData
@@ -215,7 +215,7 @@ def _prescan_labels(spans: list[tuple[int, int, Block]], run: RunData) -> dict[t
         if block.tag != "labels":
             continue
         try:
-            found.update(_parse_labels(block, run))
+            found.update(parse_labels(block, run))
         except ReportDataError:
             continue
     return found
@@ -243,9 +243,9 @@ def fill(source: str, run: RunData) -> FillResult:
     if outer is None:
         # A top-level fill: read the display names from this page alone, so
         # nothing carries over from an earlier fill and block order is free.
-        ctx = _FillContext(errors, _prescan_labels(spans, run))
+        ctx = FillContext(errors, _prescan_labels(spans, run))
     else:
-        ctx = _FillContext(errors, outer.labels, outer.claim_measure, outer.claim_base)
+        ctx = FillContext(errors, outer.labels, outer.claim_measure, outer.claim_base)
     _kit._CTX = ctx  # nested blocks report into this call's errors
     out, pos = [], 0
     for start, end, block in spans:

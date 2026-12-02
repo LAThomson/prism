@@ -15,7 +15,7 @@ import html
 
 from _report_data import Mean, Rate, ReportDataError
 # The legend wording lives in the kit, shared with every figure kind.
-from _report_figkit import LEGEND_TIPS, _RC_LEGEND, few_ticks, pct
+from _report_figkit import LEGEND_TIPS, RC_LEGEND, few_ticks, pct
 from _report_stats import RATE_FMT
 
 
@@ -557,7 +557,7 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
             ))
         else:
             legend.append(legend_key(
-                LEGEND_TIPS[k], _rc_marker(k, lx + 4.5, ly) + f'<text x="{lx + 15}" y="{ly + 4}">{_RC_LEGEND[k]}</text>'
+                LEGEND_TIPS[k], _rc_marker(k, lx + 4.5, ly) + f'<text x="{lx + 15}" y="{ly + 4}">{RC_LEGEND[k]}</text>'
             ))
     legend.append("</g>")
 
@@ -838,7 +838,7 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
     kinds = [k for k in ("control", "pass", "fail", "nocheck", "norecord") if any(r["kind"] == k for r in rows)]
     controls = [r for r in rows if r["kind"] == "control"]
     has_band = noise is not None and bool(controls)
-    keys = [(LEGEND_TIPS[k], k, _RC_LEGEND[k]) for k in kinds]  # (tip, swatch, text)
+    keys = [(LEGEND_TIPS[k], k, RC_LEGEND[k]) for k in kinds]  # (tip, swatch, text)
     if has_band:
         keys.append((fmt.band_tip(noise), "band", fmt.band_label(noise)))
     keys.append((fmt.interval_tip(), "interval", "95% interval"))

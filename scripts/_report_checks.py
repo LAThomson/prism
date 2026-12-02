@@ -18,8 +18,8 @@ import html
 import itertools
 import re
 
-from _report_block_kit import FillResult, _comparator_for
-from _report_text_blocks import _answer_label, _base_dir, env_text_files, _log_headers
+from _report_block_kit import FillResult, comparator_for
+from _report_text_blocks import answer_label, base_dir, env_text_files, log_headers
 from _report_data import CELL_SEP, Mean, RunData, is_edit
 from _report_stats import measure_fmt
 from _report_page import OPENING, SETTING_RE, plain_text
@@ -38,7 +38,7 @@ KEY_NUMBER_PATTERNS = (
 # "95%" naming an interval's confidence level ("a 95% interval", "95% CI",
 # "95% Wilson intervals") is a convention, not a run figure, so it is exempt.
 # Any other percentage, 95% included, must be a value block.
-_CONFIDENCE_LEVEL_RE = re.compile(
+CONFIDENCE_LEVEL_RE = re.compile(
     r"(?<![\w.])95\s?%(?=\s*(?:[A-Za-z]+\s+){0,2}(?:confidence|intervals?|CIs?)\b)", re.I
 )
 
@@ -188,9 +188,9 @@ def _setting_text(run: RunData) -> str:
         the base environment (compiled and oversized files skipped), joined
         by newlines. Empty when neither can be read.
     """
-    parts = sorted({h.eval.model for h in _log_headers(run) if getattr(h.eval, "model", None)})
+    parts = sorted({h.eval.model for h in log_headers(run) if getattr(h.eval, "model", None)})
     try:
-        base = _base_dir(run)
+        base = base_dir(run)
     except Exception:  # noqa: BLE001 - a run without a base folder has no setting files
         return "\n".join(parts)
     parts += env_text_files(base, _SETTING_FILE_MAX_BYTES).values()
@@ -234,7 +234,7 @@ def _bare_numbers(prose: str) -> tuple[list[str], list[str]]:
         The key-pattern matches (as written), then the other numbers as
         written, dates, labels, ids and a "95%" confidence level excluded.
     """
-    prose = _CONFIDENCE_LEVEL_RE.sub(" ", prose)
+    prose = CONFIDENCE_LEVEL_RE.sub(" ", prose)
     key: list[str] = []
     for pattern in KEY_NUMBER_PATTERNS:
         for m in pattern.finditer(prose):
@@ -294,7 +294,7 @@ def _answer_warnings(source: str, run: RunData) -> list[str]:
             continue
         # The answer as the excerpt's label shows it: an explained YES/NO by
         # its leading word, even when the explanation quotes the other word.
-        log_answer, _ = _answer_label(s.final_answer)
+        log_answer, _ = answer_label(s.final_answer)
         if log_answer not in ("YES", "NO"):
             continue
         role = "edited" if is_edit(run.conditions[s.cid]) else "control"
@@ -337,10 +337,10 @@ _LENGTH_BUDGETS = (
     ("a round paragraph", re.compile(r'<p round="[^"]*"(?![^>]*severity)[^>]*>(.*?)</p\s*>', re.S), 130, "60 to 125"),
 )
 _MAX_CLAIMS = 6
-_V_RE = re.compile(r"<v\b[^>]*/>")
+V_RE = re.compile(r"<v\b[^>]*/>")
 
 
-def _word_count(fragment: str) -> int:
+def word_count(fragment: str) -> int:
     """Words of the writer's own prose in a source fragment.
 
     Parameters
@@ -354,7 +354,7 @@ def _word_count(fragment: str) -> int:
         Words, with each value block counted as one and quoted blocks
         (excerpts, environment quotes, edit text) left out.
     """
-    return len(_prose_text(_V_RE.sub(" X ", fragment)).split())
+    return len(_prose_text(V_RE.sub(" X ", fragment)).split())
 
 
 def _length_warnings(source: str) -> list[str]:
@@ -378,7 +378,7 @@ def _length_warnings(source: str) -> list[str]:
             # The whole element is counted (its own tag adds no words): the
             # firmness line's budget includes the strength label, which the
             # shared pattern keeps out of its editable group.
-            n = _word_count(m.group(0))
+            n = word_count(m.group(0))
             if n > most:
                 # Name a card by its heading so the writer can find it.
                 head = re.search(r"<h3\b[^>]*>(.*?)</h3\s*>|<span class=\"tt\">(.*?)</span>", m.group(1), re.S)
@@ -472,7 +472,7 @@ def _control_name_errors(source: str, run: RunData) -> list[str]:
     compared = {
         comp.cid
         for cond in run.conditions.values()
-        if is_edit(cond) and (comp := _comparator_for(run, cond)) is not None and not is_edit(comp)
+        if is_edit(cond) and (comp := comparator_for(run, cond)) is not None and not is_edit(comp)
     }
     out = []
     for cid, name in _COND_LABEL_RE.findall(source):

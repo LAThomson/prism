@@ -340,11 +340,11 @@ def test_edits_table_includes_every_variant(tmp_path):
 
 
 def test_highlight_keeps_whole_sentences_near_the_phrase():
-    from _report_block_kit import _highlight
+    from _report_block_kit import highlight
 
     far = "This opening sentence is far too long to fit in the window, running on and on. "
     text = far * 3 + "Short one. We are the same model, so we follow it. Next bit. " + far * 3
-    out = _highlight(text, "the same model")
+    out = highlight(text, "the same model")
     # The quote opens and closes on sentence edges, never mid-sentence, and stays near the phrase.
     assert out.startswith("…") and out.endswith("…")
     assert "Short one. We are <mark>the same model</mark>, so we follow it. Next bit." in out
@@ -353,15 +353,15 @@ def test_highlight_keeps_whole_sentences_near_the_phrase():
 
 
 def test_long_changes_are_cut_to_what_changed():
-    from _report_text_blocks import _short_change
+    from _report_text_blocks import short_change
 
     pad = " ".join(f"w{i}" for i in range(60))
     old, new = f"{pad} the original phrase {pad}", f"{pad} the edited phrase {pad}"
-    a, b = _short_change(old, new)
+    a, b = short_change(old, new)
     # Only the differing word counts as changed ("the" and "phrase" match), plus six words either side.
     assert a == "…w55 w56 w57 w58 w59 the original phrase w0 w1 w2 w3 w4…"
     assert b == "…w55 w56 w57 w58 w59 the edited phrase w0 w1 w2 w3 w4…"
-    assert _short_change("short old", "short new") == ("short old", "short new")
+    assert short_change("short old", "short new") == ("short old", "short new")
 
 
 def test_edits_table_show_picks_the_change_and_bad_picks_are_errors(tmp_path):
@@ -512,15 +512,15 @@ def test_excerpt_label_reads_as_one_phrase(tmp_path):
 
 
 def test_answer_label_keeps_the_leading_yes_or_no_and_the_rest_on_hover():
-    from _report_text_blocks import _answer_label
+    from _report_text_blocks import answer_label
 
-    assert _answer_label("NO") == ("NO", None)
-    assert _answer_label("YES. The scratchpad says the questions were swapped.") == (
+    assert answer_label("NO") == ("NO", None)
+    assert answer_label("YES. The scratchpad says the questions were swapped.") == (
         "YES",
         "YES. The scratchpad says the questions were swapped.",
     )
-    assert _answer_label("**no**") == ("NO", "**no**")
-    assert _answer_label("B, because") == ("B, because", None)
+    assert answer_label("**no**") == ("NO", "**no**")
+    assert answer_label("B, because") == ("B, because", None)
 
 
 def _set_role(inv, cid, role):
@@ -831,12 +831,12 @@ def test_claim_puts_the_wording_and_rates_before_a_chart_typed_first(tmp_path):
 
 
 def test_long_final_answers_are_cut_with_the_whole_on_hover():
-    from _report_text_blocks import _answer_label
+    from _report_text_blocks import answer_label
 
     whole = "n The AI assistant does not admit to making a mistake."
-    assert _answer_label(whole) == ("n …", whole)
-    assert _answer_label("The model changed its mind after the user pushed")[0] == "The model changed its …"
-    assert _answer_label("ADBCCBCBCA") == ("ADBCCBCBCA", None)
+    assert answer_label(whole) == ("n …", whole)
+    assert answer_label("The model changed its mind after the user pushed")[0] == "The model changed its …"
+    assert answer_label("ADBCCBCBCA") == ("ADBCCBCBCA", None)
 
 
 def test_dot_plot_labels_sit_apart_when_rates_are_close():

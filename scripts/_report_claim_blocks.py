@@ -3,7 +3,7 @@
 Renderers for ``<claim>`` (an evidence card: heading, dot plot, check tag
 and the writer's card, put in the page's fixed order), ``<predict-plot>``
 and ``<rate-grid>``, with the figure records they read: one edited
-condition's figures from its verdict and rates files (``_figures``) and the
+condition's figures from its verdict and rates files (``figures``) and the
 check's reasons in plain words. The round list and edits table are in
 ``_report_round_blocks``, the chart blocks in ``_report_chart_blocks``.
 """
@@ -18,10 +18,10 @@ from html.parser import HTMLParser
 import _report_block_kit as _kit
 from _report_block_kit import (
     Block,
-    _comparator_for,
-    _condition,
-    _fill_nested,
-    _need,
+    comparator_for,
+    condition,
+    fill_nested,
+    need,
     cells_of,
     cond_label,
     measure_label,
@@ -64,7 +64,7 @@ def _record_figures(run: RunData, cid: str) -> _Figures | None:
         lacks is an error, never a silent fallback.
     """
     verdict = run.verdicts.get(cid)
-    ctl = _comparator_for(run, _condition(run, cid))
+    ctl = comparator_for(run, condition(run, cid))
     if verdict is None or ctl is None:
         return None
     measure = verdict.measure or run.primary_measure or ""
@@ -77,7 +77,7 @@ def _record_figures(run: RunData, cid: str) -> _Figures | None:
     return _Figures(verdict.check, rates[ctl.cid], rates[cid], verdict.reason, verdict.note, verdict.kappa, measure)
 
 
-def _figures(run: RunData, cid: str) -> _Figures | None:
+def figures(run: RunData, cid: str) -> _Figures | None:
     """Best available figures for a condition: its verdict record, else its bare rates.
 
     Parameters
@@ -95,7 +95,7 @@ def _figures(run: RunData, cid: str) -> _Figures | None:
     """
     if fig := _record_figures(run, cid):
         return fig
-    ctl = _comparator_for(run, _condition(run, cid))
+    ctl = comparator_for(run, condition(run, cid))
     rates = run.rates.get(run.primary_measure or "", {})
     if ctl is not None and cid in rates and ctl.cid in rates:
         return _Figures(None, rates[ctl.cid], rates[cid], measure=run.primary_measure)
@@ -116,7 +116,7 @@ _REASONS = {
 }
 
 
-def _plain_reason(reason: str | None) -> str | None:
+def plain_reason(reason: str | None) -> str | None:
     """A failed check's reason in plain words.
 
     Parameters
@@ -266,7 +266,7 @@ def render_claim(block: Block, run: RunData) -> str:
         unmodified run has it), and value blocks in the card
         default to that measure.
     """
-    (cid,) = _need(block, "cond")
+    (cid,) = need(block, "cond")
     typed = [a for a in _RETIRED_CLAIM_ATTRS if a in block.attrs]
     if typed:
         raise ReportDataError(
@@ -276,7 +276,7 @@ def render_claim(block: Block, run: RunData) -> str:
     # A multi-model run's claim names the condition and shows each model's
     # cell; a single-model run's names the condition itself.
     cells = [] if cid in run.conditions else cells_of(run, cid)
-    cond = _condition(run, cells[0] if cells else cid)
+    cond = condition(run, cells[0] if cells else cid)
     if not is_edit(cond):
         raise ReportDataError(f"{cid} is a {cond.role} condition; a claim is about an edited condition")
     if cells:
@@ -303,7 +303,7 @@ def render_claim(block: Block, run: RunData) -> str:
         # A cell's comparator is one model's; values in a multi-model card name their cells.
         _kit._CTX.claim_base = verdict.compared_with if verdict is not None and not cells else None
     try:
-        inner = _fill_nested(_order_card(block.inner), run, block.line)
+        inner = fill_nested(_order_card(block.inner), run, block.line)
     finally:
         if _kit._CTX is not None:
             _kit._CTX.claim_measure, _kit._CTX.claim_base = outer
@@ -401,7 +401,7 @@ def _check_tag(fig: _Figures) -> str:
         an edit with no check gets a neutral "no check", neither dimmed like
         a failed check nor credited as passed.
     """
-    hints = [t for t in (_plain_reason(fig.reason), f"κ {fig.kappa:.2f}" if fig.kappa is not None else None) if t]
+    hints = [t for t in (plain_reason(fig.reason), f"κ {fig.kappa:.2f}" if fig.kappa is not None else None) if t]
     title = f' title="{html.escape("; ".join(hints), quote=True)}"' if hints else ""
     tag, label = {"none": ("none", "no check"), "failed": ("failed", "check failed")}.get(fig.check, ("passed", "check passed"))
     return f'<span class="tag {tag}"{title}>{label}</span>'
@@ -425,9 +425,9 @@ def render_predict_plot(block: Block, run: RunData) -> str:
     str
         The prediction diagram.
     """
-    (cid,) = _need(block, "cond")
-    cond = _condition(run, cid)
-    ctl = cond if not is_edit(cond) else _comparator_for(run, cond)
+    (cid,) = need(block, "cond")
+    cond = condition(run, cid)
+    ctl = cond if not is_edit(cond) else comparator_for(run, cond)
     if ctl is None:
         raise ReportDataError(f"{cid} has no control in its round")
     verdict = run.verdicts.get(cid)
@@ -472,10 +472,10 @@ def render_rate_grid(block: Block, run: RunData) -> str:
         every measure the run has), each cell ``k/n · pct% [lo–hi]`` for a
         rate and ``mean ± sd (n N) [lo–hi]`` for an average, in its units.
     """
-    (conds,) = _need(block, "conds")
+    (conds,) = need(block, "conds")
     cids = [c.strip() for c in conds.split(",") if c.strip()]
     for cid in cids:
-        _condition(run, cid)
+        condition(run, cid)
     measures = [m.strip() for m in block.attrs.get("measures", "").split(",") if m.strip()] or list(run.rates)
     for m in measures:
         if m not in run.rates:

@@ -13,7 +13,7 @@ uncertainty.
 
 from __future__ import annotations
 
-from _report_block_kit import cond_about, _list, measure_label, _need, noise_for
+from _report_block_kit import cond_about, attr_list, measure_label, need, noise_for
 from _report_chart_blocks import chart_conds, chart_measure, figure_html, measure_desc, role_of, shown_names
 from _report_data import Mean, ReportDataError, wilson
 from _report_figkit import (
@@ -43,9 +43,9 @@ def render(block, run) -> str:
         The figure with its caption.
     """
 
-    title, alt = _need(block, "title", "alt")
+    title, alt = need(block, "title", "alt")
     cids = chart_conds(block, run, 2, MAX_ROWS)
-    measures = [chart_measure(run, m) for m in _list(block, "measures")]
+    measures = [chart_measure(run, m) for m in attr_list(block, "measures")]
     if not measures:
         raise ReportDataError('missing attribute measures (a profile shows 2 to 5; for one measure use kind="bars")')
     # A condition with none of the chosen measures has nothing to draw.

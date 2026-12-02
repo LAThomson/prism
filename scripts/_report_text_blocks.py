@@ -16,21 +16,24 @@ from pathlib import Path
 from inspect_ai.log import read_eval_log
 
 from _report_block_kit import (
-    _CHANGE_CONTEXT_WORDS,
-    _LONG_CHANGE_WORDS,
     Block,
     _claim_measure,
-    _condition,
-    _control_for,
-    _highlight,
-    _need,
-    _value_measure,
+    condition,
+    control_for,
+    highlight,
+    need,
+    value_measure,
     model_label,
     noise_for,
 )
 from _report_data import Condition, Mean, ReportDataError, RunData, is_edit
 from _report_stats import measure_fmt
 from _report_logs import GRADE_WORDS, get_sample
+
+# A changed region of a wording diff is shortened to its changed words and
+# this many words either side, once either side runs past _LONG_CHANGE_WORDS.
+_CHANGE_CONTEXT_WORDS = 6
+_LONG_CHANGE_WORDS = 40
 
 # --- quoting code ------------------------------------------------------------
 # Character windows cut code mid-statement (a quote of one scorer line opened
@@ -172,7 +175,7 @@ def _highlight_code(text: str, find: str, suffix: str) -> str | None:
     return html.escape(block).replace("\x00", "<mark>").replace("\x01", "</mark>")
 
 
-def _short_change(
+def short_change(
     old: str, new: str, limit: int = _LONG_CHANGE_WORDS, context: int = _CHANGE_CONTEXT_WORDS
 ) -> tuple[str, str]:
     """Shorten one changed region of a wording diff to what actually changed.
@@ -217,7 +220,7 @@ def _short_change(
     return cut(a, ai1, ai2), cut(b, bj1, bj2)
 
 
-def _base_dir(run: RunData) -> Path:
+def base_dir(run: RunData) -> Path:
     """The environment as it stood before the edits: the latest round's ``base/``.
 
     Parameters
@@ -259,7 +262,7 @@ def _read_base_file(run: RunData, file: str) -> str:
     str
         The file's text.
     """
-    base = _base_dir(run).resolve()
+    base = base_dir(run).resolve()
     path = (base / file).resolve()
     # Writer-supplied path: never let it leave the environment folder.
     if base not in path.parents or not path.is_file():
@@ -279,7 +282,7 @@ def render_v(block: Block, run: RunData) -> str:
         ``<v k="rate|k|n|kappa" cond="..." [measure="..."]/>`` for a rate,
         ``<v k="mean|sd|n" cond="..." [measure="..."]/>`` for an average,
         ``<v k="noise" [measure="..."]/>`` or ``<v k="cost"/>``. Without
-        ``measure``, a condition's figure is on the measure ``_value_measure``
+        ``measure``, a condition's figure is on the measure ``value_measure``
         picks, and the noise band is the enclosing claim's measure's, else
         the primary measure's.
     run : RunData
@@ -293,7 +296,7 @@ def render_v(block: Block, run: RunData) -> str:
         ``0.383`` (mean or SD, at the measure's precision) and a noise band
         in its units, ``0.016 score``.
     """
-    (k,) = _need(block, "k")
+    (k,) = need(block, "k")
     if k == "noise":
         measure = block.attrs.get("measure") or _claim_measure() or run.primary_measure
         # In a multi-model run each model has its own band: `cond` names a
@@ -317,15 +320,15 @@ def render_v(block: Block, run: RunData) -> str:
         return f"${total:.2f}"
     if k not in ("rate", "k", "n", "kappa", "mean", "sd"):
         raise ReportDataError(f"unknown value kind '{k}'")
-    (cid,) = _need(block, "cond")
-    _condition(run, cid)
+    (cid,) = need(block, "cond")
+    condition(run, cid)
     if k == "kappa":
         verdict = run.verdicts.get(cid)
         kappa = verdict.kappa if verdict else None
         if kappa is None:
             raise ReportDataError(f"no kappa recorded for {cid}")
         return f"{kappa:.2f}"
-    measure = _value_measure(run, block, cid)
+    measure = value_measure(run, block, cid)
     rate = run.rates.get(measure or "", {}).get(cid)
     if rate is None:
         raise ReportDataError(f"no rate for {cid} on measure '{measure}'")
@@ -343,7 +346,7 @@ def render_v(block: Block, run: RunData) -> str:
 _PROVIDERS = {"openrouter": "OpenRouter", "openai": "OpenAI", "anthropic": "Anthropic", "google": "Google"}
 
 
-def _log_headers(run: RunData) -> list:
+def log_headers(run: RunData) -> list:
     """Header-only eval logs of every condition, for model, task and dates.
 
     Parameters
@@ -409,7 +412,7 @@ def render_run_facts(block: Block, run: RunData) -> str:
         overstates the cost when the lead ran on a subscription). Items whose
         source is missing are left out.
     """
-    headers = _log_headers(run)
+    headers = log_headers(run)
     facts: list[tuple[str, str]] = []
     if headers:
         # A multi-model run lists every model (by the page's names), routes in the same order.
@@ -533,7 +536,7 @@ def _diff_spans(old: str, new: str) -> str:
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if op == "equal":
             continue
-        ctl, ed = _short_change("\n".join(a[i1:i2]), "\n".join(b[j1:j2]))
+        ctl, ed = short_change("\n".join(a[i1:i2]), "\n".join(b[j1:j2]))
         parts.append(
             (f'<span class="v-ctl">{html.escape(ctl)}</span>' if ctl else "")
             + (f'<span class="v-ed">{html.escape(ed)}</span>' if ed else "")
@@ -541,7 +544,7 @@ def _diff_spans(old: str, new: str) -> str:
     return "<br>…<br>".join(parts)
 
 
-def _before_dir(run: RunData, cond: Condition) -> Path | None:
+def before_dir(run: RunData, cond: Condition) -> Path | None:
     """The environment an edit's wording is shown against.
 
     Parameters
@@ -568,7 +571,7 @@ def _before_dir(run: RunData, cond: Condition) -> Path | None:
             return stacked
     if (cond.env_dir.parent / "base").is_dir():
         return cond.env_dir.parent / "base"
-    ctl = _control_for(run, cond)
+    ctl = control_for(run, cond)
     if ctl is not None and ctl.env_dir is not None and ctl.env_dir.is_dir():
         return ctl.env_dir
     return None
@@ -616,9 +619,9 @@ def render_edit_text(block: Block, run: RunData) -> str:
         (base against the condition); draft diff files are only a fallback
         when the round has no ``base/`` folder, since drafts go stale.
     """
-    (cid,) = _need(block, "cond")
-    cond = _condition(run, cid)
-    base = _before_dir(run, cond)
+    (cid,) = need(block, "cond")
+    cond = condition(run, cid)
+    base = before_dir(run, cond)
     if base is None or not base.is_dir():
         return f'<div class="diff vdiff">{_draft_diff(run, cid)}</div>'
     old, new = env_files(base), env_files(cond.env_dir)
@@ -651,7 +654,7 @@ def render_env_quote(block: Block, run: RunData) -> str:
     str
         A ``div.doc`` with the file name and the phrase highlighted in context.
     """
-    file, find = _need(block, "file", "find")
+    file, find = need(block, "file", "find")
     text = _read_base_file(run, file)
     if find not in text:
         raise ReportDataError(f"phrase not found in {file}: '{find}'")
@@ -659,7 +662,7 @@ def render_env_quote(block: Block, run: RunData) -> str:
     suffix = Path(file).suffix.lower()
     quoted = _highlight_code(text, find, suffix) if suffix in _CODE_SUFFIXES else None
     if quoted is None:
-        quoted = _highlight(text, find)
+        quoted = highlight(text, find)
     return f'<div class="doc"><span class="s">{html.escape(file)}</span>{quoted}</div>'
 
 
@@ -694,7 +697,7 @@ def _strip_dump_markers(text: str) -> str:
 _ANSWER_MAX = 24
 
 
-def _answer_label(answer: str) -> tuple[str, str | None]:
+def answer_label(answer: str) -> tuple[str, str | None]:
     """The final answer as an excerpt label shows it, and the full text if shortened.
 
     Parameters
@@ -745,7 +748,7 @@ def render_excerpt(block: Block, run: RunData) -> str:
         answer is a grade, ``first answer scored C, correct``), the highlighted passage, and
         the Inspect link with the log file and sample id as visible text.
     """
-    ref, find = _need(block, "sample", "find")
+    ref, find = need(block, "sample", "find")
     s = get_sample(run, ref)
     # Prefer the model's reasoning; fall back to the whole transcript. The
     # dump's own markers are not the model's words, so they never show.
@@ -761,14 +764,14 @@ def render_excerpt(block: Block, run: RunData) -> str:
         what = f"{s.graded} scored" if s.graded else "scored"
         shown, hover = f"{what} {s.final_answer}, {GRADE_WORDS[s.final_answer]}", ""
     else:
-        answer, full = _answer_label(s.final_answer)
+        answer, full = answer_label(s.final_answer)
         shown, hover = f"final answer {answer}", (f' title="{html.escape(full, quote=True)}"' if full else "")
     label = f'{who} · episode {s.epoch} · <span class="ans"{hover}>{html.escape(shown)}</span>'
     where = f"{html.escape(s.log_path.name)} · sample {html.escape(s.sample_id)}"
     link = f'<a class="open-log" data-href="{html.escape(s.inspect_href, quote=True)}">Open in Inspect</a>'
     return (
         f'<div class="rs {cls}" tabindex="0"><span class="s"><span>{label}</span>{link}'
-        f'<span class="where">{where}</span></span><q>{_highlight(source, find)}</q></div>'
+        f'<span class="where">{where}</span></span><q>{highlight(source, find)}</q></div>'
     )
 
 
@@ -788,7 +791,7 @@ def render_proposed_edit(block: Block, run: RunData) -> str:
         A ``div.vdiff``: the original wording (verified present in the base
         file) against the writer's replacement, marked "proposed, not run".
     """
-    file, find = _need(block, "file", "find")
+    file, find = need(block, "file", "find")
     if find not in _read_base_file(run, file):
         raise ReportDataError(f"original wording not found in {file}: '{find}'")
     return (

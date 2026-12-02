@@ -27,7 +27,7 @@ from typing import Any
 
 from inspect_ai.log import read_eval_log
 
-from _report_block_kit import _label
+from _report_block_kit import writer_label
 from _report_data import ReportDataError, RunData
 from _report_logs import answer_graded, final_answer
 
@@ -76,7 +76,7 @@ class Episode:
 _EPISODE_CACHE: dict[tuple[str, str], list[Episode]] = {}
 
 
-def _samples(path: Path) -> list[Any]:
+def samples(path: Path) -> list[Any]:
     """Every sample in one eval log, read afresh (not cached; see `_EPISODE_CACHE`).
 
     Parameters
@@ -179,7 +179,7 @@ def episodes(run: RunData, cid: str) -> list[Episode]:
     rows = {(str(r.get("id")), int(r.get("epoch") or 1)): r for r in run.samples.get(cid, [])}
     out = []
     for path in cond.log_paths:
-        for s in _samples(path):
+        for s in samples(path):
             if not s.scores:
                 continue
             values = _score_fields(s.scores)
@@ -379,8 +379,8 @@ def field_title(field: str, source: str = "log") -> str:
         return text[:1].upper() + text[1:]
     words = " ".join(field.replace("_", " ").split())
     if source == "rows":
-        return _label("measure", field) or "Per-episode " + words
-    return f"Per-episode {words} (the eval's scorer)" if _label("measure", field) else f"Per-episode {words}"
+        return writer_label("measure", field) or "Per-episode " + words
+    return f"Per-episode {words} (the eval's scorer)" if writer_label("measure", field) else f"Per-episode {words}"
 
 
 def clear_cache() -> None:

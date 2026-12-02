@@ -74,11 +74,11 @@ def render(block, run) -> str:
         A control in ``conds``, an edit with no comparator, or an edit or
         comparator with no rate on the measure.
     """
-    from _report_block_kit import _comparator_for, cond_about, cond_label, measure_label, _need, noise_for, round_label
+    from _report_block_kit import comparator_for, cond_about, cond_label, measure_label, need, noise_for, round_label
     from _report_chart_blocks import chart_conds, chart_measure, figure_html, role_of, shown_names
     from _report_data import is_edit
 
-    title, alt = _need(block, "title", "alt")
+    title, alt = need(block, "title", "alt")
     cids = chart_conds(block, run, 1, MAX_ROWS)
     measure = block.attrs.get("measure") or run.primary_measure
     if not measure:
@@ -98,7 +98,7 @@ def render(block, run) -> str:
     rows_by_round: dict[int, list[dict]] = {}
     for c in cids:
         cond = run.conditions[c]
-        comp = _comparator_for(run, cond)
+        comp = comparator_for(run, cond)
         if comp is None:
             raise ReportDataError(f"{names[c]} ({c}) has no control or earlier edit to compare with")
         if c not in rates or not rates[c].n:

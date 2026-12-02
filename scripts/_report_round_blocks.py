@@ -13,11 +13,11 @@ import html
 import re
 
 from _report_block_kit import (
-    _ATTR_RE,
+    ATTR_RE,
     Block,
-    _comparator_for,
-    _condition,
-    _fill_nested,
+    comparator_for,
+    condition,
+    fill_nested,
     cells_of,
     cond_label,
     measure_label,
@@ -25,10 +25,10 @@ from _report_block_kit import (
     round_label,
 )
 from _report_chart_blocks import chart_measure
-from _report_claim_blocks import _figures, _plain_reason
+from _report_claim_blocks import figures, plain_reason
 from _report_data import Condition, Mean, Rate, ReportDataError, RunData, is_edit
 from _report_stats import MeasureFmt, measure_fmt
-from _report_text_blocks import _before_dir, _short_change, env_files
+from _report_text_blocks import before_dir, short_change, env_files
 
 # The edits table shows each edit's largest changed region only, cut to about
 # a line or two (the spec's approved mock-up has cells of 10 to 30 words); the
@@ -124,7 +124,7 @@ def render_rounds(block: Block, run: RunData) -> str:
         rid = attrs.get("round", "")
         if rid != "report" and (not rid.isdigit() or int(rid) not in indexes):
             raise ReportDataError(f"note needs round=\"N\" naming a round of this run, or round=\"report\" (got '{rid}')")
-        idx, text = (rid if rid == "report" else int(rid)), _fill_nested(m.group(2), run, block.line)
+        idx, text = (rid if rid == "report" else int(rid)), fill_nested(m.group(2), run, block.line)
         if "severity" in attrs:
             if attrs["severity"] not in ("major", "minor"):
                 raise ReportDataError(f"severity must be major or minor, not '{attrs['severity']}'")
@@ -152,7 +152,7 @@ def render_rounds(block: Block, run: RunData) -> str:
     for rnd in run.rounds:
         chips = []
         for cid in rnd.cids:
-            fig = _figures(run, cid) if is_edit(run.conditions[cid]) else None
+            fig = figures(run, cid) if is_edit(run.conditions[cid]) else None
             if fig is None:
                 continue
             # A no-check chip is neutral and unmarked, like one with rates
@@ -196,7 +196,7 @@ def _wording(run: RunData, cond: Condition, find: str | None = None) -> tuple[st
     -------
     tuple[str, str]
         Changed lines from the base tree and from the condition's tree, each
-        region shortened to what changed (``_short_change``), regions joined
+        region shortened to what changed (``short_change``), regions joined
         by `` … ``. Only the ``_TABLE_REGIONS`` largest regions (or the one
         holding ``find``) are shown, in file order, followed by "(and N more
         changes)". ``("–", "–")`` when the round has no ``base/`` folder to
@@ -207,7 +207,7 @@ def _wording(run: RunData, cond: Condition, find: str | None = None) -> tuple[st
     ReportDataError
         ``find`` is in none of the condition's changes.
     """
-    base = _before_dir(run, cond)
+    base = before_dir(run, cond)
     if base is None or not base.is_dir():
         return "–", "–"
     old, new = env_files(base), env_files(cond.env_dir)
@@ -230,7 +230,7 @@ def _wording(run: RunData, cond: Condition, find: str | None = None) -> tuple[st
             raise ReportDataError(f"'{find}' is not in any change {cond.cid} made")
     else:
         shown = sorted(sorted(regions, reverse=True)[:_TABLE_REGIONS], key=lambda r: r[1])
-    pairs = [_short_change(w, n, _TABLE_CELL_WORDS, _TABLE_CONTEXT_WORDS) for _, _, w, n in shown]
+    pairs = [short_change(w, n, _TABLE_CELL_WORDS, _TABLE_CONTEXT_WORDS) for _, _, w, n in shown]
     extra = len(regions) - len(shown)
     more = f" (and {extra} more change{'s' if extra > 1 else ''})" if extra else ""
     was = " … ".join(w for w, _ in pairs if w) or "–"
@@ -266,11 +266,11 @@ def render_edits_table(block: Block, run: RunData) -> str:
     # The writer's picks: which change each row shows.
     picks: dict[str, str] = {}
     for m in _SHOW_RE.finditer(block.inner):
-        attrs = {k: html.unescape(v) for k, v in _ATTR_RE.findall(m.group(1))}
+        attrs = {k: html.unescape(v) for k, v in ATTR_RE.findall(m.group(1))}
         if "cond" not in attrs or not attrs.get("find"):
             raise ReportDataError('each <show> in <edits-table> needs cond="..." and find="..."')
         target = cells_of(run, attrs["cond"])[:1] or [attrs["cond"]]
-        if not is_edit(_condition(run, target[0])):
+        if not is_edit(condition(run, target[0])):
             raise ReportDataError(f"<show cond=\"{attrs['cond']}\"> names a condition that is not an edit")
         picks[attrs["cond"]] = attrs["find"]
 
@@ -283,13 +283,13 @@ def render_edits_table(block: Block, run: RunData) -> str:
     def values(cid: str) -> str | None:
         """An edit's control-to-edited change on the column's measure, or None when it has none."""
         if measure:
-            ctl = _comparator_for(run, run.conditions[cid])
+            ctl = comparator_for(run, run.conditions[cid])
             on = run.rates[measure]
             if ctl is None or cid not in on or ctl.cid not in on:
                 return None
             fmt, pair = measure_fmt(run, measure), (on[ctl.cid], on[cid])
         else:
-            f = _figures(run, cid)
+            f = figures(run, cid)
             if f is None:
                 return None
             fmt, pair = measure_fmt(run, f.measure), (f.control, f.edited)
@@ -308,7 +308,7 @@ def render_edits_table(block: Block, run: RunData) -> str:
             continue
         seen.add(key)
         was, now = _wording(run, cond, picks.get(key) or picks.get(cond.cid))
-        fig = _figures(run, cond.cid)
+        fig = figures(run, cond.cid)
         if cond.base:
             per = [(run.conditions[c].model, values(c)) for c in cells_of(run, cond.base)]
             rate = "<br>".join(f"{html.escape(model_label(m))}: {t}" for m, t in per if t) or "–"
@@ -317,7 +317,7 @@ def render_edits_table(block: Block, run: RunData) -> str:
         if fig and fig.check:
             # The lead's one-line note says what the check found; a failed
             # check without one falls back to its reason in plain words.
-            detail = fig.note or (_plain_reason(fig.reason) if fig.check == "failed" else "") or ""
+            detail = fig.note or (plain_reason(fig.reason) if fig.check == "failed" else "") or ""
             word = "No check" if fig.check == "none" else fig.check.capitalize()
             check = f"{word}: {html.escape(detail)}" if detail else word
         else:
@@ -341,7 +341,7 @@ def render_edits_table(block: Block, run: RunData) -> str:
         '<div class="tablewrap"><table class="edits"><thead><tr><th>Original wording</th><th>Edited wording</th>'
         f'<th>{html.escape(col)}</th><th>Check</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
     )
-    return table + _fill_nested(_SHOW_RE.sub("", block.inner), run, block.line)
+    return table + fill_nested(_SHOW_RE.sub("", block.inner), run, block.line)
 
 
 # One writer pick inside <edits-table>: <show cond="c_x" find="..."/>.

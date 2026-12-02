@@ -39,13 +39,13 @@ def render(block, run) -> str:
     str
         The figure with its caption.
     """
-    from _report_block_kit import cond_about, measure_label, _need
+    from _report_block_kit import cond_about, measure_label, need
     from _report_chart_blocks import (
         chart_conds, chart_measure, figure_html, measure_desc, rates_only, role_of, shown_names,
     )
 
-    title, alt = _need(block, "title", "alt")
-    x_key, y_key = _need(block, "x", "y")
+    title, alt = need(block, "title", "alt")
+    x_key, y_key = need(block, "x", "y")
     # Both axes are 0-100% scales (with a diagonal and Wilson boxes), so averages are refused.
     rates_only(run, chart_measure(run, x_key), "scatter")
     rates_only(run, chart_measure(run, y_key), "scatter")

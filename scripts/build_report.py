@@ -86,10 +86,10 @@ from _report_blocks import fill, parse_page_source  # noqa: E402
 from _report_block_kit import FillResult  # noqa: E402
 from _report_checks import check  # noqa: E402
 from _report_data import CELL_SEP, Mean, ReportDataError, RunData, load_run, round_folders  # noqa: E402
-from _report_episodes import _samples as _episode_samples  # noqa: E402
+from _report_episodes import samples as _episode_samples  # noqa: E402
 from _report_episodes import episodes  # noqa: E402
 from _report_stats import measure_fmt  # noqa: E402
-from _report_line_edit import _same_warnings, apply_edits, opening_view, parse_edits  # noqa: E402
+from _report_line_edit import same_warnings, apply_edits, opening_view, parse_edits  # noqa: E402
 from _report_logs import dump_all  # noqa: E402
 from _report_page import OPENING, assemble, plain_text  # noqa: E402
 from _report_views import page_text, setting_view  # noqa: E402
@@ -861,7 +861,7 @@ class _Build:
 
         # --- keep it only if it is strictly better
         still_over = [w for w in new.warnings if w.startswith("length:") and not _OPENING_LENGTH_RE.match(w)]
-        others = lambda ws: _same_warnings([w for w in ws if not w.startswith("length:")])  # noqa: E731
+        others = lambda ws: same_warnings([w for w in ws if not w.startswith("length:")])  # noqa: E731
         if new.errors:
             why = f"the trimmed page has an error: {new.errors[0]}"
         elif len(still_over) >= len(over):

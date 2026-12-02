@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from _report_block_kit import FillResult
-from _report_checks import _V_RE, _word_count
+from _report_checks import V_RE, word_count
 from _report_page import OPENING_PARTS, SETTING_RE, plain_text
 
 # --- finding the opening ---------------------------------------------------------
@@ -211,7 +211,7 @@ def parse_edits(reply: str) -> list[dict]:
 # --- applying the edits ----------------------------------------------------------
 
 
-def _same_warnings(warnings: list[str]) -> set[str]:
+def same_warnings(warnings: list[str]) -> set[str]:
     """Warnings with their figures blanked, for telling whether a page gained one.
 
     Parameters
@@ -278,14 +278,14 @@ def _refusal(source: str, edit: dict, parts: dict[str, Part]) -> str | None:
         return "old is empty"
     if len(_find(source[part.start : part.end], old)) != 1:
         return "old is not found exactly once in that part"
-    if not set(_V_RE.findall(new)) <= set(_V_RE.findall(old)):
+    if not set(V_RE.findall(new)) <= set(V_RE.findall(old)):
         return "new adds or changes a value block"
-    added = {t.lower() for t in _TAG_RE.findall(_V_RE.sub("", new))} - {
-        t.lower() for t in _TAG_RE.findall(_V_RE.sub("", old))
+    added = {t.lower() for t in _TAG_RE.findall(V_RE.sub("", new))} - {
+        t.lower() for t in _TAG_RE.findall(V_RE.sub("", old))
     }
     if added - _ADDABLE_TAGS:
         return f"new adds markup ({', '.join(sorted(added - _ADDABLE_TAGS))})"
-    if _word_count(new) > _word_count(old) + _MAX_ADDED_WORDS:
+    if word_count(new) > word_count(old) + _MAX_ADDED_WORDS:
         return f"new is more than {_MAX_ADDED_WORDS} words longer than old"
     return None
 
@@ -333,11 +333,11 @@ def _verdict(result: FillResult, before: FillResult) -> str | None:
     -------
     str or None
         Its first error, or the first warning it gained (figures aside, see
-        ``_same_warnings``); None when it has neither.
+        ``same_warnings``); None when it has neither.
     """
     if result.errors:
         return f"the page would fail a check: {result.errors[0]}"
-    gained = _same_warnings(result.warnings) - _same_warnings(before.warnings)
+    gained = same_warnings(result.warnings) - same_warnings(before.warnings)
     if gained:
         return f"the page would gain a warning: {sorted(gained)[0]}"
     return None

@@ -21,7 +21,7 @@ from __future__ import annotations
 import math
 import random
 
-from _report_block_kit import cond_about, _need
+from _report_block_kit import cond_about, need
 from _report_chart_blocks import chart_conds, figure_html, role_of, shown_names
 from _report_data import ReportDataError
 from _report_episodes import TRANSCRIPT_FIELDS, field_source, field_title, field_values
@@ -81,7 +81,7 @@ def render(block, run) -> str:
     str
         The figure with its caption.
     """
-    title, alt, field =_need(block, "title", "alt", "value")
+    title, alt, field =need(block, "title", "alt", "value")
     cids = chart_conds(block, run, 1, MAX_ROWS)
     scale = block.attrs.get("scale", "linear")
     if scale not in ("linear", "log"):

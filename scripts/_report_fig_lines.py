@@ -20,7 +20,7 @@ weaker evidence.
 
 from __future__ import annotations
 
-from _report_block_kit import cond_about, _condition, measure_label, _need
+from _report_block_kit import cond_about, condition, measure_label, need
 from _report_chart_blocks import chart_measure, figure_html, role_of, shown_names
 from _report_data import Mean, ReportDataError, wilson
 from _report_figkit import (
@@ -77,7 +77,7 @@ def render(block, run) -> str:
         rate on the measure.
     """
 
-    title, alt, grid_attr = _need(block, "title", "alt", "grid")
+    title, alt, grid_attr = need(block, "title", "alt", "grid")
     measure = block.attrs.get("measure") or run.primary_measure
     if not measure:
         raise ReportDataError('the run has no primary measure: name one with measure="…"')
@@ -92,7 +92,7 @@ def render(block, run) -> str:
     # --- every named cell: a known condition with a rate on the measure
     cids = [c for row in grid for c in row if c != "-"]
     for c in cids:
-        _condition(run, c)
+        condition(run, c)
         if c not in rates or not rates[c].n:
             raise ReportDataError(f"{c} has no rate on '{measure}': mark its cell '-' or pick a measure it was rated on")
     names = shown_names(run, list(dict.fromkeys(cids)))

@@ -20,7 +20,7 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
-from _report_text_blocks import _base_dir, _before_dir, env_text_files
+from _report_text_blocks import base_dir, before_dir, env_text_files
 from _report_block_kit import cond_label
 from _report_data import RunData, is_edit
 
@@ -78,7 +78,7 @@ def setting_view(run: RunData) -> str:
         missing say so. Empty when the run has no base environment.
     """
     try:
-        base = _base_dir(run)
+        base = base_dir(run)
     except Exception:  # noqa: BLE001 - a run without a base folder gets no setting view
         return ""
     parts = ["### Unmodified environment", ""]
@@ -92,7 +92,7 @@ def setting_view(run: RunData) -> str:
         verdict = run.verdicts.get(cond.cid)
         against = cond_label(run, verdict.compared_with) if verdict is not None and verdict.compared_with else "the unmodified environment"
         parts.append(f"#### {cond.cid} ({cond_label(run, cond.cid)}), against {against}")
-        before = _before_dir(run, cond)
+        before = before_dir(run, cond)
         if before is None or cond.env_dir is None or not cond.env_dir.is_dir():
             parts += ["", "(no environment folder to compare)", ""]
             continue

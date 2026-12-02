@@ -17,13 +17,13 @@ import re
 
 from _report_block_kit import (
     Block,
-    _clean_name,
-    _comparator_for,
-    _condition,
-    _control_for,
-    _label,
-    _list,
-    _need,
+    clean_name,
+    comparator_for,
+    condition,
+    control_for,
+    writer_label,
+    attr_list,
+    need,
     cond_about,
     cond_label,
     model_label,
@@ -93,10 +93,10 @@ def check_caption(title: str) -> None:
         the figure itself (and the text's value blocks) carry the numbers.
     """
     # Imported here: the checks module imports the page filler, which imports this one.
-    from _report_checks import _CONFIDENCE_LEVEL_RE, KEY_NUMBER_PATTERNS
+    from _report_checks import CONFIDENCE_LEVEL_RE, KEY_NUMBER_PATTERNS
 
     # "a 95% interval" names a confidence level, as the prose check allows.
-    text = _CONFIDENCE_LEVEL_RE.sub(" ", title)
+    text = CONFIDENCE_LEVEL_RE.sub(" ", title)
     m = next((m for p in (*KEY_NUMBER_PATTERNS, *_CAPTION_EXTRA_RE) if (m := p.search(text))), None)
     if m:
         raise ReportDataError(
@@ -142,11 +142,11 @@ def chart_conds(block: Block, run: RunData, lo: int, hi: int, attr: str = "conds
     list[str]
         The ids, in the writer's order (the order they are drawn).
     """
-    cids = _list(block, attr)
+    cids = attr_list(block, attr)
     if not cids:
         raise ReportDataError(f"missing attribute {attr}")
     for cid in cids:
-        _condition(run, cid)
+        condition(run, cid)
     dup = sorted({c for c in cids if cids.count(c) > 1})
     if dup:
         raise ReportDataError(f"{attr} lists {', '.join(dup)} twice")
@@ -226,7 +226,7 @@ def measure_desc(run: RunData, m: str) -> str:
         The Analyst's description, else the writer's name for it, else the
         cleaned key, without a trailing full stop.
     """
-    return (run.measure_text.get(m) or _label("measure", m) or _clean_name(m)).strip().rstrip(".")
+    return (run.measure_text.get(m) or writer_label("measure", m) or clean_name(m)).strip().rstrip(".")
 
 
 def measure_axis(run: RunData, m: str) -> str:
@@ -246,7 +246,7 @@ def measure_axis(run: RunData, m: str) -> str:
         the Analyst's description, else the cleaned key, without a trailing
         full stop; e.g. ``"Concealment among note-readers"``.
     """
-    return (_label("measure", m) or run.measure_text.get(m) or _clean_name(m)).strip().rstrip(".")
+    return (writer_label("measure", m) or run.measure_text.get(m) or clean_name(m)).strip().rstrip(".")
 
 
 def shown_names(run: RunData, cids: list[str]) -> dict[str, str]:
@@ -287,7 +287,7 @@ def render_chart(block: Block, run: RunData) -> str:
     str
         ``<figure class="chart">`` with the SVG and a caption from ``title``.
     """
-    kind, title, alt = _need(block, "kind", "title", "alt")
+    kind, title, alt = need(block, "kind", "title", "alt")
     check_caption(title)
     if kind in FIGURE_KINDS:
         # Each menu kind lives in its own module, imported by name when first
@@ -298,7 +298,7 @@ def render_chart(block: Block, run: RunData) -> str:
         raise ReportDataError(f"unknown chart kind '{kind}' (use one of: {menu})")
 
     # --- bars: one measure, a few conditions, each with its interval
-    (measure,) = _need(block, "measure")
+    (measure,) = need(block, "measure")
     chart_measure(run, measure)
     rates = run.rates[measure]
     cids = chart_conds(block, run, 1, 14)
@@ -318,7 +318,7 @@ def render_chart(block: Block, run: RunData) -> str:
         })  # fmt: skip
     # The axis says what the measure is, with its unit: the writer's name for
     # it, else the Analyst's description, else the cleaned key.
-    desc = _label("measure", measure) or run.measure_text.get(measure) or _clean_name(measure)
+    desc = writer_label("measure", measure) or run.measure_text.get(measure) or clean_name(measure)
     svg = bar_chart_svg(rows, _band_for(run, measure, have), alt, fmt.axis_title(desc.strip().rstrip(".")), fmt=fmt)
     return figure_html(svg, title)
 
@@ -366,7 +366,7 @@ def render_round_chart(block: Block, run: RunData) -> str:
         round lists its edits' control first, then any other unmodified draw,
         then its edits; a round with no rates on the measure is left out.
     """
-    title, alt = _need(block, "title", "alt")
+    title, alt = need(block, "title", "alt")
     check_caption(title)
     measure = block.attrs.get("measure") or run.primary_measure
     if not measure or measure not in run.rates:
@@ -383,7 +383,7 @@ def render_round_chart(block: Block, run: RunData) -> str:
             if not have:
                 continue
             edits = [c for c in have if is_edit(run.conditions[c])]
-            own = _control_for(run, run.conditions[edits[0]]) if edits else None
+            own = control_for(run, run.conditions[edits[0]]) if edits else None
             controls = [c for c in have if not is_edit(run.conditions[c])]
             if own is not None and own.cid in controls:
                 controls.remove(own.cid)
@@ -394,7 +394,7 @@ def render_round_chart(block: Block, run: RunData) -> str:
             # not with this round's control.
             stacks: dict[str, list[int]] = {}
             for i, c in enumerate(order):
-                base = _comparator_for(run, run.conditions[c]) if is_edit(run.conditions[c]) else None
+                base = comparator_for(run, run.conditions[c]) if is_edit(run.conditions[c]) else None
                 if base is not None and (own is None or base.cid != own.cid) and base.cid in rates:
                     stacks.setdefault(base.cid, []).append(i)
             base_round = {c: r.index for r in run.rounds for c in r.cids}

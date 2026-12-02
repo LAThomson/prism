@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from _report_block_kit import cond_about, _list, _need
+from _report_block_kit import cond_about, attr_list, need
 from _report_chart_blocks import chart_conds, figure_html, shown_names
 from _report_data import ReportDataError
 from _report_figkit import (
@@ -300,7 +300,7 @@ def render(block, run) -> str:
     # for _report_episodes.episodes.
     from _report_episodes import available_fields, episodes, field_list, field_source, field_title, field_values
 
-    title, alt, by = _need(block, "title", "alt", "by")
+    title, alt, by = need(block, "title", "alt", "by")
     cids = chart_conds(block, run, 1, MAX_ROWS)
 
     # --- categories and counts, from the answers or a field's values
@@ -326,7 +326,7 @@ def render(block, run) -> str:
         lead = lead[:1].upper() + lead[1:]
         average = by in run.rates and run.info(by).kind == "mean" and source == "rows"
         cats, counts = value_categories(values, by, lead, average)
-    order = _list(block, "order")
+    order = attr_list(block, "order")
     if order:
         cats, counts = apply_order(cats, counts, order)
 
