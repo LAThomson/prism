@@ -219,7 +219,7 @@ def test_claim_refuses_typed_figures_and_needs_a_verdict(tmp_path):
 def test_dot_plot_band_spans_noise():
     svg = dot_plot_svg(Rate(20, 40), Rate(2, 38), 15.0)
     # Control 50%, noise 15: band covers 35%-65% of the 8..192 axis -> x 72.4, width 55.2.
-    assert 'class="band" x="72.4" width="55.2"' in svg
+    assert re.search(r'class="band" x="72\.4" y="[\d.]+" width="55\.2"', svg)
     assert 'class="c-dot"' in svg and 'class="v-dot"' in svg and 'class="arrow"' in svg
 
 

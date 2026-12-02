@@ -6,16 +6,24 @@ Geometry and class names follow the report mock-up that section 5.2 of
 them, so nothing here sets a colour. Every figure comes from the
 run's rates; the prediction diagram draws regions and directions only, never
 an invented number.
+
+They draw with the figure kit (``_report_figkit``): its scales, markers,
+hover tips, legend keys, gridlines, bands, ticks, axis titles and figure
+shell. What stays here is each figure's own layout, which the page styles
+by the figure's own class names (``rc``, ``bc``, ``pred``, the dot plot's
+``c-dot`` and ``v-dot``) rather than the kit's figure kinds.
 """
 
 from __future__ import annotations
 
 import hashlib
-import html
 
 from _report_data import Mean, Rate, ReportDataError
 # The legend wording lives in the kit, shared with every figure kind.
-from _report_figkit import LEGEND_TIPS, RC_LEGEND, axlab, band_rect, few_ticks, hwhisker, pct, x_tick
+from _report_figkit import (
+    LEGEND_TIPS, RC_LEGEND, Linear, axlab, band_rect, esc, few_ticks, figure, hit, hwhisker, legend_key, marker, num,
+    pct, tipped, vlines, x_tick,
+)  # fmt: skip
 from _report_stats import RATE_FMT, interval_text, size_text
 
 
@@ -49,22 +57,6 @@ def _pct(p: float) -> str:
         The text drawn beside a dot.
     """
     return f"{p:.1f}%"
-
-
-def _n(x: float) -> str:
-    """Format a coordinate compactly.
-
-    Parameters
-    ----------
-    x : float
-        Coordinate.
-
-    Returns
-    -------
-    str
-        One decimal place, trailing ``.0`` removed (``72.4``, ``8``).
-    """
-    return f"{x:.1f}".removesuffix(".0")
 
 
 def dot_plot_svg(control: Rate | Mean, edited: Rate | Mean, noise: float | None, *, small: bool = False,
@@ -117,9 +109,7 @@ def dot_plot_svg(control: Rate | Mean, edited: Rate | Mean, noise: float | None,
     label_y = 7 if small else 14
     font = 9 if small else 11
 
-    def x(p: float) -> float:
-        p = max(lo_d, min(hi_d, p))
-        return pad + (w - 2 * pad) * (p - lo_d) / ((hi_d - lo_d) or 1.0)
+    x = Linear(lo_d, hi_d, pad, w - pad)
 
     # --- labels: centred over their dots, unless the two would overlap; then
     # they sit either side of the dots' midpoint (the lower rate on the left),
@@ -144,33 +134,34 @@ def dot_plot_svg(control: Rate | Mean, edited: Rate | Mean, noise: float | None,
     if noise is not None:
         lo, hi = x(fmt.clip(c - noise)), x(fmt.clip(c + noise))
         bh = 14 if small else 20
-        parts.append(f'<rect class="band" x="{_n(lo)}" width="{_n(hi - lo)}" y="{_n(y - bh / 2)}" height="{bh}" rx="3"/>')
+        parts.append(band_rect(lo, hi, y - bh / 2, bh, rx=3))
     parts.append(f'<line x1="{pad}" x2="{w - pad}" y1="{y}" y2="{y}" stroke="var(--rule)"/>')
     if not small:
         for p in ticks:
             label = f"{p}%" if fmt.is_rate else fmt.tick(p)
             parts.append(
-                f'<text x="{_n(x(p))}" y="{h - 2}" font-size="9" fill="var(--ink-3)" text-anchor="middle">{label}</text>'
+                f'<text x="{num(x(p))}" y="{h - 2}" font-size="9" fill="var(--ink-3)" text-anchor="middle">{label}</text>'
             )
     # The arrow stops short of the edited dot so its head stays visible.
     if abs(x(c) - x(v)) > 20:
         parts.append(
-            f'<line class="arrow" x1="{_n(x(c) - direction * 6)}" x2="{_n(x(v) + direction * 8)}" y1="{y}" y2="{y}" '
+            f'<line class="arrow" x1="{num(x(c) - direction * 6)}" x2="{num(x(v) + direction * 8)}" y1="{y}" y2="{y}" '
             f'marker-end="url(#{marker_id})"/>'
         )
     parts.append(
-        f'<circle class="c-dot" cx="{_n(x(c))}" cy="{y}" r="{r}"/>'
-        f'<circle class="v-dot{" hollow" if hollow else ""}" cx="{_n(x(v))}" cy="{y}" r="{r}"/>'
+        f'<circle class="c-dot" cx="{num(x(c))}" cy="{y}" r="{r}"/>'
+        f'<circle class="v-dot{" hollow" if hollow else ""}" cx="{num(x(v))}" cy="{y}" r="{r}"/>'
     )
-    parts.append(f'<text class="c-lab" x="{_n(lc)}" y="{label_y}" font-size="{font}" text-anchor="{lc_anchor}">{text(c)}</text>')
-    parts.append(f'<text class="v-lab" x="{_n(lv)}" y="{label_y}" font-size="{font}" text-anchor="{lv_anchor}">{text(v)}</text>')
+    parts.append(f'<text class="c-lab" x="{num(lc)}" y="{label_y}" font-size="{font}" text-anchor="{lc_anchor}">{text(c)}</text>')
+    parts.append(f'<text class="v-lab" x="{num(lv)}" y="{label_y}" font-size="{font}" text-anchor="{lv_anchor}">{text(v)}</text>')
 
     band_text = ""
     if noise is not None:
         band_w = f"{noise:.1f} points" if fmt.is_rate else " ".join(t for t in (fmt.num(noise), fmt.unit or "") if t)
         band_text = f", noise band ±{band_w}"
     label = f"Control {text(c)}, edited {text(v)}{band_text}"
-    return f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="{html.escape(label, quote=True)}">{"".join(parts)}</svg>'
+    # Its accessible name says everything it shows, so it needs no description.
+    return figure("dot", h, label, None, "".join(parts), width=w, cls="")
 
 
 # --- prediction diagram ---------------------------------------------------
@@ -247,8 +238,7 @@ def predict_svg(control: Rate | Mean, noise: float | None, predictions: list[tup
     # The axis ends, as a refusal names them: "0%" and "100%" for a rate.
     end = lambda p: f"{p:g}%" if fmt.is_rate else fmt.tick(p)  # noqa: E731
 
-    def x(p: float) -> float:
-        return _AX0 + (_AX1 - _AX0) * (p - lo_d) / ((hi_d - lo_d) or 1.0)
+    x = Linear(lo_d, hi_d, _AX0, _AX1)
 
     for _, direction, size in predictions:
         if direction not in _VALID_DIRECTIONS:
@@ -263,18 +253,18 @@ def predict_svg(control: Rate | Mean, noise: float | None, predictions: list[tup
     out = [
         f'<defs><marker id="{marker_id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" '
         'orient="auto"><path d="M0,0 L10,5 L0,10 z" class="pr-head"/></marker></defs>',
-        f'<text class="pr-c" x="{_n(cx)}" y="9" text-anchor="middle">control {show(c)}</text>',
+        f'<text class="pr-c" x="{num(cx)}" y="9" text-anchor="middle">control {show(c)}</text>',
     ]
     spoken = []
     for i, (label, direction, size) in enumerate(predictions):
         ry = 20 + 26 * i
         lines = _label_lines(label)
         if len(lines) == 1:
-            out.append(f'<text class="pr-lab" x="0" y="{ry + 11}">{html.escape(lines[0])}</text>')
+            out.append(f'<text class="pr-lab" x="0" y="{ry + 11}">{esc(lines[0])}</text>')
         else:
             out.append(
-                f'<text class="pr-lab" x="0" y="{ry + 6}"><tspan x="0">{html.escape(lines[0])}</tspan>'
-                f'<tspan x="0" dy="11">{html.escape(lines[1])}</tspan></text>'
+                f'<text class="pr-lab" x="0" y="{ry + 6}"><tspan x="0">{esc(lines[0])}</tspan>'
+                f'<tspan x="0" dy="11">{esc(lines[1])}</tspan></text>'
             )
         # --- the region this explanation expects the edited rate to land in
         if direction == "none":
@@ -303,30 +293,26 @@ def predict_svg(control: Rate | Mean, noise: float | None, predictions: list[tup
             said = f"a {size} rise" if size else "a rise"
             cls, text = "pr-drop pr-up", (f"{size} rise" if size else said)
         out.append(
-            f'<rect class="{cls}" x="{_n(lo)}" y="{ry}" width="{_n(hi - lo)}" height="16" rx="2"/>'
-            f'<text class="pr-in" x="{_n((lo + hi) / 2)}" y="{_n(ry + 11.5)}" text-anchor="middle">{text}</text>'
+            f'<rect class="{cls}" x="{num(lo)}" y="{ry}" width="{num(hi - lo)}" height="16" rx="2"/>'
+            f'<text class="pr-in" x="{num((lo + hi) / 2)}" y="{num(ry + 11.5)}" text-anchor="middle">{text}</text>'
         )
         # An arrow from the control into the region, when there is room for one.
         if direction != "none":
             x1, x2 = (cx - 2.3, hi + 2.6) if direction == "down" else (cx + 2.3, lo - 2.6)
             if abs(x1 - x2) > 8:
                 out.append(
-                    f'<line class="pr-arrow" x1="{_n(x1)}" x2="{_n(x2)}" y1="{ry + 8}" y2="{ry + 8}" '
+                    f'<line class="pr-arrow" x1="{num(x1)}" x2="{num(x2)}" y1="{ry + 8}" y2="{ry + 8}" '
                     f'marker-end="url(#{marker_id})"/>'
                 )
         spoken.append(f"{label} expects {said}")
-    out.append(f'<line class="pr-cl" x1="{_n(cx)}" x2="{_n(cx)}" y1="13" y2="{axis_y}"/>')
-    out.append(f'<line class="pr-axis" x1="{_n(_AX0)}" x2="{_n(_AX1)}" y1="{axis_y}" y2="{axis_y}"/>')
+    out.append(f'<line class="pr-cl" x1="{num(cx)}" x2="{num(cx)}" y1="13" y2="{axis_y}"/>')
+    out.append(f'<line class="pr-axis" x1="{num(_AX0)}" x2="{num(_AX1)}" y1="{axis_y}" y2="{axis_y}"/>')
     for p in ticks:
         label = f"{p}%" if fmt.is_rate else fmt.tick(p)
-        out.append(f'<line class="pr-axis" x1="{_n(x(p))}" x2="{_n(x(p))}" y1="{axis_y}" y2="{axis_y + 4}"/>')
-        out.append(f'<text class="pr-t" x="{_n(x(p))}" y="{axis_y + 14}" text-anchor="middle">{label}</text>')
+        out.append(f'<line class="pr-axis" x1="{num(x(p))}" x2="{num(x(p))}" y1="{axis_y}" y2="{axis_y + 4}"/>')
+        out.append(f'<text class="pr-t" x="{num(x(p))}" y="{axis_y + 14}" text-anchor="middle">{label}</text>')
     aria = f"Control at {show(c)}. " + "; ".join(spoken) + "."
-    return (
-        f'<svg class="pred" viewBox="0 0 312 {axis_y + 18}" role="img" aria-label="{html.escape(aria, quote=True)}">'
-        + "".join(out)
-        + "</svg>"
-    )
+    return figure("pred", axis_y + 18, aria, None, "".join(out), width=312, cls="pred")
 
 
 # --- the whole-run chart (the spec's <round-chart>) ----------------------------
@@ -360,25 +346,6 @@ def _rc_short(name: str) -> str:
     return name if len(name) <= _RC_LABEL_CHARS else name[: _RC_LABEL_CHARS - 1].rstrip() + "…"
 
 
-def legend_key(tip: str, inner: str) -> str:
-    """Wrap one legend key so it explains itself on hover or keyboard focus.
-
-    Parameters
-    ----------
-    tip : str
-        The one-sentence explanation (plain text).
-    inner : str
-        The key's swatch and text, as SVG.
-
-    Returns
-    -------
-    str
-        ``<g class="lg" tabindex="0"><title>tip</title>inner</g>``; the page
-        script turns the ``<title>`` into a styled tip.
-    """
-    return f'<g class="lg" tabindex="0"><title>{html.escape(tip)}</title>{inner}</g>'
-
-
 def _rc_value(p: float) -> str:
     """Format a rate for the label beside its marker: whole numbers from 10 up.
 
@@ -395,28 +362,6 @@ def _rc_value(p: float) -> str:
         nor a near-100 one as 100.
     """
     return pct(p, unit=False)
-
-
-def _rc_marker(kind: str, x: float, y: float) -> str:
-    """One row's marker: a square for an unmodified draw, a circle for an edit.
-
-    Parameters
-    ----------
-    kind : str
-        ``control``, ``pass``, ``fail``, ``nocheck`` or ``norecord``.
-    x, y : float
-        Centre.
-
-    Returns
-    -------
-    str
-        An SVG element (its class picks the colour in the page's CSS).
-    """
-    if kind == "control":
-        return f'<rect class="ctl" x="{_n(x - 4.5)}" y="{_n(y - 4.5)}" width="9" height="9"/>'
-    if kind == "base":  # a pale copy of an earlier edit that later edits build on
-        return f'<circle class="basemk" cx="{_n(x)}" cy="{_n(y)}" r="4.5"/>'
-    return f'<circle class="{kind}" cx="{_n(x)}" cy="{_n(y)}" r="4.5"/>'
 
 
 def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], title: str, axis_label: str,
@@ -508,10 +453,8 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
         """A row's interval as its tip gives it: ``2 to 9.5%`` for a rate, ``0.361 to 0.405`` for an average."""
         return f"{_rc_value(lo)} to {_rc_value(hi)}%" if fmt.is_rate else f"{fmt.num(lo)} to {fmt.num(hi)}"
 
-    def x(p: float) -> float:
-        return x0 + (x1 - x0) * (max(lo_d, min(hi_d, p)) - lo_d) / ((hi_d - lo_d) or 1.0)
-
-    width = _n(x1 - x0)
+    x = Linear(lo_d, hi_d, x0, x1)
+    width = num(x1 - x0)
     show_rounds = any(len(groups) > 1 for _, groups, _ in panels)
 
     def compared(g: dict) -> bool:
@@ -530,41 +473,38 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
     entries = [k for k in ("control", "band", "ctlband", "pass", "fail", "nocheck", "norecord", "base")
                if k in kinds or (k == "band" and banded) or (k == "ctlband" and ctl_banded)]  # fmt: skip
     legend_h = 8 + 18 * ((len(entries) + 1) // 2)
-    legend = [f'<g class="legend"><rect class="box" x="{_n(x0)}" y="6" width="{width}" height="{legend_h}" rx="3"/>']
+    legend = [f'<g class="legend"><rect class="box" x="{num(x0)}" y="6" width="{width}" height="{legend_h}" rx="3"/>']
     for i, k in enumerate(entries):
         # The second column starts halfway along the axes (154 in at least).
         lx, ly = (x0 + 6, x0 + max(154, round((x1 - x0) / 2)))[i % 2], 22 + 18 * (i // 2)
         if k == "band":
             # One width for every panel names it; models with different widths get a plain name.
-            same = len(set(banded)) == 1
-            wn = _n if fmt.is_rate else fmt.num
-            w = wn(banded[0]) if same else " / ".join(wn(b) for b in banded)
-            if fmt.is_rate:
-                tip, name = LEGEND_TIPS["band"].format(w=w), f"±{w}-point band"
+            if len(set(banded)) == 1:
+                tip, name = fmt.band_tip(banded[0]), fmt.band_label(banded[0])
             else:
-                tip = LEGEND_TIPS["band"].replace("±{w} points", "±" + " ".join(t for t in (w, fmt.unit or "") if t))
-                name = f"±{w} band"
+                w = " / ".join((num if fmt.is_rate else fmt.num)(b) for b in banded)
+                if fmt.is_rate:
+                    tip = LEGEND_TIPS["band"].format(w=w)
+                else:
+                    tip = LEGEND_TIPS["band"].replace("±{w} points", "±" + " ".join(t for t in (w, fmt.unit or "") if t))
+                name = "Noise band"
             legend.append(legend_key(
-                tip,
-                f'<rect class="band" x="{lx}" y="{ly - 4}" width="14" height="8"/>'
-                f'<text x="{lx + 20}" y="{ly + 4}">{name if same else "Noise band"}</text>',
+                tip, band_rect(lx, lx + 14, ly - 4, 8) + f'<text x="{num(lx + 20)}" y="{num(ly + 4)}">{name}</text>'
             ))
         elif k == "ctlband":
             legend.append(legend_key(
                 LEGEND_TIPS["ctlband"] if fmt.is_rate else LEGEND_TIPS["ctlband"].replace("true rate", "true average"),
-                f'<rect class="band" x="{lx}" y="{ly - 4}" width="14" height="8"/>'
-                f'<text x="{lx + 20}" y="{ly + 4}">Control’s 95% interval</text>',
+                band_rect(lx, lx + 14, ly - 4, 8) + f'<text x="{num(lx + 20)}" y="{num(ly + 4)}">Control’s 95% interval</text>',
             ))
         else:
             legend.append(legend_key(
-                LEGEND_TIPS[k], _rc_marker(k, lx + 4.5, ly) + f'<text x="{lx + 15}" y="{ly + 4}">{RC_LEGEND[k]}</text>'
+                LEGEND_TIPS[k], marker(k, lx + 4.5, ly) + f'<text x="{num(lx + 15)}" y="{num(ly + 4)}">{RC_LEGEND[k]}</text>'
             ))
     legend.append("</g>")
 
     def band(p_lo: float, p_hi: float, y_a: float, y_b: float) -> str:
         """A grey band from rate ``p_lo`` to ``p_hi``, from row ``y_a`` to row ``y_b``."""
-        lo, hi = x(fmt.clip(p_lo)), x(fmt.clip(p_hi))
-        return f'<rect class="band" x="{_n(lo)}" y="{_n(y_a - 8)}" width="{_n(hi - lo)}" height="{_n(y_b - y_a + 16)}"/>'
+        return band_rect(x(fmt.clip(p_lo)), x(fmt.clip(p_hi)), y_a - 8, y_b - y_a + 16)
 
     def value(pct: float, mx: float, ry: float, origin: float) -> str:
         """A marker's rate: right of it, or left of it at the right edge or
@@ -579,21 +519,19 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
         if no_room_right or (line_right and left_end > x0 + 16):
             # Left of the marker; just above the line if a rise's connector runs there.
             y_text = ry - 3 if line_left else ry + 3.5
-            return f'<text x="{_n(left_end)}" y="{_n(y_text)}" text-anchor="end">{text}</text>'
+            return f'<text x="{num(left_end)}" y="{num(y_text)}" text-anchor="end">{text}</text>'
         if line_right:
-            return f'<text x="{_n(mx + 6)}" y="{_n(ry - 3)}">{text}</text>'
-        return f'<text x="{_n(right_start)}" y="{_n(ry + 3.5)}">{text}</text>'
+            return f'<text x="{num(mx + 6)}" y="{num(ry - 3)}">{text}</text>'
+        return f'<text x="{num(right_start)}" y="{num(ry + 3.5)}">{text}</text>'
 
     def name_text(name: str, ry: float, cls: str = "", about: str | None = None) -> str:
         """A row name, right-aligned against the axes, cut if long. Hovering it
         shows what the edit was (``about``) and, when cut, the full name."""
         shown = _rc_short(name)
         attr = f' class="{cls}"' if cls else ""
-        text = f'<text{attr} x="{_n(x0 - 8)}" y="{_n(ry + 4)}">{html.escape(shown)}</text>'
+        text = f'<text{attr} x="{num(x0 - 8)}" y="{num(ry + 4)}">{esc(shown)}</text>'
         tip = "; ".join(t for t in (name.removeprefix("+ ") if shown != name else "", about or "") if t)
-        if not tip:
-            return text
-        return f'<g class="tipped name" tabindex="0"><title>{html.escape(tip)}</title>{text}</g>'
+        return tipped(tip, text, "name") if tip else text
 
     # --- each panel in turn: a frame of rounds, headed by its model's name
     body, spoken = [], []
@@ -604,7 +542,7 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
             # The model's name heads the row-name column, level with an empty
             # first line of the frame, like a group header in a table; round
             # names (when shown) are indented under it.
-            body.append(f'<text class="model" x="4" y="{_n(y + 16)}">{html.escape(pname)}</text>')
+            body.append(f'<text class="model" x="4" y="{num(y + 16)}">{esc(pname)}</text>')
             y += 14
         # A line for the round's name (when shown), then a row every 16 units.
         # The round's control and unstacked edits come first; each stack
@@ -627,14 +565,11 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
         bottom = y + 2
 
         # Axes background, gridlines, dotted separators between rounds.
-        body.append(f'<rect class="ax-bg" x="{_n(x0)}" y="{_n(top)}" width="{width}" height="{_n(bottom - top)}"/>')
-        grid = "".join(
-            f'<line x1="{_n(x(p))}" x2="{_n(x(p))}" y1="{_n(top)}" y2="{_n(bottom)}"/>'
-            for p in xticks_at if lo_d + 1e-9 < p < hi_d - 1e-9
-        )
-        body.append(f'<g class="grid">{grid}</g>')
+        body.append(f'<rect class="ax-bg" x="{num(x0)}" y="{num(top)}" width="{width}" height="{num(bottom - top)}"/>')
+        inner = [p for p in xticks_at if lo_d + 1e-9 < p < hi_d - 1e-9]
+        body.append(f'<g class="grid">{vlines(x, inner, top, bottom)}</g>')
         seps = "".join(
-            f'<line x1="{_n(x0)}" x2="{_n(x1)}" y1="{_n(last + 12)}" y2="{_n(last + 12)}"/>' for *_, last in layout[:-1]
+            f'<line x1="{num(x0)}" x2="{num(x1)}" y1="{num(last + 12)}" y2="{num(last + 12)}"/>' for *_, last in layout[:-1]
         )
         body.append(f'<g class="sep">{seps}</g>')
 
@@ -644,7 +579,7 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
         for g, name_y, row_y, base_y, _ in layout:
             if show_rounds:
                 rx = 14 if pname is not None else 4
-                round_names.append(f'<text x="{rx}" y="{_n(name_y)}">{html.escape(g["label"])}</text>')
+                round_names.append(f'<text x="{rx}" y="{num(name_y)}">{esc(g["label"])}</text>')
             ci = g["control"]
             stacks = g.get("stacks", [])
             base_of = {i: si for si, s in enumerate(stacks) for i in s["rows"]}
@@ -667,16 +602,16 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
                 bx = x(s["pct"])
                 if noise is not None:
                     bands.append(band(s["pct"] - noise, s["pct"] + noise, hy, ly))
-                conns.append(f'<line x1="{_n(bx)}" x2="{_n(bx)}" y1="{_n(hy)}" y2="{_n(ly)}"/>')
-                marks.append(_rc_marker("base", bx, hy) + value(s["pct"], bx, hy, bx))
-                ticks.append(f'<line x1="{_n(x0 - 4)}" x2="{_n(x0)}" y1="{_n(hy)}" y2="{_n(hy)}"/>')
+                conns.append(f'<line x1="{num(bx)}" x2="{num(bx)}" y1="{num(hy)}" y2="{num(ly)}"/>')
+                marks.append(marker("base", bx, hy) + value(s["pct"], bx, hy, bx))
+                ticks.append(f'<line x1="{num(x0 - 4)}" x2="{num(x0)}" y1="{num(hy)}" y2="{num(hy)}"/>')
                 names.append(name_text(s["name"], hy, "basename", s.get("about")))
                 # The bracket sits just left of the block's longest name. It uses a
                 # closer width per character than the axes do (about 5.7 units
                 # measured in the page's font), so it hugs the names.
                 widest = max([len(_rc_short(s["name"]))] + [len(_rc_short(g["rows"][i][0])) + 2 for i in s["rows"]])
                 kx = x0 - 8 - 6.0 * widest - 6
-                brackets.append(f'<path d="M{_n(kx + 4)} {_n(hy - 5)}H{_n(kx)}V{_n(ly + 5)}H{_n(kx + 4)}"/>')
+                brackets.append(f'<path d="M{num(kx + 4)} {num(hy - 5)}H{num(kx)}V{num(ly + 5)}H{num(kx + 4)}"/>')
                 spoken.append(f"{prefix}{g['label']}, built on {s['name']}: {tip_text(s['pct'])}")
 
             origin = {}  # row index -> x where its connector starts
@@ -688,7 +623,7 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
                 else:
                     o = x(g["rows"][ci][1])
                 origin[i] = o
-                conns.append(f'<line x1="{_n(o)}" x2="{_n(x(g["rows"][i][1]))}" y1="{_n(row_y[i])}" y2="{_n(row_y[i])}"/>')
+                conns.append(f'<line x1="{num(o)}" x2="{num(x(g["rows"][i][1]))}" y1="{num(row_y[i])}" y2="{num(row_y[i])}"/>')
             for ri, r in enumerate(g["rows"]):
                 name, pct, kind = r[:3]
                 ry, mx = row_y[ri], x(pct)
@@ -696,11 +631,8 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
                 # The marker and its rate share one hover tip giving the interval:
                 # drawn as whiskers on every row, intervals crowded the chart.
                 tip = f"{prefix}{name}: {tip_text(pct)}{iv}"
-                marks.append(
-                    f'<g class="tipped mk" tabindex="0"><title>{html.escape(tip)}</title>'
-                    f"{_rc_marker(kind, mx, ry)}{value(pct, mx, ry, origin.get(ri, mx))}</g>"
-                )
-                ticks.append(f'<line x1="{_n(x0 - 4)}" x2="{_n(x0)}" y1="{_n(ry)}" y2="{_n(ry)}"/>')
+                marks.append(tipped(tip, marker(kind, mx, ry) + value(pct, mx, ry, origin.get(ri, mx)), "mk"))
+                ticks.append(f'<line x1="{num(x0 - 4)}" x2="{num(x0)}" y1="{num(ry)}" y2="{num(ry)}"/>')
                 # A "+" before a stacked edit's name: it keeps every change of the
                 # edit it was built on and adds its own.
                 names.append(name_text(f"+ {name}" if ri in base_of else name, ry, about=g.get("abouts", {}).get(ri)))
@@ -713,27 +645,18 @@ def round_chart_svg(panels: list[tuple[str | None, list[dict], float | None]], t
             body.append(f'<g class="bracket">{"".join(brackets)}</g>')
 
         # Frame, row ticks, names; the rate axis goes under the last panel only.
-        body.append(f'<rect class="frame" x="{_n(x0)}" y="{_n(top)}" width="{width}" height="{_n(bottom - top)}"/>')
+        body.append(f'<rect class="frame" x="{num(x0)}" y="{num(top)}" width="{width}" height="{num(bottom - top)}"/>')
         xticks = ""
         if pi == len(panels) - 1:
-            xticks = "".join(
-                f'<line x1="{_n(x(p))}" x2="{_n(x(p))}" y1="{_n(bottom)}" y2="{_n(bottom + 4)}"/>'
-                f'<text x="{_n(x(p))}" y="{_n(bottom + 17)}" text-anchor="middle">{p if fmt.is_rate else fmt.tick(p)}</text>'
-                for p in xticks_at
-            )
+            xticks = "".join(x_tick(x(p), bottom, str(p) if fmt.is_rate else fmt.tick(p), drop=17) for p in xticks_at)
         body.append(f'<g class="tick">{xticks}{"".join(ticks)}</g>')
         body.append(f'<g class="rowlab" text-anchor="end">{"".join(names)}</g>')
         body.append(f'<g class="grp">{"".join(round_names)}</g>')
         y = bottom + 10  # air before the next panel's strip
 
     bottom = y - 10
-    body.append(f'<text class="axlab" x="{_n((x0 + x1) / 2)}" y="{_n(bottom + 38)}" text-anchor="middle">{html.escape(axis_label)}</text>')
-
-    desc = html.escape("; ".join(spoken))
-    return (
-        f'<svg class="rc" viewBox="0 0 {_n(_RC_FIG_W)} {_n(bottom + 48)}" role="img" aria-label="{html.escape(title, quote=True)}">'
-        f"<desc>{desc}</desc>" + "".join(legend) + "".join(body) + "</svg>"
-    )
+    body.append(axlab(axis_label, (x0 + x1) / 2, bottom + 38))
+    return figure("rc", bottom + 48, title, spoken, "".join(legend) + "".join(body), width=_RC_FIG_W, cls="rc")
 
 
 # --- the bar chart (a <chart kind="bars"> block) --------------------------------
@@ -769,11 +692,11 @@ def _bc_bar(kind: str, x0: float, w: float, y: float) -> str:
     cls = "ctl" if kind == "control" else kind
     h = _BC_BAR
     if w < 6:  # too short to round: a plain sliver
-        return f'<rect class="{cls}" x="{_n(x0)}" y="{_n(y)}" width="{_n(max(w, 2))}" height="{h}"/>'
+        return f'<rect class="{cls}" x="{num(x0)}" y="{num(y)}" width="{num(max(w, 2))}" height="{h}"/>'
     r = 4
     return (
-        f'<path class="{cls}" d="M{_n(x0)} {_n(y)}h{_n(w - r)}a{r} {r} 0 0 1 {r} {r}v{h - 2 * r}'
-        f'a{r} {r} 0 0 1 -{r} {r}h-{_n(w - r)}z"/>'
+        f'<path class="{cls}" d="M{num(x0)} {num(y)}h{num(w - r)}a{r} {r} 0 0 1 {r} {r}v{h - 2 * r}'
+        f'a{r} {r} 0 0 1 -{r} {r}h-{num(w - r)}z"/>'
     )
 
 
@@ -829,8 +752,7 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
         lo_d, hi_d, xticks_at = fmt.axis([*band_ends, *(v for r in rows for v in (r["pct"], r["lo"], r["hi"]))], target=5, zero=True)
     show = lambda p: fmt.show(p, rate=_pct)  # noqa: E731 - the number beside a bar
 
-    def x(p: float) -> float:
-        return x0 + (x1 - x0) * (max(lo_d, min(hi_d, p)) - lo_d) / ((hi_d - lo_d) or 1.0)
+    x = Linear(lo_d, hi_d, x0, x1)
 
     # --- legend: one line of keys (wrapping if needed), only what is drawn
     kinds = [k for k in ("control", "pass", "fail", "nocheck", "norecord") if any(r["kind"] == k for r in rows)]
@@ -846,16 +768,16 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
         if lx + w > _BC_FIG_W and lx > 4:
             lx, ly = 4.0, ly + 20
         if swatch == "band":
-            sw = f'<rect class="band" x="{_n(lx)}" y="{_n(ly - 5)}" width="12" height="10" rx="2"/>'
+            sw = f'<rect class="band" x="{num(lx)}" y="{num(ly - 5)}" width="12" height="10" rx="2"/>'
         elif swatch == "interval":
             sw = (
-                f'<g class="iv"><path class="wh" d="M{_n(lx)} {_n(ly)}H{_n(lx + 12)}M{_n(lx)} {_n(ly - 4)}V{_n(ly + 4)}'
-                f'M{_n(lx + 12)} {_n(ly - 4)}V{_n(ly + 4)}"/></g>'
+                f'<g class="iv"><path class="wh" d="M{num(lx)} {num(ly)}H{num(lx + 12)}M{num(lx)} {num(ly - 4)}V{num(ly + 4)}'
+                f'M{num(lx + 12)} {num(ly - 4)}V{num(ly + 4)}"/></g>'
             )
         else:
             cls = "ctl" if swatch == "control" else swatch
-            sw = f'<rect class="{cls}" x="{_n(lx)}" y="{_n(ly - 5)}" width="12" height="10" rx="2"/>'
-        legend.append(legend_key(tip, sw + f'<text x="{_n(lx + 18)}" y="{_n(ly + 4)}">{html.escape(text)}</text>'))
+            sw = f'<rect class="{cls}" x="{num(lx)}" y="{num(ly - 5)}" width="12" height="10" rx="2"/>'
+        legend.append(legend_key(tip, sw + f'<text x="{num(lx + 18)}" y="{num(ly + 4)}">{esc(text)}</text>'))
         lx += w + 18
 
     # --- rows
@@ -878,27 +800,24 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
         lo, hi = x(r["lo"]), x(r["hi"])
         whisker = hwhisker(lo, hi, cy)
         vx = max(x(r["pct"]), hi) + 7
-        value = f'<text class="val" x="{_n(vx)}" y="{_n(cy + 4)}">{show(r["pct"])}</text>'
+        value = f'<text class="val" x="{num(vx)}" y="{num(cy + 4)}">{show(r["pct"])}</text>'
         shown = _rc_short(r["name"])
-        name = f'<text x="{_n(x0 - 8)}" y="{_n(cy + 4)}" text-anchor="end">{html.escape(shown)}</text>'
+        name = f'<text x="{num(x0 - 8)}" y="{num(cy + 4)}" text-anchor="end">{esc(shown)}</text>'
         # The hover tip is brief: what the edit was, then the count and interval
         # (the name and rate are already on screen beside it).
         counts = f'{size_text(r["cell"], fmt)}; 95% interval {interval_text(r["lo"], r["hi"], fmt)}'
         tip = f'{r["about"]}; {counts}' if r.get("about") else counts
-        hit = f'<rect class="hit" x="0" y="{_n(ry)}" width="{_n(_BC_FIG_W)}" height="{_BC_ROW}" rx="3"/>'
-        groups.append(f'<g class="row tipped" tabindex="0"><title>{html.escape(tip)}</title>{hit}{bar}{whisker}{value}{name}</g>')
+        target = hit(0, ry, _BC_FIG_W, _BC_ROW)
+        groups.append(f'<g class="row tipped" tabindex="0"><title>{esc(tip)}</title>{target}{bar}{whisker}{value}{name}</g>')
         spoken.append(f'{r["name"]}: {show(r["pct"])} ({counts})')
 
     # --- value axis: the baseline, ticks (every 20 points for a rate), the label
     ticks = "".join(x_tick(x(p), bottom, str(p) if fmt.is_rate else fmt.tick(p), drop=17) for p in xticks_at)
     axis = (
-        f'<g class="axis"><line x1="{_n(x0)}" x2="{_n(x0)}" y1="{_n(top)}" y2="{_n(bottom)}"/>'
-        f'<line x1="{_n(x0)}" x2="{_n(x1)}" y1="{_n(bottom)}" y2="{_n(bottom)}"/>{ticks}</g>'
+        f'<g class="axis"><line x1="{num(x0)}" x2="{num(x0)}" y1="{num(top)}" y2="{num(bottom)}"/>'
+        f'<line x1="{num(x0)}" x2="{num(x1)}" y1="{num(bottom)}" y2="{num(bottom)}"/>{ticks}</g>'
     )
     axis_title = axlab(axis_label, (x0 + x1) / 2, bottom + 36)
 
-    return (
-        f'<svg class="bc" viewBox="0 0 {_n(_BC_FIG_W)} {_n(bottom + 46)}" role="img" aria-label="{html.escape(title, quote=True)}">'
-        f'<desc>{html.escape("; ".join(spoken))}</desc><g class="legend">{"".join(legend)}</g>'
-        + "".join(bands) + "".join(groups) + axis + axis_title + "</svg>"
-    )
+    body = f'<g class="legend">{"".join(legend)}</g>' + "".join(bands) + "".join(groups) + axis + axis_title
+    return figure("bc", bottom + 46, title, spoken, body, width=_BC_FIG_W, cls="bc")

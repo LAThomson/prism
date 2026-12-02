@@ -2,11 +2,12 @@
 
 Every figure kind on the ``<chart>`` menu (``_report_fig_*.py``) is built
 from these pieces, so a fix to text fitting, tips, legends or axes lands in
-all of them at once. The round chart and the claim cards' dot plots in
-``_report_svg`` predate the kit and still draw their own marks and axes,
-borrowing only a few of its helpers (tick choice, percent text, legend
-wording). Nothing here sets a colour: marks carry class names and the page
-shell's CSS colours them, in light and dark mode alike.
+all of them at once. The round chart, the bar chart and the claim cards'
+dot plot and prediction diagram (``_report_svg``) draw with them too
+(scales, markers, tips, legend keys, gridlines, bands, ticks, axis titles,
+the figure shell), keeping their own layouts and the class names the page
+styles them by. Nothing here sets a colour: marks carry class names and the
+page shell's CSS colours them, in light and dark mode alike.
 
 The kit draws; how a measure's values are written and scaled
 (``MeasureFmt``) and the intervals on a difference live in
@@ -31,8 +32,8 @@ if TYPE_CHECKING:  # the stats module imports this one
 
 
 # --- legend wording --------------------------------------------------------------
-# Shared by every figure: the kit's legends and the round chart's and dot
-# plots' in ``_report_svg``.
+# Shared by every figure: the kit's legends and the round chart's and bar
+# chart's own layouts in ``_report_svg``.
 
 # Legend text per row kind; the band's entry is written with its width.
 RC_LEGEND = {
@@ -399,7 +400,8 @@ def marker(kind: str, x: float, y: float, r: float = 4.5) -> str:
     Parameters
     ----------
     kind : str
-        One of `ROLES`.
+        One of `ROLES`, or ``base``: the round chart's pale copy of an
+        earlier edit that later edits build on.
     x, y : float
         Centre.
     r : float
@@ -412,7 +414,8 @@ def marker(kind: str, x: float, y: float, r: float = 4.5) -> str:
     """
     if kind == "control":
         return f'<rect class="ctl" x="{num(x - r)}" y="{num(y - r)}" width="{num(2 * r)}" height="{num(2 * r)}"/>'
-    return f'<circle class="{kind}" cx="{num(x)}" cy="{num(y)}" r="{num(r)}"/>'
+    cls = "basemk" if kind == "base" else kind
+    return f'<circle class="{cls}" cx="{num(x)}" cy="{num(y)}" r="{num(r)}"/>'
 
 
 def hwhisker(x_lo: float, x_hi: float, y: float, cap: float = 4.0) -> str:
@@ -657,7 +660,7 @@ def hlines(sc, ticks: list[float], x0: float, x1: float) -> str:
     return "".join(f'<line x1="{num(x0)}" x2="{num(x1)}" y1="{num(sc(t))}" y2="{num(sc(t))}"/>' for t in ticks)
 
 
-def band_rect(x_lo: float, x_hi: float, y: float, h: float) -> str:
+def band_rect(x_lo: float, x_hi: float, y: float, h: float, rx: float | None = None) -> str:
     """A grey band between two positions: the noise band, or an interval drawn as one.
 
     Parameters
@@ -666,13 +669,16 @@ def band_rect(x_lo: float, x_hi: float, y: float, h: float) -> str:
         Its left and right edges in units.
     y, h : float
         Its top and height.
+    rx : float or None
+        Corner radius, for a band that stands alone (the claims' dot plots).
 
     Returns
     -------
     str
         ``<rect class="band">``.
     """
-    return f'<rect class="band" x="{num(x_lo)}" y="{num(y)}" width="{num(x_hi - x_lo)}" height="{num(h)}"/>'
+    corner = f' rx="{num(rx)}"' if rx is not None else ""
+    return f'<rect class="band" x="{num(x_lo)}" y="{num(y)}" width="{num(x_hi - x_lo)}" height="{num(h)}"{corner}/>'
 
 
 # --- legend ----------------------------------------------------------------------
@@ -732,6 +738,28 @@ def role_key(kind: str, noise: float | None = None, fmt: MeasureFmt | None = Non
     return Key(kind, RC_LEGEND[kind], LEGEND_TIPS[kind])
 
 
+def legend_key(tip: str, inner: str) -> str:
+    """Wrap one legend key so it explains itself on hover or keyboard focus.
+
+    Every legend's keys go through here: the kit's `legend` and the round
+    chart's and bar chart's own layouts.
+
+    Parameters
+    ----------
+    tip : str
+        The brief explanation (plain text).
+    inner : str
+        The key's swatch and text, as SVG.
+
+    Returns
+    -------
+    str
+        ``<g class="lg" tabindex="0"><title>tip</title>inner</g>``; the page
+        script turns the ``<title>`` into a styled tip.
+    """
+    return f'<g class="lg" tabindex="0"><title>{esc(tip)}</title>{inner}</g>'
+
+
 def _swatch(kind: str, x: float, y: float) -> str:
     """The small picture at the start of a legend key, centred on ``y``."""
     if kind in ROLES:
@@ -788,7 +816,7 @@ def legend(keys: list[Key], x: float, y: float, max_w: float, swatch=None) -> tu
             lx, ly, rows = x, ly + LEGEND_ROW, rows + 1
         sw = (swatch(k.swatch, lx, ly) if swatch else None) or _swatch(k.swatch, lx, ly)
         inner = sw + f'<text x="{num(lx + 18)}" y="{num(ly + 4)}">{esc(k.text)}</text>'
-        out.append(f'<g class="lg" tabindex="0"><title>{esc(k.tip)}</title>{inner}</g>')
+        out.append(legend_key(k.tip, inner))
         lx += w + 16
     return f'<g class="lgd">{"".join(out)}</g>', rows * LEGEND_ROW
 
@@ -952,7 +980,8 @@ def y_axis(sc: Linear, x: float, ticks: list[float], *, fmt=tick_text, grid: tup
 FIG_W = 640.0  # every figure is laid out on a 640-unit-wide canvas and scales to the column
 
 
-def figure(kind: str, height: float, title: str, spoken: list[str], body: str, width: float = FIG_W) -> str:
+def figure(kind: str, height: float, title: str, spoken: list[str] | None, body: str, width: float = FIG_W,
+           cls: str | None = None) -> str:  # fmt: skip
     """The figure's ``<svg>``: class, viewBox, accessible name and description.
 
     Parameters
@@ -964,19 +993,28 @@ def figure(kind: str, height: float, title: str, spoken: list[str], body: str, w
     title : str
         The accessible name (the block's ``alt``); kept out of ``<title>`` so
         the browser shows no tooltip over the whole figure.
-    spoken : list[str]
-        One line per mark for screen readers, joined into ``<desc>``.
+    spoken : list[str] or None
+        One line per mark for screen readers, joined into ``<desc>``; None
+        for a small figure whose accessible name already says it all (the
+        claims' dot plots and prediction diagrams), which gets no ``<desc>``.
     body : str
         The drawing.
     width : float
         Canvas width in units.
+    cls : str or None
+        The ``<svg>``'s classes in place of ``fig fig-<kind>``, for the
+        figures the page styles by their own class (the round chart's
+        ``rc``, the prediction diagram's ``pred``); ``""`` gives no class.
 
     Returns
     -------
     str
         ``<svg class="fig fig-<kind>" …>``.
     """
+    classes = f"fig fig-{kind}" if cls is None else cls
+    attr = f' class="{classes}"' if classes else ""
+    desc = f"<desc>{esc('; '.join(spoken))}</desc>" if spoken is not None else ""
     return (
-        f'<svg class="fig fig-{kind}" viewBox="0 0 {num(width)} {num(height)}" role="img" aria-label="{esc(title)}">'
-        f"<desc>{esc('; '.join(spoken))}</desc>{body}</svg>"
+        f'<svg{attr} viewBox="0 0 {num(width)} {num(height)}" role="img" aria-label="{esc(title)}">'
+        f"{desc}{body}</svg>"
     )

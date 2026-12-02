@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, ROLES, Linear, cut, esc, figure, hit, hlines, hwhisker, label, legend, marker, nice_ticks,
+    FIG_W, ROLES, Key, Linear, cut, esc, figure, hit, hlines, hwhisker, label, legend, marker, nice_ticks,
     num, panel, role_key, text_w, tipped, vlines, vwhisker, wrap, x_tick, y_tick,
 )  # fmt: skip
 from _report_stats import RATE_FMT, cell_value
@@ -553,6 +553,26 @@ def _title(lines: list[str], x: float, top: float, anchor: str, full: str, desc:
     return tipped(tip, hit(x0, top, w + 4, 14 * len(lines) + 2) + text, "name")
 
 
+def _diag_swatch(kind: str, x: float, y: float) -> str | None:
+    """The y = x line's legend swatch: a short dashed diagonal.
+
+    Parameters
+    ----------
+    kind : str
+        The key's swatch name; only ``diag`` is the scatter's own.
+    x, y : float
+        The swatch's left edge and centre line.
+
+    Returns
+    -------
+    str or None
+        A ``<line class="diag">``, or None for the kit's swatches.
+    """
+    if kind != "diag":
+        return None
+    return f'<line class="diag" x1="{num(x)}" y1="{num(y + 6)}" x2="{num(x + 12)}" y2="{num(y - 6)}"/>'
+
+
 def scatter_svg(points: list[dict], xm: dict, ym: dict, diagonal: bool, title: str) -> str:
     """Draw the scatter.
 
@@ -681,13 +701,10 @@ def scatter_svg(points: list[dict], xm: dict, ym: dict, diagonal: bool, title: s
     body.append(lgd)
     col_y = top + 10 + lgd_h
     if diagonal:
-        # The kit's legend has no diagonal swatch, so this key is drawn the same way by hand.
-        body.append(
-            f'<g class="lgd"><g class="lg" tabindex="0"><title>{esc(diag_key[1])}</title>'
-            f'<line class="diag" x1="{num(col_x)}" y1="{num(col_y + 6)}" x2="{num(col_x + 12)}" y2="{num(col_y - 6)}"/>'
-            f'<text x="{num(col_x + 18)}" y="{num(col_y + 4)}">{esc(diag_key[0])}</text></g></g>'
-        )
-        col_y += LEGEND_ROW
+        # The diagonal's key goes on a row of its own under the legend, with the scatter's own swatch.
+        diag_lgd, diag_h = legend([Key("diag", *diag_key)], col_x, col_y, col_w, swatch=_diag_swatch)
+        body.append(diag_lgd)
+        col_y += diag_h
     if keyed:
         col_y += 8
         for n, i in sorted(keyed):
