@@ -3,7 +3,7 @@
 import re
 
 from _report_blocks import fill
-from _report_data import load_run
+from _report_data import Rate, load_run
 from _report_episodes import clear_cache
 from _report_fig_split import split_svg
 from report_fixture import make_investigation
@@ -80,8 +80,8 @@ def test_one_name_never_mixes_rows_and_log_fields(tmp_path):
 
 def test_an_empty_group_draws_nothing_and_says_so():
     rows = [
-        {"name": "Has both", "about": None, "with": (40, 50), "without": (2, 150)},
-        {"name": "Nobody has it", "about": None, "with": (0, 0), "without": (3, 200)},
+        {"name": "Has both", "about": None, "with": Rate(40, 50), "without": Rate(2, 150)},
+        {"name": "Nobody has it", "about": None, "with": Rate(0, 0), "without": Rate(3, 200)},
     ]
     svg = split_svg(rows, {"name": "Sandbagged", "desc": None}, {"name": "Feature", "desc": None}, "t")
     assert "Nobody has it, with feature: no episodes" in svg

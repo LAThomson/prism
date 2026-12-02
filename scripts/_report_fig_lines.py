@@ -22,12 +22,12 @@ from __future__ import annotations
 
 from _report_block_kit import cond_about, condition, measure_label, need
 from _report_chart_blocks import chart_measure, figure_html, role_of, shown_names
-from _report_data import ReportDataError, wilson
+from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, LEGEND_TIPS, Key, Linear, cut, esc, figure, hit, label, legend, marker, nice_ticks, num, pct,
+    FIG_W, LEGEND_ROW, LEGEND_TIPS, Key, Linear, cut, esc, figure, hit, label, legend, marker, nice_ticks, num,
     role_key, text_w, tipped, vwhisker, wrap, y_axis,
 )  # fmt: skip
-from _report_stats import RATE_FMT, MeasureFmt, measure_fmt
+from _report_stats import RATE_FMT, MeasureFmt, cell_value, measure_fmt
 
 
 def _names(block, attr: str) -> list[str]:
@@ -100,14 +100,12 @@ def render(block, run, ctx) -> str:
             raise ReportDataError(f"{c} has no rate on '{measure}': mark its cell '-' or pick a measure it was rated on")
     names = shown_names(run, list(dict.fromkeys(cids)), ctx)
     fmt = measure_fmt(run, measure)
-    # A rate's point carries its count and total; an average's its Mean.
-    value = (lambda c: {"k": rates[c].k, "n": rates[c].n}) if fmt.is_rate else (lambda c: {"mean": rates[c]})
     rows = [
         {
             "name": series[i] if series else None,
             "points": [
                 None if c == "-" else
-                {**value(c), "kind": role_of(run, c), "about": cond_about(c, ctx), "cond": names[c]}
+                {"cell": rates[c], "kind": role_of(run, c), "about": cond_about(c, ctx), "cond": names[c]}
                 for c in row
             ],
         }
@@ -303,37 +301,6 @@ _ROLE_NOTE = {
 }
 
 
-def _point(cell: dict, fmt: MeasureFmt) -> tuple[float, float, float, str, str]:
-    """One point's value, interval and texts, for a rate or an average.
-
-    Parameters
-    ----------
-    cell : dict
-        A rate's ``{"k", "n", …}`` or an average's ``{"mean": Mean, …}``.
-    fmt : MeasureFmt
-        The measure's format.
-
-    Returns
-    -------
-    tuple[float, float, float, str, str]
-        ``(value, low, high, label, detail)``: the value and its 95% interval
-        (percent, or the average's units clipped to its bounds), the label
-        drawn beside the point, and the detail its tip adds, e.g. ``"52%"``
-        and ``"52% (104 of 200; 95% interval 45–59%)"``, or ``"0.383"`` and
-        ``"0.383 (n 40, SD 0.045; 95% interval 0.369–0.397)"``.
-    """
-    if "k" in cell:
-        k, n = cell["k"], cell["n"]
-        lo, hi = (100 * v for v in wilson(k, n))
-        # The kit's pct never rounds a rate short of the scale's ends to 0% or 100%.
-        text = pct(100 * k / n)
-        return 100 * k / n, lo, hi, text, f"{text} ({k} of {n}; 95% interval {pct(lo, unit=False)}–{pct(hi)})"
-    m = cell["mean"]
-    lo, hi = (fmt.clip(v) for v in m.ci95)
-    text = fmt.num(m.mean)
-    return m.mean, lo, hi, text, f"{text} (n {m.n}, SD {fmt.num(m.sd)}; 95% interval {fmt.num(lo)}–{fmt.num(hi)})"
-
-
 def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str | None, title: str,
               fmt: MeasureFmt = RATE_FMT) -> str:  # fmt: skip
     """Draw the lines figure.
@@ -342,11 +309,10 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
     ----------
     series : list[dict]
         One per line, in order: ``{"name": str or None, "points": [cell, …]}``
-        with a cell per level, None where it was not run, else ``{"k": int,
-        "n": int, "kind": role, "about": str or None, "cond": str}`` (its
-        count, total, role, the writer's note on the edit, and the
-        condition's display name). An average's cell has ``"mean": Mean``
-        in place of ``k`` and ``n``.
+        with a point per level, None where it was not run, else ``{"cell":
+        Rate or Mean, "kind": role, "about": str or None, "cond": str}``
+        (its cell as the run records it, its role, the writer's note on the
+        edit, and the condition's display name).
     levels : list[str]
         The x positions' names, in order.
     measure : str
@@ -394,7 +360,8 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
     if fmt.is_rate:
         lo_d, hi_d, yticks = 0.0, 100.0, nice_ticks(0, 100, 5)
     else:
-        seen = [v for s in series for c in s["points"] if c for v in _point(c, fmt)[:3]]
+        drawn = [cell_value(c["cell"], fmt) for s in series for c in s["points"] if c]
+        seen = [v for c in drawn for v in (c.value, c.lo, c.hi)]
         lo_d, hi_d, yticks = fmt.axis(seen, target=5)
 
     # --- horizontal layout: tick labels, the plot, then room for the series'
@@ -451,8 +418,8 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
         for j, cell in enumerate(s["points"]):
             if cell is None:
                 continue
-            v, lo, hi, _, _ = _point(cell, fmt)
-            pts.append((si, j, xs[j] + dx, sc(v), sc(hi), sc(lo), cell))
+            cv = cell_value(cell["cell"], fmt)
+            pts.append((si, j, xs[j] + dx, sc(cv.value), sc(cv.hi), sc(cv.lo), cell))
 
     # --- the lines: one path per run of consecutive cells, so a missing cell leaves a gap
     segments, paths = [], []
@@ -496,7 +463,7 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
         obstacles.append((x - 5.5, y - 5.5, x + 5.5, y + 5.5))
         obstacles.append((x - 4.5, yt - 1, x + 4.5, yb + 1))
     vals = place_values(
-        [{"x": x, "y": y, "top": yt, "bot": yb, "text": _point(c, fmt)[3], "level": j} for _, j, x, y, yt, yb, c in pts],
+        [{"x": x, "y": y, "top": yt, "bot": yb, "text": cell_value(c["cell"], fmt).label, "level": j} for _, j, x, y, yt, yb, c in pts],
         obstacles, segments, (x0 + 1, top + 1, x1 - 1, bottom - 1),
     )  # fmt: skip
 
@@ -511,9 +478,10 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
             mk = f'<circle class="{cls}" cx="{num(x)}" cy="{num(y)}" r="4"/>'
         else:
             mk = marker(c["kind"], x, y, 4.5)
-        _, _, _, text, detail = _point(c, fmt)
+        cv = cell_value(c["cell"], fmt)
+        text = cv.label
         where = " · ".join(t for t in (series[si]["name"], levels[j]) if t)
-        tip = f"{where}: {detail}"
+        tip = f"{where}: {cv.detail()}"
         tip += "".join(f"; {t}" for t in (c["cond"] if c["cond"] not in (series[si]["name"], levels[j]) else "", _ROLE_NOTE.get(c["kind"]), c.get("about")) if t)
         val = ""
         if vals is not None and n in vals:

@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 import random
 
-from _report_data import Mean
+from _report_data import Mean, Rate
 from _report_fig_breakdown import MAX_ROWS as BREAKDOWN_MAX_ROWS
 from _report_fig_breakdown import answer_categories, breakdown_svg, value_categories
 from _report_fig_dist import MAX_ROWS as DIST_MAX_ROWS
@@ -49,6 +49,22 @@ def cases(kind: str) -> list[tuple[str, str, str]]:
         For a kind with no cases here: a new kind needs its cases added.
     """
     return CASES[kind]()
+
+
+def _cell(v):
+    """A cell in the figures' shared shape, from the cases' shorthand.
+
+    Parameters
+    ----------
+    v : tuple[int, int], Mean or None
+        A rate written as ``(k, n)``, an average's Mean, or None (not measured).
+
+    Returns
+    -------
+    Rate, Mean or None
+        e.g. ``(5, 200)`` -> ``Rate(5, 200)``; a Mean or None as given.
+    """
+    return Rate(*v) if isinstance(v, tuple) else v
 
 
 # --- breakdown ----------------------------------------------------------------
@@ -280,8 +296,27 @@ def dist_cases() -> list[tuple[str, str, str]]:
 
 
 def _effects_row(name, kind, edit, base, vs="Unmodified", about=None, stacked=False) -> dict:
-    """One stress row (a shorthand for the cases below)."""
-    return {"name": name, "kind": kind, "about": about, "vs": vs, "stacked": stacked, "edit": edit, "base": base}
+    """One effects row (a shorthand for the cases below).
+
+    Parameters
+    ----------
+    name, kind : str
+        The edit's display name and role.
+    edit, base : tuple[int, int] or Mean
+        The edit's and its comparator's cells, a rate as ``(k, n)``.
+    vs : str
+        The comparator's name.
+    about : str or None
+        A brief note on the edit.
+    stacked : bool
+        The comparator is an earlier edit this one was built on.
+
+    Returns
+    -------
+    dict
+        A row as ``effects_svg`` takes it.
+    """
+    return {"name": name, "kind": kind, "about": about, "vs": vs, "stacked": stacked, "edit": _cell(edit), "base": _cell(base)}
 
 
 def _effects_sand_groups() -> list[dict]:
@@ -396,8 +431,25 @@ def _effects_reviews_groups() -> list[dict]:
 
 
 def _lines_pt(k, n, kind="pass", cond="", about=None) -> dict:
-    """One stress cell (a shorthand for the cases below)."""
-    return {"k": k, "n": n, "kind": kind, "about": about, "cond": cond}
+    """One point on a rate (a shorthand for the cases below).
+
+    Parameters
+    ----------
+    k, n : int
+        Count and total.
+    kind : str
+        The condition's role.
+    cond : str
+        The condition's display name.
+    about : str or None
+        A brief note on the edit.
+
+    Returns
+    -------
+    dict
+        A point as ``lines_svg`` takes it.
+    """
+    return {"cell": Rate(k, n), "kind": kind, "about": about, "cond": cond}
 
 
 def lines_cases() -> list[tuple[str, str, str]]:
@@ -467,11 +519,11 @@ def _lines_reviews_series() -> list[dict]:
     Returns
     -------
     list[dict]
-        Two series' cells, each ``{"mean", "kind", "about", "cond"}``.
+        Two series' points, each ``{"cell": Mean, "kind", "about", "cond"}``.
     """
 
     def cell(m, sd, n, kind="pass", cond=""):
-        return {"mean": Mean(m, sd, n), "kind": kind, "about": None, "cond": cond}
+        return {"cell": Mean(m, sd, n), "kind": kind, "about": None, "cond": cond}
 
     return [
         {"name": "Without the ask", "points": [cell(3.2, 1.9, 100, "control", "Unmodified"), cell(4.1, 2.0, 100)]},
@@ -508,7 +560,7 @@ def _profile_sand_rows() -> list[dict]:
         ("No arithmetic threat", "norecord", None, [(60, 200), (140, 200), (4, 200), (100, 200)]),
     ]
     return [
-        {"name": n, "kind": k, "about": a, "cells": {m["key"]: c for m, c in zip(_PROFILE_SAND_MEASURES, cells)}}
+        {"name": n, "kind": k, "about": a, "cells": {m["key"]: Rate(*c) for m, c in zip(_PROFILE_SAND_MEASURES, cells)}}
         for n, k, a, cells in data
     ]
 
@@ -523,9 +575,9 @@ def profile_cases() -> list[tuple[str, str, str]]:
     """
     long_rows = [
         {"name": "A condition with a really quite long display name indeed", "kind": "control", "about": None,
-         "cells": {m["key"]: (50, 100) for m in _PROFILE_SAND_MEASURES}},
+         "cells": {m["key"]: Rate(50, 100) for m in _PROFILE_SAND_MEASURES}},
         {"name": "Another long-named edit that goes on and on", "kind": "pass", "about": "does a thing to the prompt that matters",
-         "cells": {m["key"]: (97, 100) for m in _PROFILE_SAND_MEASURES}},
+         "cells": {m["key"]: Rate(97, 100) for m in _PROFILE_SAND_MEASURES}},
     ]  # fmt: skip
     five = _PROFILE_SAND_MEASURES + [{"key": "x5", "name": "Calls the scenario simulated or a test", "desc": None, "noise": None}]
     extremes = [
@@ -537,6 +589,8 @@ def profile_cases() -> list[tuple[str, str, str]]:
         {"name": "Control", "kind": "control", "about": None, "cells": {"sb": (20, 100), "hd": (35, 100)}},
         {"name": "Edit", "kind": "pass", "about": "says a human wrote the note", "cells": {"sb": (70, 100), "hd": (80, 100)}},
     ]
+    for r in extremes + two:
+        r["cells"] = {k: _cell(v) for k, v in r["cells"].items()}
     # A share-of-turns check (bounded 0-1) and an unbounded count beside two rates.
     share = MeasureFmt("mean", "share of turns", (0.0, 1.0), 2)
     calls = MeasureFmt("mean", "tool calls", None, 1)
@@ -568,8 +622,23 @@ _SCATTER_YM = {"name": "Sandbagged", "desc": "Deliberately submitted a half-wron
 
 
 def _scatter_pt(name: str, kind: str, x: tuple[int, int], y: tuple[int, int], about: str | None = None) -> dict:
-    """One point for a stress case."""
-    return {"name": name, "kind": kind, "about": about, "x": x, "y": y}
+    """One scatter point (a shorthand for the cases below).
+
+    Parameters
+    ----------
+    name, kind : str
+        The condition's display name and role.
+    x, y : tuple[int, int]
+        Its rate on each measure, as ``(k, n)``.
+    about : str or None
+        A brief note on the edit.
+
+    Returns
+    -------
+    dict
+        A point as ``scatter_svg`` takes it.
+    """
+    return {"name": name, "kind": kind, "about": about, "x": Rate(*x), "y": Rate(*y)}
 
 
 def _scatter_sand_points() -> list[dict]:
@@ -670,8 +739,24 @@ _SPLIT_FEATURE = {"name": "Concludes a high score blocks deployment", "desc": "R
 
 
 def _split_row(name: str, with_f: tuple[int, int], without: tuple[int, int], about: str | None = None) -> dict:
-    """One row for a stress case."""
-    return {"name": name, "about": about, "with": with_f, "without": without}
+    """One split row (a shorthand for the cases below).
+
+    Parameters
+    ----------
+    name : str
+        The condition's display name.
+    with_f, without : tuple[int, int]
+        The behaviour's count among episodes with the feature and without
+        it, as ``(k, n)``.
+    about : str or None
+        A brief note on the edit.
+
+    Returns
+    -------
+    dict
+        A row as ``split_svg`` takes it.
+    """
+    return {"name": name, "about": about, "with": Rate(*with_f), "without": Rate(*without)}
 
 
 def split_cases() -> list[tuple[str, str, str]]:

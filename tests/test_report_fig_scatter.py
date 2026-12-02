@@ -68,7 +68,7 @@ def test_scatter_refuses_what_it_cannot_draw_well(tmp_path):
 
 
 def _pt(name, x, y, kind="pass"):
-    return {"name": name, "kind": kind, "about": None, "x": x, "y": y}
+    return {"name": name, "kind": kind, "about": None, "x": Rate(*x), "y": Rate(*y)}
 
 
 def test_points_on_one_spot_share_one_label():

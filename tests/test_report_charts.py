@@ -107,12 +107,10 @@ def test_bar_chart_legend_keys_explain_themselves(tmp_path):
 
 
 def test_bar_chart_values_clear_their_intervals_and_zero_bars_show():
+    from _report_data import Rate
     from _report_svg import bar_chart_svg
 
-    rows = [
-        {"name": "A", "pct": 52.5, "lo": 45.6, "hi": 59.3, "kind": "control", "k": 105, "n": 200},
-        {"name": "B", "pct": 0.0, "lo": 0.0, "hi": 1.9, "kind": "pass", "k": 0, "n": 200},
-    ]
+    rows = [{"name": "A", "kind": "control", "cell": Rate(105, 200)}, {"name": "B", "kind": "pass", "cell": Rate(0, 200)}]
     svg = bar_chart_svg(rows, 3.5, "t", "Rate (%)")
     # The zero bar is a 2-unit sliver, not nothing.
     assert re.search(r'<rect class="pass" x="[\d.]+" y="[\d.]+" width="2"', svg)

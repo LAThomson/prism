@@ -2,8 +2,11 @@
 
 How a measure's values are written and scaled (``MeasureFmt``, built per
 measure by ``measure_fmt``: a rate in percent, an average at about a tenth
-of its episode SD) and the 95% intervals on a difference (Newcombe's for two
-rates, Welch's for two averages). The drawing kit (``_report_figkit``)
+of its episode SD), what a figure draws for one cell (``cell_value``: every
+figure takes a cell as the run records it, a ``Rate`` or a ``Mean``, and
+reads its value, interval, label and tip text here) and the 95% intervals
+on a difference (Newcombe's for two rates, Welch's for two averages). The
+drawing kit (``_report_figkit``)
 supplies the number text and tick choice these build on; the Wilson interval
 for one rate lives in ``_report_data``.
 """
@@ -283,6 +286,140 @@ def measure_fmt(run, measure: str | None) -> MeasureFmt:
     dof = sum(m.n - 1 for m in pool)
     sd = math.sqrt(sum((m.n - 1) * m.sd**2 for m in pool) / dof) if dof else 0.0
     return MeasureFmt("mean", info.unit, info.bounds, _decimals(sd))
+
+
+# --- one cell: a rate or an average as a figure draws it ------------------------------
+# Every figure takes a cell in one shape, the run's own record of it: a
+# ``Rate`` (k of n) or a ``Mean`` (mean, SD, n) from ``_report_data``.
+
+
+def size_text(cell, fmt: MeasureFmt) -> str:
+    """A cell's sample, as a tip gives it.
+
+    Parameters
+    ----------
+    cell : Rate or Mean
+        The cell.
+    fmt : MeasureFmt
+        Its measure's format (an average's SD is written at its precision).
+
+    Returns
+    -------
+    str
+        e.g. ``104 of 200`` for a rate, ``n 40, SD 0.045`` for an average.
+    """
+    if isinstance(cell, Mean):
+        return f"n {cell.n}, SD {fmt.num(cell.sd)}"
+    return f"{cell.k} of {cell.n}"
+
+
+def interval_text(lo: float, hi: float, fmt: MeasureFmt, each: bool = False) -> str:
+    """A 95% interval's two ends, as a tip gives them.
+
+    Parameters
+    ----------
+    lo, hi : float
+        The ends, in percent for a rate or the measure's units.
+    fmt : MeasureFmt
+        The measure's format.
+    each : bool
+        Give a rate's "%" on both ends (the profile's wording) rather than
+        once, after the upper end.
+
+    Returns
+    -------
+    str
+        e.g. ``45–59%`` (``45%–59%`` with ``each``), ``0.369–0.397``.
+    """
+    if fmt.is_rate:
+        return f"{pct(lo, unit=each)}–{pct(hi)}"
+    return f"{fmt.num(lo)}–{fmt.num(hi)}"
+
+
+@dataclass(frozen=True)
+class CellValue:
+    """One cell as a figure draws it: its value, 95% interval and texts.
+
+    Built by `cell_value`. Values are in percent for a rate (unrounded, so a
+    mark sits at exactly k of n) and in the measure's units for an average.
+
+    Parameters
+    ----------
+    value : float
+        The plotted value.
+    lo, hi : float
+        Its 95% interval: Wilson's for a rate, Student's t for an average
+        (clipped to the measure's bounds).
+    label : str
+        The value as drawn beside its mark, e.g. ``52%``, ``0.383``.
+    size : str
+        Its sample, e.g. ``104 of 200``, ``n 40, SD 0.045`` (`size_text`).
+    count : str
+        Its sample in brief, e.g. ``104 of 200``, ``n 40``.
+    fmt : MeasureFmt
+        The measure's format, for the interval's text.
+    """
+
+    value: float
+    lo: float
+    hi: float
+    label: str
+    size: str
+    count: str
+    fmt: MeasureFmt
+
+    def detail(self, what: str = "", each: bool = False) -> str:
+        """The value with its sample and interval, as a hover tip gives it.
+
+        Parameters
+        ----------
+        what : str
+            Words naming what the value counts, put after it (the split
+            figure's behaviour, "52% sandbagged (…)").
+        each : bool
+            Give a rate's "%" on both interval ends (see `interval_text`).
+
+        Returns
+        -------
+        str
+            e.g. ``52% (104 of 200; 95% interval 45–59%)``, ``0.383 (n 40,
+            SD 0.045; 95% interval 0.369–0.397)``.
+        """
+        named = f"{self.label} {what}" if what else self.label
+        return f"{named} ({self.size}; 95% interval {interval_text(self.lo, self.hi, self.fmt, each)})"
+
+    @property
+    def spoken(self) -> str:
+        """The value with its sample in brief, e.g. ``52% (104 of 200)``, ``0.383 (n 40)``."""
+        return f"{self.label} ({self.count})"
+
+
+def cell_value(cell, fmt: MeasureFmt = RATE_FMT) -> CellValue | None:
+    """What a figure draws for one cell, a rate or an average.
+
+    Parameters
+    ----------
+    cell : Rate, Mean or None
+        The cell; None where the condition was not measured.
+    fmt : MeasureFmt
+        The measure's format; an average's is needed for its precision and
+        bounds, a rate is always in percent.
+
+    Returns
+    -------
+    CellValue or None
+        e.g. for ``Rate(104, 200)`` the value 52.0, interval about 45.1 to
+        58.8 and label ``52%``; None for a missing cell or one with no episodes.
+    """
+    if cell is None or not cell.n:
+        return None
+    if isinstance(cell, Mean):
+        lo, hi = (fmt.clip(v) for v in cell.ci95)
+        return CellValue(cell.mean, lo, hi, fmt.num(cell.mean), size_text(cell, fmt), f"n {cell.n}", fmt)
+    p = 100 * cell.k / cell.n
+    lo, hi = (100 * v for v in wilson(cell.k, cell.n))
+    # The kit's pct never rounds a rate short of the scale's ends to 0% or 100%.
+    return CellValue(p, lo, hi, pct(p), size_text(cell, RATE_FMT), f"{cell.k} of {cell.n}", RATE_FMT)
 
 
 def value_diff(a, b) -> tuple[float, float, float]:

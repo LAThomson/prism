@@ -20,12 +20,11 @@ unmodified control.
 from __future__ import annotations
 
 from _report_data import ReportDataError
-from _report_data import Rate
 from _report_figkit import (
     FIG_W, LEGEND_ROW, ROLES, Key, Linear, cut, esc, figure, hit, hwhisker, label, legend, marker, nice_ticks, num,
-    pct, role_key, signed, text_w, tick_text, tipped, x_axis,
+    role_key, signed, text_w, tick_text, tipped, x_axis,
 )  # fmt: skip
-from _report_stats import RATE_FMT, MeasureFmt, measure_fmt, value_diff
+from _report_stats import RATE_FMT, MeasureFmt, cell_value, measure_fmt, value_diff
 
 
 def diff_text(d: float) -> str:
@@ -120,9 +119,9 @@ def render(block, run, ctx) -> str:
             "about": cond_about(c, ctx),
             "vs": names.get(comp.cid) or cond_label(run, comp.cid, ctx),
             "stacked": stacked,
-            # A rate's two counts, or an average's two Means.
-            "edit": (rates[c].k, rates[c].n) if fmt.is_rate else rates[c],
-            "base": (rates[comp.cid].k, rates[comp.cid].n) if fmt.is_rate else rates[comp.cid],
+            # The two cells as the run records them: Rates, or an average's Means.
+            "edit": rates[c],
+            "base": rates[comp.cid],
         })  # fmt: skip
 
     # Rounds in run order; headings only when the rows span more than one.
@@ -218,11 +217,11 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
         Top to bottom: ``{"label": str or None, "rows": [row, …]}``; a group
         with a label gets a heading (a round's name). Each row is
         ``{"name": str, "kind": role, "about": str or None, "vs": str,
-        "stacked": bool, "edit": (k, n), "base": (k, n)}``: the edit's
-        display name and role, a brief note on what it did, its
+        "stacked": bool, "edit": Rate or Mean, "base": Rate or Mean}``: the
+        edit's display name and role, a brief note on what it did, its
         comparator's name, whether that comparator is an earlier edit it
-        was built on, and the two counts. For an average, ``edit`` and
-        ``base`` are its two ``Mean`` values instead.
+        was built on, and the two cells (two Rates, or an average's two
+        Means; see ``_report_stats.cell_value``).
     noise : float or None
         The band's half-width in points (an average's units); None draws no band.
     measure : str
@@ -250,9 +249,8 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
         raise ReportDataError(f"an effects figure shows 1 to {MAX_ROWS} edits, not {len(rows)}")
 
     # --- every row's difference and interval, in points (an average's units)
-    as_value = lambda v: Rate(*v) if isinstance(v, tuple) else v  # noqa: E731 - a rate row carries (k, n)
     for r in rows:
-        r["d"], r["lo"], r["hi"] = value_diff(as_value(r["edit"]), as_value(r["base"]))
+        r["d"], r["lo"], r["hi"] = value_diff(r["edit"], r["base"])
     dtext = lambda d: fmt.diff(d, rate=diff_text)  # noqa: E731 - a difference as drawn
 
     # --- horizontal layout: names, then the plot
@@ -335,11 +333,7 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
         else:
             vx = min(max(mx, x0 + 3 + vw / 2), x1 - 3 - vw / 2)  # kept inside the plot at its edges
             parts.append(f'<text class="val" x="{num(vx)}" y="{num(cy - 7)}" text-anchor="middle">{vt}</text>')
-        if fmt.is_rate:
-            (k1, n1), (k0, n0) = r["edit"], r["base"]
-            pair = f"{pct(100 * k1 / n1)} vs {pct(100 * k0 / n0)}"
-        else:
-            pair = f"{fmt.num(r['edit'].mean)} vs {fmt.num(r['base'].mean)}"
+        pair = f"{cell_value(r['edit'], fmt).label} vs {cell_value(r['base'], fmt).label}"
         unit = " ".join(t for t in (vt, fmt.unit_text()) if t)
         tip = f"{r['name']} vs {r['vs']}: {pair}; {unit} (95% interval {dtext(lo)} to {dtext(hi)})"
         body.append(tipped(tip, "".join(parts)))

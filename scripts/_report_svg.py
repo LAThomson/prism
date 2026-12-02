@@ -16,7 +16,7 @@ import html
 from _report_data import Mean, Rate, ReportDataError
 # The legend wording lives in the kit, shared with every figure kind.
 from _report_figkit import LEGEND_TIPS, RC_LEGEND, few_ticks, pct
-from _report_stats import RATE_FMT
+from _report_stats import RATE_FMT, interval_text, size_text
 
 
 def _rate_fmt(fmt):
@@ -783,13 +783,11 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
     Parameters
     ----------
     rows : list[dict]
-        One per bar, top to bottom: ``{"name": str, "pct": float, "lo": float,
-        "hi": float, "kind": str, "k": int, "n": int}``, where ``kind`` is
-        ``control``, ``pass``, ``fail``, ``nocheck`` or ``norecord`` and
-        ``lo``/``hi`` the interval in percent. An optional ``"about"`` (a
-        brief note on what the edit was) leads the row's hover tip. For an
-        average, ``pct``, ``lo`` and ``hi`` are in its units and ``sd``
-        replaces ``k``.
+        One per bar, top to bottom: ``{"name": str, "kind": str, "cell": Rate
+        or Mean}``, where ``kind`` is ``control``, ``pass``, ``fail``,
+        ``nocheck`` or ``norecord`` and ``cell`` the condition's cell as the
+        run records it. An optional ``"about"`` (a brief note on what the
+        edit was) leads the row's hover tip.
     noise : float or None
         Half-width of the grey noise band drawn around each control's rate; it
         spans every row when the chart has one control (the comparison every
@@ -817,6 +815,10 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
     if not rows:
         raise ReportDataError("bar chart has no data")
     fmt = _rate_fmt(fmt)
+    # A bar's length is the cell's recorded value (a rate to a tenth of a
+    # point, as the round chart and the claims' plots place it), its whisker
+    # the cell's 95% interval within the measure's limits.
+    rows = [{**r, "pct": r["cell"].value, "lo": fmt.clip(r["cell"].ci95[0]), "hi": fmt.clip(r["cell"].ci95[1])} for r in rows]
     longest = max(len(_rc_short(r["name"])) for r in rows)
     x0 = max(110.0, round(16 + _BC_CHAR_W * longest))
     x1 = _BC_FIG_W - 52  # room right of 100% for the "100%" label
@@ -826,10 +828,6 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
         band_ends = [r["pct"] + d for r in rows if r["kind"] == "control" and noise is not None for d in (-noise, noise)]
         lo_d, hi_d, xticks_at = fmt.axis([*band_ends, *(v for r in rows for v in (r["pct"], r["lo"], r["hi"]))], target=5, zero=True)
     show = lambda p: fmt.show(p, rate=_pct)  # noqa: E731 - the number beside a bar
-
-    def iv(lo: float, hi: float) -> str:
-        """A bar's interval as its tip gives it."""
-        return f"{_rc_value(lo)}–{_rc_value(hi)}%" if fmt.is_rate else f"{fmt.num(lo)}–{fmt.num(hi)}"
 
     def x(p: float) -> float:
         return x0 + (x1 - x0) * (max(lo_d, min(hi_d, p)) - lo_d) / ((hi_d - lo_d) or 1.0)
@@ -886,8 +884,7 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
         name = f'<text x="{_n(x0 - 8)}" y="{_n(cy + 4)}" text-anchor="end">{html.escape(shown)}</text>'
         # The hover tip is brief: what the edit was, then the count and interval
         # (the name and rate are already on screen beside it).
-        size = f'{r["k"]} of {r["n"]}' if fmt.is_rate else f'n {r["n"]}, SD {fmt.num(r["sd"])}'
-        counts = f'{size}; 95% interval {iv(r["lo"], r["hi"])}'
+        counts = f'{size_text(r["cell"], fmt)}; 95% interval {interval_text(r["lo"], r["hi"], fmt)}'
         tip = f'{r["about"]}; {counts}' if r.get("about") else counts
         hit = f'<rect class="hit" x="0" y="{_n(ry)}" width="{_n(_BC_FIG_W)}" height="{_BC_ROW}" rx="3"/>'
         groups.append(f'<g class="row tipped" tabindex="0"><title>{html.escape(tip)}</title>{hit}{bar}{whisker}{value}{name}</g>')

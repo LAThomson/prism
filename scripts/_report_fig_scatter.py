@@ -13,12 +13,12 @@ intervals are the evidence; the caption states the takeaway.
 
 from __future__ import annotations
 
-from _report_data import ReportDataError, wilson
+from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, ROLES, Linear, cut, esc, figure, hit, hwhisker, label, legend, marker, nice_ticks, num, pct,
+    FIG_W, LEGEND_ROW, ROLES, Linear, cut, esc, figure, hit, hwhisker, label, legend, marker, nice_ticks, num,
     role_key, text_w, tipped, vwhisker, wrap,
 )  # fmt: skip
-from _report_stats import RATE_FMT
+from _report_stats import RATE_FMT, cell_value
 
 
 def render(block, run, ctx) -> str:
@@ -75,8 +75,8 @@ def render(block, run, ctx) -> str:
             "name": names[c],
             "kind": role_of(run, c),
             "about": cond_about(c, ctx),
-            "x": (run.rates[x_key][c].k, run.rates[x_key][c].n),
-            "y": (run.rates[y_key][c].k, run.rates[y_key][c].n),
+            "x": run.rates[x_key][c],
+            "y": run.rates[y_key][c],
         }
         for c in cids
     ]
@@ -560,7 +560,7 @@ def scatter_svg(points: list[dict], xm: dict, ym: dict, diagonal: bool, title: s
     ----------
     points : list[dict]
         One per condition: ``{"name": str, "kind": role, "about": str | None,
-        "x": (k, n), "y": (k, n)}``.
+        "x": Rate, "y": Rate}``: its cell on each measure.
     xm, ym : dict
         The two measures: ``{"name": str, "desc": str | None}``; the axis
         titles are their names with "(%)", and hovering one shows ``desc``.
@@ -584,7 +584,7 @@ def scatter_svg(points: list[dict], xm: dict, ym: dict, diagonal: bool, title: s
             f"a scatter shows {MIN_POINTS} to {MAX_POINTS} conditions, not {len(points)}"
             + (' (for fewer, use kind="profile")' if len(points) < MIN_POINTS else "; split them across two figures")
         )
-    empty = [p["name"] for p in points if not p["x"][1] or not p["y"][1]]
+    empty = [p["name"] for p in points if not p["x"].n or not p["y"].n]
     if empty:
         raise ReportDataError(f"no episodes scored on one of the measures for {', '.join(empty)}")
 
@@ -633,11 +633,9 @@ def scatter_svg(points: list[dict], xm: dict, ym: dict, diagonal: bool, title: s
     # --- each point's position and interval; whiskers go under every marker
     geo = []
     for p in points:
-        (kx, nx), (ky, ny) = p["x"], p["y"]
-        xp, yp = 100 * kx / nx, 100 * ky / ny
-        xlo, xhi = (100 * v for v in wilson(kx, nx))
-        ylo, yhi = (100 * v for v in wilson(ky, ny))
-        geo.append({"px": sx(xp), "py": sy(yp), "xp": xp, "yp": yp, "x": (sx(xlo), sx(xhi)), "y": (sy(ylo), sy(yhi))})
+        cx, cy = cell_value(p["x"]), cell_value(p["y"])
+        geo.append({"px": sx(cx.value), "py": sy(cy.value), "cx": cx, "cy": cy,
+                    "x": (sx(cx.lo), sx(cx.hi)), "y": (sy(cy.lo), sy(cy.hi))})  # fmt: skip
     body.append(
         '<g class="whiskers">'
         + "".join(hwhisker(*g["x"], g["py"], cap=3) + vwhisker(g["px"], g["y"][0], g["y"][1], cap=3) for g in geo)
@@ -676,8 +674,7 @@ def scatter_svg(points: list[dict], xm: dict, ym: dict, diagonal: bool, title: s
         tips, marks = [], ""
         for i in g:
             p, pg = points[i], geo[i]
-            (kx, nx), (ky, ny) = p["x"], p["y"]
-            tip = f"{p['name']}: {xm['name']} {pct(pg['xp'])} ({kx} of {nx}), {ym['name']} {pct(pg['yp'])} ({ky} of {ny})"
+            tip = f"{p['name']}: {xm['name']} {pg['cx'].spoken}, {ym['name']} {pg['cy'].spoken}"
             tips.append(tip + (f"; {p['about']}" if p.get("about") else ""))
             spoken[i] = tip
         for i in sorted(g, key=lambda i: points[i]["kind"] == "control"):

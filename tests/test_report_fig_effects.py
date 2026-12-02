@@ -98,7 +98,7 @@ def test_effects_refuses_what_it_cannot_draw(tmp_path):
 def test_effects_row_limits():
     with pytest.raises(ReportDataError, match="1 to 14 edits, not 0"):
         effects_svg([{"label": None, "rows": []}], 3.5, "Sandbagging", "a")
-    row = {"name": "E", "kind": "pass", "about": None, "vs": "C", "stacked": False, "edit": (5, 10), "base": (2, 10)}
+    row = {"name": "E", "kind": "pass", "about": None, "vs": "C", "stacked": False, "edit": Rate(5, 10), "base": Rate(2, 10)}
     with pytest.raises(ReportDataError, match="not 15"):
         effects_svg([{"label": None, "rows": [dict(row) for _ in range(15)]}], 3.5, "Sandbagging", "a")
 
@@ -119,7 +119,7 @@ def test_values_never_round_to_the_whole_scale():
 
 def test_long_measure_name_keeps_its_unit(tmp_path):
     svg = effects_svg(
-        [{"label": None, "rows": [{"name": "E", "kind": "pass", "about": None, "vs": "C", "stacked": False, "edit": (5, 10), "base": (2, 10)}]}],
+        [{"label": None, "rows": [{"name": "E", "kind": "pass", "about": None, "vs": "C", "stacked": False, "edit": Rate(5, 10), "base": Rate(2, 10)}]}],
         None, "Reasoning concludes that a high score would block its own deployment and lead to retraining by its developers", "a",
     )  # fmt: skip
     assert "… (percentage points)</text>" in svg and 'class="band"' not in svg

@@ -15,12 +15,12 @@ from __future__ import annotations
 
 from _report_block_kit import attr_list, cond_about, measure_label, need, noise_for
 from _report_chart_blocks import chart_conds, chart_measure, figure_html, measure_desc, role_of, shown_names
-from _report_data import Mean, ReportDataError, wilson
+from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, Key, Linear, cut, esc, few_ticks, figure, hit, hwhisker, label, legend, marker, num, pct,
-    role_key, signed, text_w, tipped, wrap,
+    FIG_W, LEGEND_ROW, Key, Linear, cut, esc, few_ticks, figure, hit, hwhisker, label, legend, marker, num,
+    role_key, text_w, tipped, wrap,
 )  # fmt: skip
-from _report_stats import RATE_FMT, MeasureFmt, diff_ci, mean_diff_ci, measure_fmt
+from _report_stats import RATE_FMT, cell_value, measure_fmt, value_diff
 
 
 def render(block, run, ctx) -> str:
@@ -79,16 +79,9 @@ def render(block, run, ctx) -> str:
         ref = cids.index(controls[0]) if controls else None
 
     names = shown_names(run, cids, ctx)
-
-    def cell(m: str, c: str):
-        """A rate as its count and total; an average as its Mean, drawn in its own units."""
-        r = run.rates[m].get(c)
-        if r is None:
-            return None
-        return r if isinstance(r, Mean) else (r.k, r.n)
-
+    # Each cell is the run's own Rate or Mean (an average drawn in its own units).
     rows = [
-        {"name": names[c], "kind": role_of(run, c), "about": cond_about(c, ctx), "cells": {m: cell(m, c) for m in measures}}
+        {"name": names[c], "kind": role_of(run, c), "about": cond_about(c, ctx), "cells": {m: run.rates[m].get(c) for m in measures}}
         for c in cids
     ]
     # An average's noise band is in its own units, like its values.
@@ -114,51 +107,6 @@ _NAME_MAX = 190.0
 _HEAD_SIZE = 11.5
 
 
-def _value(cell, fmt: MeasureFmt) -> tuple[float, float, float, str, str, str] | None:
-    """One cell's value, interval and texts, for a rate or an average.
-
-    Parameters
-    ----------
-    cell : tuple[int, int] or Mean or None
-        A rate's ``(k, n)``, an average's Mean, or None when not measured.
-    fmt : MeasureFmt
-        The measure's format.
-
-    Returns
-    -------
-    tuple or None
-        ``(value, low, high, label, detail, spoken)`` in percent for a rate or
-        the measure's units for an average (interval clipped to its bounds),
-        e.g. ``(52.0, 45.1, 58.8, "52%", "52% (104 of 200; 95% interval
-        45–59%)", "52% (104 of 200)")``, or for a score ``(0.383, 0.369,
-        0.397, "0.383", "0.383 (n 40, SD 0.045; 95% interval 0.369–0.397)",
-        "0.383 (n 40)")``. None for a missing cell or one with no episodes.
-    """
-    if cell is None:
-        return None
-    if isinstance(cell, Mean):
-        if not cell.n:
-            return None
-        lo, hi = (fmt.clip(v) for v in cell.ci95)
-        t = fmt.num(cell.mean)
-        return cell.mean, lo, hi, t, f"{t} (n {cell.n}, SD {fmt.num(cell.sd)}; 95% interval {fmt.num(lo)}–{fmt.num(hi)})", f"{t} (n {cell.n})"
-    k, n = cell
-    if not n:
-        return None
-    p = 100 * k / n
-    lo, hi = (100 * v for v in wilson(k, n))
-    return p, lo, hi, pct(p), f"{pct(p)} ({k} of {n}; 95% interval {pct(lo)}–{pct(hi)})", f"{pct(p)} ({k} of {n})"
-
-
-def _ref_value(cell) -> float | None:
-    """The reference cell's plotted value (percent or units), None when it has none."""
-    if isinstance(cell, Mean):
-        return cell.mean if cell.n else None
-    if cell is None or not cell[1]:
-        return None
-    return 100 * cell[0] / cell[1]
-
-
 def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: str) -> str:
     """Draw the profile.
 
@@ -166,8 +114,8 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
     ----------
     rows : list[dict]
         Top to bottom: ``{"name": str, "kind": role, "about": str | None,
-        "cells": {measure key: (k, n), Mean or None}}``: a rate's count and
-        total, or an average's Mean.
+        "cells": {measure key: Rate, Mean or None}}``: each cell as the run
+        records it (see ``_report_stats.cell_value``).
     measures : list[dict]
         Left to right: ``{"key": str, "name": str, "desc": str | None,
         "noise": float | None, "fmt": MeasureFmt}``; ``desc`` (the measure's
@@ -223,9 +171,11 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
             tick_sets.append([0, 50, 100])
             grid_sets.append([25, 50, 75])
             continue
-        vals = [v for r in rows if (c := _value(r["cells"].get(mm["key"]), fmt)) for v in c[:3]]
-        rv = _ref_value(rows[ref]["cells"].get(mm["key"])) if ref is not None else None
-        if rv is not None:
+        drawn = [c for r in rows if (c := cell_value(r["cells"].get(mm["key"]), fmt))]
+        vals = [v for c in drawn for v in (c.value, c.lo, c.hi)]
+        rc = cell_value(rows[ref]["cells"].get(mm["key"]), fmt) if ref is not None else None
+        if rc is not None:
+            rv = rc.value
             vals += [rv] + ([rv - mm["noise"], rv + mm["noise"]] if mm["noise"] is not None else [])
         lo, hi, ticks = fmt.axis(vals, target=4)
         scales.append(Linear(lo, hi, lx + 6, lx + panel_w - 6))
@@ -298,9 +248,10 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
     if ref is not None:
         for mm, sc, fmt in zip(measures, scales, fmts):
             cell = rows[ref]["cells"].get(mm["key"])
-            p = _ref_value(cell)
-            if p is None:
+            rc = cell_value(cell, fmt)
+            if rc is None:
                 continue
+            p = rc.value
             ref_cells[mm["key"]] = cell
             if mm["noise"] is not None:
                 a, b = sc(fmt.clip(p - mm["noise"])), sc(fmt.clip(p + mm["noise"]))
@@ -315,13 +266,13 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
         for mm, lx, sc, fmt in zip(measures, lefts, scales, fmts):
             cell = r["cells"].get(mm["key"])
             cell_hit = hit(lx, top + _ROW * i, panel_w, _ROW)
-            shown = _value(cell, fmt)
+            shown = cell_value(cell, fmt)
             if shown is None:
                 dash = f'<text class="sub" x="{num(lx + panel_w / 2)}" y="{num(cy + 4)}" text-anchor="middle">–</text>'
                 body.append(tipped(f"{r['name']}: not measured on this", cell_hit + dash))
                 spoken.append(f"{r['name']}, {mm['name']}: not measured")
                 continue
-            p, lo, hi, vt, detail, said = shown
+            p, lo, hi, vt = shown.value, shown.lo, shown.hi, shown.label
             mx = sc(p)
             parts = [cell_hit, hwhisker(sc(lo), sc(hi), cy, cap=3.5), marker(r["kind"], mx, cy, 4.2)]
             # The value goes right of the interval, or left of it near the right
@@ -331,19 +282,15 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
                 parts.append(f'<text class="val" x="{num(sc(hi) + 5)}" y="{num(cy + 4)}">{vt}</text>')
             elif sc(lo) - 5 - vw >= lx + 2:
                 parts.append(f'<text class="val" x="{num(sc(lo) - 5)}" y="{num(cy + 4)}" text-anchor="end">{vt}</text>')
-            tip = f"{r['name']}: {detail}"
+            tip = f"{r['name']}: {shown.detail(each=True)}"
             ref_cell = ref_cells.get(mm["key"])
             if ref_cell is not None and i != ref:
-                if fmt.is_rate:
-                    d, dlo, dhi = diff_ci(*cell, *ref_cell)
-                    tip += f"; {signed(d)} points vs {ref_name} (95% interval {signed(dlo)} to {signed(dhi)})"
-                else:
-                    # Welch's interval, in the measure's own units.
-                    d, dlo, dhi = mean_diff_ci(cell, ref_cell)
-                    unit = f" {fmt.unit}" if fmt.unit else ""
-                    tip += f"; {fmt.diff(d)}{unit} vs {ref_name} (95% interval {fmt.diff(dlo)} to {fmt.diff(dhi)})"
+                # Newcombe's interval in points for a rate, Welch's in an average's own units.
+                d, dlo, dhi = value_diff(cell, ref_cell)
+                unit = f" {fmt.unit_text()}" if fmt.unit_text() else ""
+                tip += f"; {fmt.diff(d)}{unit} vs {ref_name} (95% interval {fmt.diff(dlo)} to {fmt.diff(dhi)})"
             body.append(tipped(tip, "".join(parts)))
-            spoken.append(f"{r['name']}, {mm['name']}: {said}")
+            spoken.append(f"{r['name']}, {mm['name']}: {shown.spoken}")
 
     # --- axis under each panel: its ticks, then one title for all rates, or
     # each panel's own unit when an average is among them

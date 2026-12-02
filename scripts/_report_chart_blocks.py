@@ -31,7 +31,7 @@ from _report_block_kit import (
     round_label,
     writer_label,
 )
-from _report_data import Rate, ReportDataError, RunData, is_edit
+from _report_data import ReportDataError, RunData, is_edit
 from _report_stats import measure_fmt
 from _report_svg import bar_chart_svg, round_chart_svg
 
@@ -318,15 +318,7 @@ def render_chart(block: Block, run: RunData, ctx: FillContext) -> str:
         raise ReportDataError(f"no rates for measure '{measure}' in the chosen conditions")
     shown = shown_names(run, cids, ctx)
     fmt = measure_fmt(run, measure)
-    rows = []
-    for c in have:
-        r = rates[c]
-        lo, hi = (fmt.clip(v) for v in r.ci95)
-        size = {"k": r.k} if isinstance(r, Rate) else {"sd": r.sd}
-        rows.append({
-            "name": shown[c], "pct": r.value, "lo": lo, "hi": hi, "kind": role_of(run, c),
-            **size, "n": r.n, "about": cond_about(c, ctx),
-        })  # fmt: skip
+    rows = [{"name": shown[c], "kind": role_of(run, c), "cell": rates[c], "about": cond_about(c, ctx)} for c in have]
     # The axis says what the measure is, with its unit: the writer's name for
     # it, else the Analyst's description, else the cleaned key.
     desc = writer_label("measure", measure, ctx) or run.measure_text.get(measure) or clean_name(measure)

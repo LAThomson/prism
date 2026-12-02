@@ -13,12 +13,12 @@ each group's rate and size, so a rate on 3 episodes never passes for one on
 
 from __future__ import annotations
 
-from _report_data import ReportDataError, wilson
+from _report_data import Rate, ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, Key, Linear, cut, esc, figure, hit, hwhisker, label, legend, num, pct, role_key, signed, text_w,
+    FIG_W, LEGEND_ROW, Key, Linear, cut, esc, figure, hit, hwhisker, label, legend, num, role_key, signed, text_w,
     tipped, wrap,
 )  # fmt: skip
-from _report_stats import RATE_FMT, diff_ci
+from _report_stats import RATE_FMT, cell_value, value_diff
 
 
 def _values(eps: list, name: str) -> tuple[list[float | None], str]:
@@ -107,7 +107,7 @@ def render(block, run, ctx) -> str:
         without = [m for m, f in pairs if f == 0]
         rows.append({
             "name": names[c], "about": cond_about(c, ctx),
-            "with": (int(sum(with_f)), len(with_f)), "without": (int(sum(without)), len(without)),
+            "with": Rate(int(sum(with_f)), len(with_f)), "without": Rate(int(sum(without)), len(without)),
         })  # fmt: skip
 
     # --- one instrument per name across the figure, and say which it is
@@ -151,8 +151,8 @@ def split_svg(rows: list[dict], measure: dict, feature: dict, title: str) -> str
     Parameters
     ----------
     rows : list[dict]
-        Top to bottom: ``{"name": str, "about": str | None, "with": (k, n),
-        "without": (k, n)}``: the behaviour's count among the episodes with
+        Top to bottom: ``{"name": str, "about": str | None, "with": Rate,
+        "without": Rate}``: the behaviour's count among the episodes with
         the feature and among those without it.
     measure : dict
         The behaviour: ``{"name": str, "desc": str | None}``.
@@ -226,21 +226,20 @@ def split_svg(rows: list[dict], measure: dict, feature: dict, title: str) -> str
         body.append(label(r["name"], x0 - 10, cy + 4, names_w, about=r.get("about")))
         groups = []
         for key, kind, dy, words in (("with", "filled", -_DODGE, "with feature"), ("without", "open", _DODGE, "without")):
-            k, n = r[key]
-            if not n:
+            cv = cell_value(r[key])
+            if cv is None:
                 groups.append({"kind": kind, "n": 0, "tip": f"{r['name']}, {words}: no episodes", "y": cy + dy})
                 spoken.append(f"{r['name']}, {words}: no episodes")
                 continue
-            p = 100 * k / n
-            lo, hi = (100 * v for v in wilson(k, n))
-            tip = f"{r['name']}, {words}: {pct(p)} {m_low} ({k} of {n}; 95% interval {pct(lo, unit=False)}–{pct(hi)})"
-            groups.append({"kind": kind, "k": k, "n": n, "p": p, "lo": lo, "hi": hi, "tip": tip, "y": cy + dy})
-            spoken.append(f"{r['name']}, {words}: {pct(p)} ({k} of {n})")
+            tip = f"{r['name']}, {words}: {cv.detail(m_low)}"
+            groups.append({"kind": kind, "cell": r[key], "n": r[key].n, "p": cv.value, "lo": cv.lo, "hi": cv.hi,
+                           "label": cv.label, "tip": tip, "y": cy + dy})  # fmt: skip
+            spoken.append(f"{r['name']}, {words}: {cv.spoken}")
 
         # The connector, under the dots, carries the gap between the groups.
         a, b = groups
         if a["n"] and b["n"]:
-            d, dlo, dhi = diff_ci(a["k"], a["n"], b["k"], b["n"])
+            d, dlo, dhi = value_diff(a["cell"], b["cell"])
             xa, xb = sc(a["p"]), sc(b["p"])
             line = f'<line class="conn" x1="{num(xa)}" y1="{num(a["y"])}" x2="{num(xb)}" y2="{num(b["y"])}"/>'
             gap_tip = f"{r['name']}: {signed(d)} points with the feature vs without (95% interval {signed(dlo)} to {signed(dhi)})"
@@ -265,7 +264,7 @@ def split_svg(rows: list[dict], measure: dict, feature: dict, title: str) -> str
             mark_hit = hit(sc(g["lo"]) - 4, gy - 5.5, sc(g["hi"]) - sc(g["lo"]) + 8, 11)
             body.append(tipped(g["tip"], mark_hit + mark))
             cell = (
-                f'<text class="val" x="{num(cx + 33)}" y="{num(cy + 4)}" text-anchor="end">{pct(g["p"])}</text>'
+                f'<text class="val" x="{num(cx + 33)}" y="{num(cy + 4)}" text-anchor="end">{g["label"]}</text>'
                 f'<text class="sub" x="{num(cx + 37)}" y="{num(cy + 4)}">n={g["n"]}</text>'
             )
             body.append(tipped(g["tip"], cell_hit + cell))
