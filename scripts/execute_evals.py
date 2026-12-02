@@ -117,12 +117,13 @@ DEFAULT_MAX_CONNECTIONS = 5
 # guards provider rate limits, not the machine: on a 96-core / 251 GB server
 # it was the only limit that bound, so it was raised from 40 to 80, to be
 # lowered again if rate-limit retries start slowing runs down. Checked on the
-# 2 Dec battery (1.36M model calls, ten runs sharing one machine): OpenAI,
-# Anthropic and DeepSeek barely retried at up to 44-68 requests in flight.
-# Gemini Flash Lite via OpenRouter retried 2% of calls under 20 in flight and
-# about 21% above 80 (429s plus upstream 502/503s), but its completions per
-# minute still rose with load: about 1,260 at 20-40 in flight, 2,500 at
-# 80-100, 3,400 at 120 or more. Retries cost each call about a second, yet
+# 2 Dec battery (1.54M model calls, ten runs sharing one machine): OpenAI
+# retried 7 of 79k calls at up to 90 requests in flight, and Anthropic and
+# DeepSeek barely retried at up to 68 and 42. Gemini Flash Lite via
+# OpenRouter retried 1-2% of calls under 20 in flight and about 21% above 80
+# (429s plus upstream 502/503s), but its completions per minute still rose
+# with load: about 1,250 at 20-40 in flight, 2,400 at 80-100, 3,400 at 120
+# or more. Retries cost each call about a second, yet
 # lowering the cap would have slowed those runs, so it stays at 80.
 AUTO_MEMORY_SHARE = 0.5  # the other half is headroom, which also absorbs a newcomer's overlap
 AUTO_PER_CORE = 2  # busy sandboxes compete for the processor
