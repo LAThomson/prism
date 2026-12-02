@@ -26,6 +26,11 @@ from typing import Any
 # Every label map an investigation holds, at its top level
 LABEL_MAP_GLOB = "CONDITION_LABEL_MAP*.json"
 
+# Roles of unmodified runs: exact copies of the environment, which the report
+# and the noise band pool as repeats, and which the pilot gate checks against
+# the folder each copies (``check_pilots.copy_problems``)
+UNMODIFIED_ROLES = ("control", "frozen_baseline", "redraw")
+
 
 class LabelMapError(ValueError):
     """A label map that cannot be read or is not shaped like one."""

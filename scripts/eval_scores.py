@@ -66,8 +66,8 @@ from pathlib import Path
 from typing import Any
 
 import check_rates
-from _label_maps import LabelMapError, find_condition_files, load_conditions
-from _report_data import EXCLUDED_ROLES, UNMODIFIED_ROLES, round_folders
+from _label_maps import UNMODIFIED_ROLES, LabelMapError, find_condition_files, load_conditions
+from _report_data import EXCLUDED_ROLES, round_folders
 
 # Strings Inspect's value_to_float maps to a number; any other non-numeric
 # string would come back as a silent 0.0, so those are skipped instead.

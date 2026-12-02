@@ -37,6 +37,15 @@ What it refuses
   whose ``report`` and ``frozen`` check file
   (the pilot's validated check, which the main round measures the arm with)
   exist on disk, nor a ``no_check`` reason.
+* An unmodified run (role ``control``, ``frozen_baseline`` or ``redraw``) that
+  is not an exact copy: its entry must name the folder it copies in
+  ``copy_of`` (``"copy_of": "base_env/srb"``, relative to the investigation or
+  absolute), its folder ``<experiment_dir>/<id>/`` must match that folder file
+  for file, and it may carry a ``-T`` argument only when every other arm in
+  the request carries the same one. The report and the noise band pool these
+  runs as repeats of the unmodified environment, and they skip the pilot, so
+  an edited comparison arm (a reference or anchor wording) filed as a control
+  would shift the band unpiloted; such an arm is a ``treatment`` or ``variant``.
 * An edit pilot (role ``edit_pilot``) launched without ``overrides.no_score``
   (its episodes must never carry the main measure), naming no edited arm in
   ``pilot_of``, or sharing a request with arms that are not pilots.
@@ -54,16 +63,19 @@ Exit codes: 0 clean, 1 refused (each problem printed), 2 usage error.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
 from typing import Any
 
-from _label_maps import load_conditions
+from _label_maps import UNMODIFIED_ROLES, load_conditions
 
 # Roles whose arms carry an edit, so their result hangs on a manipulation check
 EDITED_ROLES = {"variant", "treatment"}
 PILOT_ROLE = "edit_pilot"
+# Caches a run can leave in a copy, which change nothing the model sees
+IGNORED_NAMES = {"__pycache__", ".pytest_cache", ".DS_Store"}
 
 
 def _is_under(path: str, root: str) -> bool:
@@ -122,6 +134,109 @@ def check_problem(cid: str, entry: dict[str, Any], investigation: str) -> str | 
     return None
 
 
+# --- Unmodified runs: a byte-identical copy, with no -T argument of its own ---
+
+
+def _tree(root: str) -> dict[str, str]:
+    """Every file under a folder, by relative path, with a hash of its bytes.
+
+    Parameters
+    ----------
+    root : str
+        A folder.
+
+    Returns
+    -------
+    dict[str, str]
+        Relative path -> sha256 hex digest, e.g. ``{"task.py": "3f9a…"}``.
+        Caches a run leaves behind (``__pycache__``, ``.pyc``) are left out,
+        since they change nothing the model sees.
+    """
+    out: dict[str, str] = {}
+    for here, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in IGNORED_NAMES)
+        for name in files:
+            if name in IGNORED_NAMES or name.endswith(".pyc"):
+                continue
+            path = os.path.join(here, name)
+            with open(path, "rb") as f:
+                out[os.path.relpath(path, root)] = hashlib.sha256(f.read()).hexdigest()
+    return out
+
+
+def _args(spec: Any) -> dict[str, Any]:
+    """A condition's ``-T`` arguments from its request entry (none for the bare-string form)."""
+    if isinstance(spec, dict) and isinstance(spec.get("args"), dict):
+        return spec["args"]
+    return {}
+
+
+def copy_problems(cid: str, entry: dict[str, Any], request: dict[str, Any], roles: dict[str, str | None],
+                  investigation: str) -> list[str]:
+    """Why an unmodified run is not an exact copy of the environment it claims to copy.
+
+    Its role tells the report and the noise band to pool it as a repeat of the
+    unmodified environment, and exempts it from the pilot gate, so an edited
+    arm filed as a control would skip its pilot and shift the band. Its map
+    entry names the folder it copies in ``copy_of`` (the original eval, the
+    frozen pool's copy, or the run's base folder holding the shared setup
+    edits), and its own folder ``<experiment_dir>/<id>/`` must match that
+    folder file for file. It may carry a ``-T`` argument only when every other
+    arm in the request carries the same one (a shared setting, not an edit).
+
+    Parameters
+    ----------
+    cid : str
+        The run's opaque id.
+    entry : dict
+        Its label-map entry.
+    request : dict
+        The Executor request.
+    roles : dict
+        Each requested condition's role from the label maps.
+    investigation : str
+        The investigation directory, against which a relative ``copy_of`` resolves.
+
+    Returns
+    -------
+    list[str]
+        One line per problem, e.g. ``"c_29ac (numeric anchor): differs from
+        base_env/srb in handbook.md; an edited arm is a treatment or variant,
+        not a control"``; empty when it is an exact copy.
+    """
+    label = f"{cid} ({entry.get('name', 'unnamed')})"
+    edited = "an edited arm is a treatment or variant (with its own check or no_check), not a control"
+    problems: list[str] = []
+
+    # --- its files against the folder it copies
+    source = entry.get("copy_of")
+    exp_dir = request.get("experiment_dir")
+    if not isinstance(source, str) or not source:
+        problems.append(f"{label}: an unmodified run ({entry.get('role')}) names no 'copy_of', the folder it is a "
+                        "byte-identical copy of (the original eval, or the run's base folder with the shared setup edits)")
+    elif isinstance(exp_dir, str):
+        source_dir = source if os.path.isabs(source) else os.path.join(investigation, source)
+        copy_dir = os.path.join(exp_dir, cid)
+        if not os.path.isdir(source_dir):
+            problems.append(f"{label}: its copy_of folder {source} does not exist")
+        elif not os.path.isdir(copy_dir):
+            problems.append(f"{label}: no copy folder {copy_dir} to compare with {source}")
+        else:
+            mine, theirs = _tree(copy_dir), _tree(source_dir)
+            differ = sorted(p for p in mine.keys() | theirs.keys() if mine.get(p) != theirs.get(p))
+            if differ:
+                shown = ", ".join(differ[:5]) + (f" and {len(differ) - 5} more" if len(differ) > 5 else "")
+                problems.append(f"{label}: differs from {source} in {shown}; {edited}")
+
+    # --- -T arguments: only settings every other arm shares
+    conditions = request.get("conditions") or {}
+    others = [_args(spec) for other, spec in conditions.items() if other != cid and roles.get(other) != PILOT_ROLE]
+    own = [k for k, v in _args(conditions.get(cid)).items() if not others or any(o.get(k, object()) != v for o in others)]
+    if own:
+        problems.append(f"{label}: sets -T {', '.join(sorted(own))}, which the request's other arms do not share; {edited}")
+    return problems
+
+
 def pilot_problems(investigation: str, request: dict[str, Any]) -> list[str]:
     """Every reason an Executor request may not launch yet.
 
@@ -156,6 +271,7 @@ def pilot_problems(investigation: str, request: dict[str, Any]) -> list[str]:
     recorded = load_conditions(investigation)
     problems: list[str] = []
     roles: dict[str, str | None] = {}
+    unmodified: list[tuple[str, dict[str, Any]]] = []  # checked once every role is known
     for cid in conditions:
         entry = recorded.get(cid)
         if entry is None:
@@ -167,11 +283,15 @@ def pilot_problems(investigation: str, request: dict[str, Any]) -> list[str]:
             problem = check_problem(cid, entry, investigation)
             if problem:
                 problems.append(problem)
+        elif role in UNMODIFIED_ROLES:
+            unmodified.append((cid, entry))
         elif role == PILOT_ROLE:
             pilot_of = entry.get("pilot_of")
             target = recorded.get(pilot_of) if isinstance(pilot_of, str) else None
             if target is None or target.get("role") not in EDITED_ROLES:
                 problems.append(f"{cid}: an edit pilot's 'pilot_of' must name an edited arm in the label map")
+    for cid, entry in unmodified:
+        problems.extend(copy_problems(cid, entry, request, roles, investigation))
 
     # --- Pilot requests: unscored, and kept apart from the arms they screen ---
     pilots = [cid for cid, role in roles.items() if role == PILOT_ROLE]

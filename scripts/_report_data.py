@@ -41,7 +41,7 @@ from typing import Literal
 
 import noise_band
 from _report_log_cache import EvalLogs
-from _label_maps import LabelMapError, find_condition_files, map_paths, read_map, round_index
+from _label_maps import UNMODIFIED_ROLES, LabelMapError, find_condition_files, map_paths, read_map, round_index
 
 # z for a two-sided 95% interval.
 _Z95 = 1.96
@@ -223,9 +223,8 @@ class Condition:
     base: str | None = None
 
 
-# Roles of unmodified draws; every other kept role (variant, treatment,
-# positive_control, anchor) is an edit. A re-draw is a second unmodified run.
-UNMODIFIED_ROLES = ("control", "frozen_baseline", "redraw")
+# Unmodified draws have the roles in `_label_maps.UNMODIFIED_ROLES`; every other
+# kept role (variant, treatment, positive_control, anchor) is an edit.
 # Roles that are not part of the experiment: draws on other models made only to
 # choose the model, and pilots. They are left out of the page.
 EXCLUDED_ROLES = ("survey", "pilot", "construal_pilot", "preflight")

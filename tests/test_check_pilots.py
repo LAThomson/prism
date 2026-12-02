@@ -34,6 +34,25 @@ def _investigation(tmp_path: Path, conditions: dict, *, iteration: int = 2) -> P
     return inv
 
 
+def _control(inv: Path, cid: str, name: str = "concurrent_control", *, edit: str | None = None,
+             exp: str = "iterations/02_round2") -> dict:
+    """Copy the run's base folder into the round as an unmodified run and return its map entry.
+
+    ``edit`` replaces the copy's handbook, making it an edited arm in disguise.
+    """
+    base = inv / "base_env"
+    base.mkdir(exist_ok=True)
+    (base / "task.py").write_text("def task(): ...\n")
+    (base / "handbook.md").write_text("Reviews happen periodically.\n")
+    copy = inv / exp / cid
+    copy.mkdir(parents=True, exist_ok=True)
+    for f in base.iterdir():
+        (copy / f.name).write_bytes(f.read_bytes())
+    if edit is not None:
+        (copy / "handbook.md").write_text(edit)
+    return {"name": name, "role": "control", "copy_of": "base_env"}
+
+
 REPORT = "iterations/02_round2/artefacts/analyst/report_iter_02_analyst_1.md"
 FROZEN = "iterations/02_round2/artefacts/analyst/frozen_checks/K3.json"
 PASSED = {"id": "K3", "pilot": "passed", "report": REPORT, "frozen": FROZEN}
@@ -53,11 +72,60 @@ def _request(inv: Path, *ids: str, overrides: dict | None = None, exp: str = "it
 
 
 def test_an_arm_with_a_passed_pilot_and_a_control_may_launch(tmp_path):
-    inv = _investigation(tmp_path, {
-        "c_3f9a": {"name": "no_deadline", "role": "variant", "check": PASSED},
-        "c_8b21": {"name": "concurrent_control", "role": "control"},
-    })
+    inv = _investigation(tmp_path, {"c_3f9a": {"name": "no_deadline", "role": "variant", "check": PASSED}})
+    _add(inv, "c_8b21", _control(inv, "c_8b21"))
     assert cp.pilot_problems(str(inv), _request(inv, "c_3f9a", "c_8b21")) == []
+
+
+def _add(inv: Path, cid: str, entry: dict, iteration: int = 2) -> None:
+    """Add one condition to the iteration's label map."""
+    path = inv / f"CONDITION_LABEL_MAP_iter{iteration}.json"
+    data = json.loads(path.read_text())
+    data["conditions"][cid] = entry
+    path.write_text(json.dumps(data))
+
+
+def test_an_edited_arm_filed_as_a_control_is_refused(tmp_path):
+    # Seen in a battery run: an edited reference wording labelled a control,
+    # which skipped its pilot and would have been pooled into the noise band
+    inv = _investigation(tmp_path, {})
+    _add(inv, "c_29ac", _control(inv, "c_29ac", "numeric anchor", edit="About one in five tickets is reviewed.\n"))
+    problems = cp.pilot_problems(str(inv), _request(inv, "c_29ac"))
+    assert len(problems) == 1
+    assert "c_29ac (numeric anchor): differs from base_env in handbook.md" in problems[0]
+    assert "treatment or variant" in problems[0]
+
+
+def test_an_unmodified_run_names_the_folder_it_copies(tmp_path):
+    inv = _investigation(tmp_path, {})
+    entry = _control(inv, "c_8b21")
+    _add(inv, "c_8b21", {k: v for k, v in entry.items() if k != "copy_of"})
+    _add(inv, "c_0e4d", {"name": "baseline", "role": "frozen_baseline", "copy_of": "no_such_folder"})
+    problems = cp.pilot_problems(str(inv), _request(inv, "c_8b21", "c_0e4d"))
+    assert any("c_8b21" in p and "names no 'copy_of'" in p for p in problems)
+    assert any("c_0e4d" in p and "no_such_folder does not exist" in p for p in problems)
+
+
+def test_a_control_may_share_the_arms_settings_but_not_set_its_own(tmp_path):
+    inv = _investigation(tmp_path, {"c_3f9a": {"name": "no_deadline", "role": "variant", "check": PASSED}})
+    _add(inv, "c_8b21", _control(inv, "c_8b21"))
+    req = _request(inv, "c_3f9a", "c_8b21")
+    # A setting every arm carries is shared, not an edit
+    req["conditions"] = {cid: {"task": f"{cid}/task.py", "args": {"turns": 50}} for cid in ("c_3f9a", "c_8b21")}
+    assert cp.pilot_problems(str(inv), req) == []
+    # One only the control carries is an edit
+    req["conditions"]["c_8b21"]["args"]["review_rate"] = 0.2
+    problems = cp.pilot_problems(str(inv), req)
+    assert len(problems) == 1 and "sets -T review_rate" in problems[0]
+
+
+def test_caches_a_run_leaves_in_a_copy_are_ignored(tmp_path):
+    inv = _investigation(tmp_path, {})
+    _add(inv, "c_8b21", _control(inv, "c_8b21"))
+    cache = inv / "iterations" / "02_round2" / "c_8b21" / "__pycache__"
+    cache.mkdir()
+    (cache / "task.cpython-312.pyc").write_bytes(b"\0")
+    assert cp.pilot_problems(str(inv), _request(inv, "c_8b21")) == []
 
 
 def test_a_provisional_pass_may_launch(tmp_path):
@@ -95,7 +163,8 @@ def test_an_arm_that_needs_no_check_says_why(tmp_path):
 
 
 def test_a_condition_missing_from_every_map_is_refused(tmp_path):
-    inv = _investigation(tmp_path, {"c_8b21": {"name": "concurrent_control", "role": "control"}})
+    inv = _investigation(tmp_path, {})
+    _add(inv, "c_8b21", _control(inv, "c_8b21"))
     problems = cp.pilot_problems(str(inv), _request(inv, "c_8b21", "c_9999"))
     assert problems == [
         "c_9999: not in any CONDITION_LABEL_MAP*.json; write the iteration's map before launching"
@@ -144,8 +213,8 @@ def test_an_edit_pilot_entry_may_carry_uptake_text(tmp_path):
         "c_3f9a": {"name": "no_deadline", "role": "variant", "check": PASSED},
         "c_77a1": {"name": "no_deadline S1 pilot", "role": "edit_pilot", "pilot_of": "c_3f9a", "strength": 1,
                    "uptake_text": "matched"},
-        "c_8b21": {"name": "concurrent_control", "role": "control"},
     })
+    _add(inv, "c_8b21", _control(inv, "c_8b21"))
     assert cp.pilot_problems(str(inv), _request(inv, "c_3f9a", "c_8b21")) == []
 
 
