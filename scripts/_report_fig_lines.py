@@ -25,7 +25,7 @@ from _report_chart_blocks import chart_measure, figure_html, role_of, shown_name
 from _report_data import ReportDataError
 from _report_figkit import (
     FIG_W, LEGEND_ROW, LEGEND_TIPS, Key, Linear, cut, esc, figure, hit, label, legend, marker, nice_ticks, num,
-    role_key, text_w, tipped, vwhisker, wrap, y_axis,
+    panel, role_key, text_w, tipped, vwhisker, wrap, y_axis,
 )  # fmt: skip
 from _report_stats import RATE_FMT, MeasureFmt, cell_value, measure_fmt
 
@@ -393,7 +393,7 @@ def lines_svg(series: list[dict], levels: list[str], measure: str, x_title: str 
 
     body = [lgd]
     body.append(label(fmt.axis_title(measure), left, ytitle_y, FIG_W - 8 - left, anchor="start", size=11.5, cls="axlab"))
-    body.append(f'<rect class="panel" x="{num(x0)}" y="{num(top)}" width="{num(x1 - x0)}" height="{num(bottom - top)}"/>')
+    body.append(panel(x0, top, x1 - x0, bottom - top))
     body.append(y_axis(sc, x0, yticks, fmt=fmt.tick, grid=(x0 + 1, x1 - 1)))
 
     # --- the level names under the plot, with a tick at each level

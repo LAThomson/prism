@@ -26,7 +26,7 @@ from _report_data import ReportDataError
 from _report_episodes import TRANSCRIPT_FIELDS, field_source, field_title, field_values
 from _report_figkit import (
     FIG_W, LEGEND_ROW, Key, Linear, cut, esc, figure, hit, legend, nice_ticks, num, pct, text_w,
-    tick_text, tipped, x_axis,
+    tick_text, tipped, vlines, x_axis,
 )  # fmt: skip
 
 
@@ -466,11 +466,7 @@ def dist_svg(rows: list[dict], title: str, axis_title: str, unit: dict, log: boo
     bottom = top + _ROW * len(rows)
 
     body = [lgd]
-    body.append(
-        '<g class="grid">'
-        + "".join(f'<line x1="{num(sc(t))}" x2="{num(sc(t))}" y1="{num(top)}" y2="{num(bottom)}"/>' for t in ticks)
-        + "</g>"
-    )
+    body.append(f'<g class="grid">{vlines(sc, ticks, top, bottom)}</g>')
 
     spoken = []
     if discrete:

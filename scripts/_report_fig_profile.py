@@ -17,8 +17,8 @@ from _report_block_kit import attr_list, cond_about, measure_label, need, noise_
 from _report_chart_blocks import chart_conds, chart_measure, figure_html, measure_desc, role_of, shown_names
 from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, Key, Linear, cut, esc, few_ticks, figure, hit, hwhisker, label, legend, marker, num,
-    role_key, text_w, tipped, wrap,
+    FIG_W, LEGEND_ROW, Key, Linear, axlab, band_rect, cut, esc, few_ticks, figure, hit, hwhisker, label, legend,
+    marker, num, panel, role_key, text_w, tipped, value_label, vlines, wrap, x_ticks, zebra,
 )  # fmt: skip
 from _report_stats import RATE_FMT, cell_value, measure_fmt, value_diff
 
@@ -232,15 +232,9 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
         body.append(tipped(tip, hit(lx, head_top, panel_w, 14 * head_lines + 2) + text, "name") if tip else text)
 
     # --- panels: background, zebra rows, faint quarter gridlines
-    for lx in lefts:
-        body.append(f'<rect class="panel" x="{num(lx)}" y="{num(top)}" width="{num(panel_w)}" height="{num(bottom - top)}"/>')
-    for i in range(1, len(rows), 2):
-        for lx in lefts:
-            body.append(f'<rect class="zebra" x="{num(lx + 1)}" y="{num(top + _ROW * i)}" width="{num(panel_w - 2)}" height="{num(_ROW)}"/>')
-    grid = "".join(
-        f'<line x1="{num(sc(p))}" x2="{num(sc(p))}" y1="{num(top + 1)}" y2="{num(bottom - 1)}"/>'
-        for sc, ps in zip(scales, grid_sets) for p in ps
-    )  # fmt: skip
+    body += [panel(lx, top, panel_w, bottom - top) for lx in lefts]
+    body += [zebra(lx, top + _ROW * i, panel_w, _ROW) for i in range(1, len(rows), 2) for lx in lefts]
+    grid = "".join(vlines(sc, ps, top + 1, bottom - 1) for sc, ps in zip(scales, grid_sets))
     body.append(f'<g class="grid">{grid}</g>')
 
     # --- the reference control: its band and dashed line in every panel
@@ -254,8 +248,7 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
             p = rc.value
             ref_cells[mm["key"]] = cell
             if mm["noise"] is not None:
-                a, b = sc(fmt.clip(p - mm["noise"])), sc(fmt.clip(p + mm["noise"]))
-                body.append(f'<rect class="band" x="{num(a)}" y="{num(top + 1)}" width="{num(b - a)}" height="{num(bottom - top - 2)}"/>')
+                body.append(band_rect(sc(fmt.clip(p - mm["noise"])), sc(fmt.clip(p + mm["noise"])), top + 1, bottom - top - 2))
             body.append(f'<line class="ref" x1="{num(sc(p))}" x2="{num(sc(p))}" y1="{num(top + 1)}" y2="{num(bottom - 1)}"/>')
 
     # --- rows: name, then a cell per measure (interval, marker, value, tip)
@@ -277,11 +270,8 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
             parts = [cell_hit, hwhisker(sc(lo), sc(hi), cy, cap=3.5), marker(r["kind"], mx, cy, 4.2)]
             # The value goes right of the interval, or left of it near the right
             # edge; if neither side has room, the tip carries it.
-            vw = text_w(vt, 11, bold=True)
-            if sc(hi) + 5 + vw <= lx + panel_w - 2:
-                parts.append(f'<text class="val" x="{num(sc(hi) + 5)}" y="{num(cy + 4)}">{vt}</text>')
-            elif sc(lo) - 5 - vw >= lx + 2:
-                parts.append(f'<text class="val" x="{num(sc(lo) - 5)}" y="{num(cy + 4)}" text-anchor="end">{vt}</text>')
+            if val := value_label(vt, sc(lo), sc(hi), cy + 4, lx + 2, lx + panel_w - 2):
+                parts.append(val)
             tip = f"{r['name']}: {shown.detail(each=True)}"
             ref_cell = ref_cells.get(mm["key"])
             if ref_cell is not None and i != ref:
@@ -294,25 +284,15 @@ def profile_svg(rows: list[dict], measures: list[dict], ref: int | None, title: 
 
     # --- axis under each panel: its ticks, then one title for all rates, or
     # each panel's own unit when an average is among them
-    ticks = []
-    for sc, fmt, ps in zip(scales, fmts, tick_sets):
-        for p in ps:
-            ticks.append(f'<line x1="{num(sc(p))}" x2="{num(sc(p))}" y1="{num(bottom)}" y2="{num(bottom + 4)}"/>')
-            ticks.append(f'<text x="{num(sc(p))}" y="{num(bottom + 16)}" text-anchor="middle">{fmt.tick(p)}</text>')
-    body.append(f'<g class="axis">{"".join(ticks)}</g>')
+    ticks = "".join(x_ticks(sc, bottom, ps, fmt.tick) for sc, fmt, ps in zip(scales, fmts, tick_sets))
+    body.append(f'<g class="axis">{ticks}</g>')
     if all_rates:
-        body.append(
-            f'<text class="axlab" x="{num((lefts[0] + lefts[-1] + panel_w) / 2)}" y="{num(bottom + 34)}" text-anchor="middle">'
-            "% of episodes in each condition</text>"
-        )
+        body.append(axlab("% of episodes in each condition", (lefts[0] + lefts[-1] + panel_w) / 2, bottom + 34))
     else:
         for lx, fmt in zip(lefts, fmts):
             unit = "% of episodes" if fmt.is_rate else (f"average {fmt.unit}" if fmt.unit else "average")
             # "average share of turns" outgrows a narrow panel; the unit alone still names the axis.
             if fmt.unit and text_w(unit, 11.5) > panel_w:
                 unit = fmt.unit
-            body.append(
-                f'<text class="axlab" x="{num(lx + panel_w / 2)}" y="{num(bottom + 34)}" text-anchor="middle">'
-                f"{esc(cut(unit, panel_w, 11.5))}</text>"
-            )
+            body.append(axlab(cut(unit, panel_w, 11.5), lx + panel_w / 2, bottom + 34))
     return figure("profile", bottom + 44, title, spoken, "".join(body))

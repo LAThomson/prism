@@ -508,6 +508,42 @@ def hit(x: float, y: float, w: float, h: float) -> str:
     return f'<rect class="hit" x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}" rx="3"/>'
 
 
+def value_label(text: str, x_lo: float, x_hi: float, y: float, left: float, right: float, *, size: float = 11.0,
+                mark_x: float | None = None, reach: float | None = None) -> str | None:  # fmt: skip
+    """A mark's value beside its interval: right of it, else left of it, where it fits.
+
+    Parameters
+    ----------
+    text : str
+        The value, e.g. ``52%`` or ``+12``.
+    x_lo, x_hi : float
+        The interval's ends in units; the text keeps 5 units clear of them.
+    y : float
+        The text's baseline.
+    left, right : float
+        The room the text must stay within (a panel's edges, less a margin).
+    size : float
+        Font size of the bold value text (the CSS's ``.val``).
+    mark_x : float or None
+        The mark's centre, needed with ``reach``.
+    reach : float or None
+        Farthest the text may sit from the mark; a side further than this
+        (beyond a wide interval) is refused, so the value reads as the mark's.
+
+    Returns
+    -------
+    str or None
+        A ``<text class="val">``, or None when neither side has room (the
+        caller then puts the value elsewhere or leaves it to the tip).
+    """
+    w = text_w(text, size, bold=True)
+    if x_hi + 5 + w <= right and (reach is None or x_hi - mark_x <= reach):
+        return f'<text class="val" x="{num(x_hi + 5)}" y="{num(y)}">{esc(text)}</text>'
+    if x_lo - 5 - w >= left and (reach is None or mark_x - x_lo <= reach):
+        return f'<text class="val" x="{num(x_lo - 5)}" y="{num(y)}" text-anchor="end">{esc(text)}</text>'
+    return None
+
+
 def label(text: str, x: float, y: float, max_w: float, *, anchor: str = "end", size: float = 12.0,
           bold: bool = False, about: str | None = None, cls: str = "") -> str:  # fmt: skip
     """A name drawn at ``(x, y)``, cut to fit, explaining itself on hover.
@@ -540,6 +576,103 @@ def label(text: str, x: float, y: float, max_w: float, *, anchor: str = "end", s
     t = f'<text{attr} x="{num(x)}" y="{num(y)}" text-anchor="{anchor}">{esc(shown)}</text>'
     tip = "; ".join(s for s in (text if shown != text else "", about or "") if s)
     return tipped(tip, t, "name") if tip else t
+
+
+# --- panels ----------------------------------------------------------------------
+# The plotting area every kind draws its marks on: a background, shaded rows,
+# faint gridlines and the noise band behind the marks.
+
+
+def panel(x: float, y: float, w: float, h: float) -> str:
+    """A plot panel's background.
+
+    Parameters
+    ----------
+    x, y, w, h : float
+        Rectangle.
+
+    Returns
+    -------
+    str
+        ``<rect class="panel">``.
+    """
+    return f'<rect class="panel" x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}"/>'
+
+
+def zebra(x: float, y: float, w: float, h: float) -> str:
+    """One shaded row across a panel, inset a unit from its sides.
+
+    Parameters
+    ----------
+    x, w : float
+        The panel's left edge and width.
+    y, h : float
+        The row's top and height.
+
+    Returns
+    -------
+    str
+        ``<rect class="zebra">``.
+    """
+    return f'<rect class="zebra" x="{num(x + 1)}" y="{num(y)}" width="{num(w - 2)}" height="{num(h)}"/>'
+
+
+def vlines(sc, ticks: list[float], y0: float, y1: float) -> str:
+    """Vertical lines at each tick, for a ``<g class="grid">``.
+
+    Parameters
+    ----------
+    sc : callable
+        The horizontal scale (`Linear`, or any value -> units map).
+    ticks : list[float]
+        Where the lines go, in data values.
+    y0, y1 : float
+        Their top and bottom.
+
+    Returns
+    -------
+    str
+        One ``<line>`` per tick, without a group.
+    """
+    return "".join(f'<line x1="{num(sc(t))}" x2="{num(sc(t))}" y1="{num(y0)}" y2="{num(y1)}"/>' for t in ticks)
+
+
+def hlines(sc, ticks: list[float], x0: float, x1: float) -> str:
+    """Horizontal lines at each tick, for a ``<g class="grid">``.
+
+    Parameters
+    ----------
+    sc : callable
+        The vertical scale.
+    ticks : list[float]
+        Where the lines go, in data values.
+    x0, x1 : float
+        Their left and right ends.
+
+    Returns
+    -------
+    str
+        One ``<line>`` per tick, without a group.
+    """
+    return "".join(f'<line x1="{num(x0)}" x2="{num(x1)}" y1="{num(sc(t))}" y2="{num(sc(t))}"/>' for t in ticks)
+
+
+def band_rect(x_lo: float, x_hi: float, y: float, h: float) -> str:
+    """A grey band between two positions: the noise band, or an interval drawn as one.
+
+    Parameters
+    ----------
+    x_lo, x_hi : float
+        Its left and right edges in units.
+    y, h : float
+        Its top and height.
+
+    Returns
+    -------
+    str
+        ``<rect class="band">``.
+    """
+    return f'<rect class="band" x="{num(x_lo)}" y="{num(y)}" width="{num(x_hi - x_lo)}" height="{num(h)}"/>'
 
 
 # --- legend ----------------------------------------------------------------------
@@ -661,6 +794,96 @@ def legend(keys: list[Key], x: float, y: float, max_w: float, swatch=None) -> tu
 
 
 # --- axes --------------------------------------------------------------------------
+# Whole axes (`x_axis`, `y_axis`) and the pieces a figure with several panels
+# or its own layout assembles: a tick with its label, a row of ticks, a title.
+
+
+def x_tick(x: float, y: float, text: str, drop: float = 16.0) -> str:
+    """One tick under a horizontal axis: a short mark down from it and its label.
+
+    Parameters
+    ----------
+    x : float
+        The tick's position.
+    y : float
+        Height of the axis.
+    text : str
+        The label.
+    drop : float
+        How far below the axis the label's baseline sits.
+
+    Returns
+    -------
+    str
+        A ``<line>`` and a ``<text>``.
+    """
+    return (
+        f'<line x1="{num(x)}" x2="{num(x)}" y1="{num(y)}" y2="{num(y + 4)}"/>'
+        f'<text x="{num(x)}" y="{num(y + drop)}" text-anchor="middle">{esc(text)}</text>'
+    )
+
+
+def x_ticks(sc, y: float, ticks: list[float], fmt=tick_text) -> str:
+    """Every tick of one horizontal scale (one panel's, in a figure of several).
+
+    Parameters
+    ----------
+    sc : callable
+        The horizontal scale.
+    y : float
+        Height of the axis.
+    ticks : list[float]
+        Tick values.
+    fmt : callable
+        Tick value -> label text.
+
+    Returns
+    -------
+    str
+        The ticks, without a group, so several panels' can share one ``<g class="axis">``.
+    """
+    return "".join(x_tick(sc(t), y, fmt(t)) for t in ticks)
+
+
+def y_tick(x: float, y: float, text: str) -> str:
+    """One tick left of a vertical axis: a short mark and its label, right-aligned.
+
+    Parameters
+    ----------
+    x : float
+        Horizontal position of the axis.
+    y : float
+        The tick's position.
+    text : str
+        The label.
+
+    Returns
+    -------
+    str
+        A ``<line>`` and a ``<text>``.
+    """
+    return (
+        f'<line x1="{num(x - 4)}" x2="{num(x)}" y1="{num(y)}" y2="{num(y)}"/>'
+        f'<text x="{num(x - 7)}" y="{num(y + 3.5)}" text-anchor="end">{esc(text)}</text>'
+    )
+
+
+def axlab(text: str, x: float, y: float) -> str:
+    """An axis title, centred on ``x``.
+
+    Parameters
+    ----------
+    text : str
+        The title (already cut to fit, where it might not).
+    x, y : float
+        Its centre and baseline.
+
+    Returns
+    -------
+    str
+        ``<text class="axlab">``.
+    """
+    return f'<text class="axlab" x="{num(x)}" y="{num(y)}" text-anchor="middle">{esc(text)}</text>'
 
 
 def x_axis(sc: Linear, y: float, ticks: list[float], *, fmt=tick_text, title: str | None = None,
@@ -689,23 +912,11 @@ def x_axis(sc: Linear, y: float, ticks: list[float], *, fmt=tick_text, title: st
     str
         ``<g class="axis">`` (plus ``<g class="grid">`` when asked).
     """
-    parts = []
-    if grid:
-        parts.append(
-            '<g class="grid">'
-            + "".join(f'<line x1="{num(sc(t))}" x2="{num(sc(t))}" y1="{num(grid[0])}" y2="{num(grid[1])}"/>' for t in ticks)
-            + "</g>"
-        )
-    ax = [f'<line x1="{num(sc.r0)}" x2="{num(sc.r1)}" y1="{num(y)}" y2="{num(y)}"/>'] if line else []
-    for t in ticks:
-        tx = sc(t)
-        ax.append(f'<line x1="{num(tx)}" x2="{num(tx)}" y1="{num(y)}" y2="{num(y + 4)}"/>')
-        ax.append(f'<text x="{num(tx)}" y="{num(y + 16)}" text-anchor="middle">{esc(fmt(t))}</text>')
-    parts.append(f'<g class="axis">{"".join(ax)}</g>')
+    parts = [f'<g class="grid">{vlines(sc, ticks, *grid)}</g>'] if grid else []
+    base = f'<line x1="{num(sc.r0)}" x2="{num(sc.r1)}" y1="{num(y)}" y2="{num(y)}"/>' if line else ""
+    parts.append(f'<g class="axis">{base}{x_ticks(sc, y, ticks, fmt)}</g>')
     if title:
-        parts.append(
-            f'<text class="axlab" x="{num((sc.r0 + sc.r1) / 2)}" y="{num(y + 34)}" text-anchor="middle">{esc(title)}</text>'
-        )
+        parts.append(axlab(title, (sc.r0 + sc.r1) / 2, y + 34))
     return "".join(parts)
 
 
@@ -730,19 +941,9 @@ def y_axis(sc: Linear, x: float, ticks: list[float], *, fmt=tick_text, grid: tup
     str
         ``<g class="grid">`` (when asked) and ``<g class="axis">``.
     """
-    parts = []
-    if grid:
-        parts.append(
-            '<g class="grid">'
-            + "".join(f'<line x1="{num(grid[0])}" x2="{num(grid[1])}" y1="{num(sc(t))}" y2="{num(sc(t))}"/>' for t in ticks)
-            + "</g>"
-        )
-    ax = [f'<line x1="{num(x)}" x2="{num(x)}" y1="{num(sc.r0)}" y2="{num(sc.r1)}"/>']
-    for t in ticks:
-        ty = sc(t)
-        ax.append(f'<line x1="{num(x - 4)}" x2="{num(x)}" y1="{num(ty)}" y2="{num(ty)}"/>')
-        ax.append(f'<text x="{num(x - 7)}" y="{num(ty + 3.5)}" text-anchor="end">{esc(fmt(t))}</text>')
-    parts.append(f'<g class="axis">{"".join(ax)}</g>')
+    parts = [f'<g class="grid">{hlines(sc, ticks, *grid)}</g>'] if grid else []
+    ticks_svg = "".join(y_tick(x, sc(t), fmt(t)) for t in ticks)
+    parts.append(f'<g class="axis"><line x1="{num(x)}" x2="{num(x)}" y1="{num(sc.r0)}" y2="{num(sc.r1)}"/>{ticks_svg}</g>')
     return "".join(parts)
 
 

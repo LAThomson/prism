@@ -15,8 +15,8 @@ from __future__ import annotations
 
 from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, ROLES, Linear, cut, esc, figure, hit, hwhisker, label, legend, marker, nice_ticks, num,
-    role_key, text_w, tipped, vwhisker, wrap,
+    FIG_W, LEGEND_ROW, ROLES, Linear, cut, esc, figure, hit, hlines, hwhisker, label, legend, marker, nice_ticks,
+    num, panel, role_key, text_w, tipped, vlines, vwhisker, wrap, x_tick, y_tick,
 )  # fmt: skip
 from _report_stats import RATE_FMT, cell_value
 
@@ -605,21 +605,12 @@ def scatter_svg(points: list[dict], xm: dict, ym: dict, diagonal: bool, title: s
     body = [_title(y_lines, 8, 8, "start", ym["name"], ym.get("desc"))]
 
     # --- plot frame, grid, axes, the optional diagonal
-    body.append(f'<rect class="panel" x="{num(left)}" y="{num(top)}" width="{num(_PLOT)}" height="{num(_PLOT)}"/>')
+    body.append(panel(left, top, _PLOT, _PLOT))
     inner = [t for t in ticks if 0 < t < 100]
-    body.append(
-        '<g class="grid">'
-        + "".join(f'<line x1="{num(sx(t))}" x2="{num(sx(t))}" y1="{num(top + 1)}" y2="{num(bottom - 1)}"/>' for t in inner)
-        + "".join(f'<line x1="{num(left + 1)}" x2="{num(right - 1)}" y1="{num(sy(t))}" y2="{num(sy(t))}"/>' for t in inner)
-        + "</g>"
-    )
-    ax = []
-    for t in ticks:
-        ax.append(f'<line x1="{num(sx(t))}" x2="{num(sx(t))}" y1="{num(bottom)}" y2="{num(bottom + 4)}"/>')
-        ax.append(f'<text x="{num(sx(t))}" y="{num(bottom + 16)}" text-anchor="middle">{num(t)}</text>')
-        ax.append(f'<line x1="{num(left - 4)}" x2="{num(left)}" y1="{num(sy(t))}" y2="{num(sy(t))}"/>')
-        ax.append(f'<text x="{num(left - 7)}" y="{num(sy(t) + 3.5)}" text-anchor="end">{num(t)}</text>')
-    body.append(f'<g class="axis">{"".join(ax)}</g>')
+    body.append(f'<g class="grid">{vlines(sx, inner, top + 1, bottom - 1)}{hlines(sy, inner, left + 1, right - 1)}</g>')
+    # Both axes' ticks in one group, each value's x tick beside its y tick.
+    ax = "".join(x_tick(sx(t), bottom, num(t)) + y_tick(left, sy(t), num(t)) for t in ticks)
+    body.append(f'<g class="axis">{ax}</g>')
     diag = None
     if diagonal:
         diag = ((sx(0), sy(0)), (sx(100), sy(100)))

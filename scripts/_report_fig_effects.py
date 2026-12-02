@@ -21,8 +21,8 @@ from __future__ import annotations
 
 from _report_data import ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, ROLES, Key, Linear, cut, esc, figure, hit, hwhisker, label, legend, marker, nice_ticks, num,
-    role_key, signed, text_w, tick_text, tipped, x_axis,
+    FIG_W, LEGEND_ROW, ROLES, Key, Linear, axlab, band_rect, cut, figure, hit, hwhisker, label, legend, marker,
+    nice_ticks, num, panel, role_key, signed, text_w, tick_text, tipped, value_label, vlines, x_axis, zebra,
 )  # fmt: skip
 from _report_stats import RATE_FMT, MeasureFmt, cell_value, measure_fmt, value_diff
 
@@ -289,17 +289,13 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
     bottom = y + 4
 
     # --- the plot's background, zebra rows, gridlines, noise band and zero line
-    body = [lgd, f'<rect class="panel" x="{num(x0)}" y="{num(top)}" width="{num(x1 - x0)}" height="{num(bottom - top)}"/>']
+    body = [lgd, panel(x0, top, x1 - x0, bottom - top)]
     for n, (what, ri, cy) in enumerate(s for s in slots if s[0] == "row"):
         if n % 2:
-            body.append(f'<rect class="zebra" x="{num(x0 + 1)}" y="{num(cy - _ROW / 2)}" width="{num(x1 - x0 - 2)}" height="{num(_ROW)}"/>')
-    grid = "".join(
-        f'<line x1="{num(sc(t))}" x2="{num(sc(t))}" y1="{num(top + 1)}" y2="{num(bottom - 1)}"/>' for t in ticks if t != 0
-    )
-    body.append(f'<g class="grid">{grid}</g>')
+            body.append(zebra(x0, cy - _ROW / 2, x1 - x0, _ROW))
+    body.append(f'<g class="grid">{vlines(sc, [t for t in ticks if t != 0], top + 1, bottom - 1)}</g>')
     if noise is not None:
-        a, b = sc(-noise), sc(noise)
-        body.append(f'<rect class="band" x="{num(a)}" y="{num(top + 1)}" width="{num(b - a)}" height="{num(bottom - top - 2)}"/>')
+        body.append(band_rect(sc(-noise), sc(noise), top + 1, bottom - top - 2))
     body.append(f'<line class="zero" x1="{num(sc(0))}" x2="{num(sc(0))}" y1="{num(top)}" y2="{num(bottom)}"/>')
 
     # --- headings and rows
@@ -325,14 +321,12 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
         # that would leave it far from its marker (a wide interval) it sits
         # just above the marker instead, so it reads as the marker's.
         vt = dtext(d)
-        vw = text_w(vt, _VAL_SIZE, bold=True)
-        if sc(hi) + 5 + vw <= x1 - 3 and sc(hi) - mx <= _VAL_REACH:
-            parts.append(f'<text class="val" x="{num(sc(hi) + 5)}" y="{num(cy + 4)}">{vt}</text>')
-        elif sc(lo) - 5 - vw >= x0 + 3 and mx - sc(lo) <= _VAL_REACH:
-            parts.append(f'<text class="val" x="{num(sc(lo) - 5)}" y="{num(cy + 4)}" text-anchor="end">{vt}</text>')
-        else:
+        val = value_label(vt, sc(lo), sc(hi), cy + 4, x0 + 3, x1 - 3, size=_VAL_SIZE, mark_x=mx, reach=_VAL_REACH)
+        if val is None:
+            vw = text_w(vt, _VAL_SIZE, bold=True)
             vx = min(max(mx, x0 + 3 + vw / 2), x1 - 3 - vw / 2)  # kept inside the plot at its edges
-            parts.append(f'<text class="val" x="{num(vx)}" y="{num(cy - 7)}" text-anchor="middle">{vt}</text>')
+            val = f'<text class="val" x="{num(vx)}" y="{num(cy - 7)}" text-anchor="middle">{vt}</text>'
+        parts.append(val)
         pair = f"{cell_value(r['edit'], fmt).label} vs {cell_value(r['base'], fmt).label}"
         unit = " ".join(t for t in (vt, fmt.unit_text()) if t)
         tip = f"{r['name']} vs {r['vs']}: {pair}; {unit} (95% interval {dtext(lo)} to {dtext(hi)})"
@@ -347,6 +341,6 @@ def effects_svg(groups: list[dict], noise: float | None, measure: str, title: st
     words = "percentage points" if fmt.is_rate else fmt.unit
     head, unit = "Change in ", ((", " if name.endswith(")") else " (") + words + ("" if name.endswith(")") else ")")) if words else ""
     title_text = head + cut(name, x1 - x0 - text_w(head + unit, 11.5), 11.5) + unit
-    axis_svg = f'<text class="axlab" x="{num((x0 + x1) / 2)}" y="{num(bottom + 34)}" text-anchor="middle">{esc(title_text)}</text>'
+    axis_svg = axlab(title_text, (x0 + x1) / 2, bottom + 34)
     body.append(tipped(measure, axis_svg, "name") if title_text != head + name + unit else axis_svg)
     return figure("effects", bottom + 44, title, spoken, "".join(body))

@@ -15,8 +15,8 @@ from __future__ import annotations
 
 from _report_data import Rate, ReportDataError
 from _report_figkit import (
-    FIG_W, LEGEND_ROW, Key, Linear, cut, esc, figure, hit, hwhisker, label, legend, num, role_key, signed, text_w,
-    tipped, wrap,
+    FIG_W, LEGEND_ROW, Key, Linear, axlab, cut, figure, hit, hwhisker, label, legend, num, panel, role_key, signed,
+    text_w, tipped, vlines, wrap, x_axis, zebra,
 )  # fmt: skip
 from _report_stats import RATE_FMT, cell_value, value_diff
 
@@ -211,13 +211,9 @@ def split_svg(rows: list[dict], measure: dict, feature: dict, title: str) -> str
         )
 
     # --- the plot: background, zebra rows, faint quarter gridlines
-    body.append(f'<rect class="panel" x="{num(x0)}" y="{num(top)}" width="{num(plot_r - x0)}" height="{num(bottom - top)}"/>')
-    for i in range(1, len(rows), 2):
-        body.append(
-            f'<rect class="zebra" x="{num(x0 + 1)}" y="{num(top + _ROW * i)}" width="{num(plot_r - x0 - 2)}" height="{num(_ROW)}"/>'
-        )
-    grid = "".join(f'<line x1="{num(sc(p))}" x2="{num(sc(p))}" y1="{num(top + 1)}" y2="{num(bottom - 1)}"/>' for p in (25, 50, 75))
-    body.append(f'<g class="grid">{grid}</g>')
+    body.append(panel(x0, top, plot_r - x0, bottom - top))
+    body += [zebra(x0, top + _ROW * i, plot_r - x0, _ROW) for i in range(1, len(rows), 2)]
+    body.append(f'<g class="grid">{vlines(sc, [25, 50, 75], top + 1, bottom - 1)}</g>')
 
     # --- rows: name, connector, the two groups (interval, dot, tip), table cells
     spoken, few = [], False
@@ -270,18 +266,11 @@ def split_svg(rows: list[dict], measure: dict, feature: dict, title: str) -> str
             body.append(tipped(g["tip"], cell_hit + cell))
 
     # --- axis: ticks under the plot, the title, and a note on faded groups
-    ticks = []
-    for p in (0, 25, 50, 75, 100):
-        ticks.append(f'<line x1="{num(sc(p))}" x2="{num(sc(p))}" y1="{num(bottom)}" y2="{num(bottom + 4)}"/>')
-        ticks.append(f'<text x="{num(sc(p))}" y="{num(bottom + 16)}" text-anchor="middle">{p}</text>')
-    body.append(f'<g class="axis">{"".join(ticks)}</g>')
+    body.append(x_axis(sc, bottom, [0, 25, 50, 75, 100], line=False))
     # Wrapped to the room either side of its centre, so a long title never runs off the canvas.
     centre = (x0 + plot_r) / 2
     ax_lines = wrap(f"{measure['name']} (% of episodes in each group)", 2 * min(centre - 4, FIG_W - 4 - centre), 11.5, lines=2)
-    ax_text = "".join(
-        f'<text class="axlab" x="{num((x0 + plot_r) / 2)}" y="{num(bottom + 34 + 14 * j)}" text-anchor="middle">{esc(t)}</text>'
-        for j, t in enumerate(ax_lines)
-    )
+    ax_text = "".join(axlab(t, (x0 + plot_r) / 2, bottom + 34 + 14 * j) for j, t in enumerate(ax_lines))
     if measure.get("desc"):
         w = max(text_w(t, 11.5) for t in ax_lines)
         ax_text = tipped(measure["desc"], hit((x0 + plot_r) / 2 - w / 2 - 2, bottom + 23, w + 4, 14 * len(ax_lines) + 2) + ax_text, "name")

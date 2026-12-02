@@ -15,7 +15,7 @@ import html
 
 from _report_data import Mean, Rate, ReportDataError
 # The legend wording lives in the kit, shared with every figure kind.
-from _report_figkit import LEGEND_TIPS, RC_LEGEND, few_ticks, pct
+from _report_figkit import LEGEND_TIPS, RC_LEGEND, axlab, band_rect, few_ticks, hwhisker, pct, x_tick
 from _report_stats import RATE_FMT, interval_text, size_text
 
 
@@ -869,15 +869,14 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
             lo, hi = x(fmt.clip(c["pct"] - noise)), x(fmt.clip(c["pct"] + noise))
             ci = rows.index(c)
             y_top, y_bot = (top, bottom) if len(controls) == 1 else (ys[ci], ys[ci] + _BC_ROW)
-            bands.append(f'<rect class="band" x="{_n(lo)}" y="{_n(y_top)}" width="{_n(hi - lo)}" height="{_n(y_bot - y_top)}"/>')
+            bands.append(band_rect(lo, hi, y_top, y_bot - y_top))
 
     groups, spoken = [], []
     for r, ry in zip(rows, ys):
         by, cy = ry + (_BC_ROW - _BC_BAR) / 2, ry + _BC_ROW / 2
         bar = _bc_bar(r["kind"], x0, x(r["pct"]) - x0, by)
         lo, hi = x(r["lo"]), x(r["hi"])
-        d = f"M{_n(lo)} {_n(cy)}H{_n(hi)}M{_n(lo)} {_n(cy - 4)}V{_n(cy + 4)}M{_n(hi)} {_n(cy - 4)}V{_n(cy + 4)}"
-        whisker = f'<g class="iv"><path class="halo" d="{d}"/><path class="wh" d="{d}"/></g>'
+        whisker = hwhisker(lo, hi, cy)
         vx = max(x(r["pct"]), hi) + 7
         value = f'<text class="val" x="{_n(vx)}" y="{_n(cy + 4)}">{show(r["pct"])}</text>'
         shown = _rc_short(r["name"])
@@ -891,19 +890,15 @@ def bar_chart_svg(rows: list[dict], noise: float | None, title: str, axis_label:
         spoken.append(f'{r["name"]}: {show(r["pct"])} ({counts})')
 
     # --- value axis: the baseline, ticks (every 20 points for a rate), the label
-    ticks = "".join(
-        f'<line x1="{_n(x(p))}" x2="{_n(x(p))}" y1="{_n(bottom)}" y2="{_n(bottom + 4)}"/>'
-        f'<text x="{_n(x(p))}" y="{_n(bottom + 17)}" text-anchor="middle">{p if fmt.is_rate else fmt.tick(p)}</text>'
-        for p in xticks_at
-    )
+    ticks = "".join(x_tick(x(p), bottom, str(p) if fmt.is_rate else fmt.tick(p), drop=17) for p in xticks_at)
     axis = (
         f'<g class="axis"><line x1="{_n(x0)}" x2="{_n(x0)}" y1="{_n(top)}" y2="{_n(bottom)}"/>'
         f'<line x1="{_n(x0)}" x2="{_n(x1)}" y1="{_n(bottom)}" y2="{_n(bottom)}"/>{ticks}</g>'
     )
-    axlab = f'<text class="axlab" x="{_n((x0 + x1) / 2)}" y="{_n(bottom + 36)}" text-anchor="middle">{html.escape(axis_label)}</text>'
+    axis_title = axlab(axis_label, (x0 + x1) / 2, bottom + 36)
 
     return (
         f'<svg class="bc" viewBox="0 0 {_n(_BC_FIG_W)} {_n(bottom + 46)}" role="img" aria-label="{html.escape(title, quote=True)}">'
         f'<desc>{html.escape("; ".join(spoken))}</desc><g class="legend">{"".join(legend)}</g>'
-        + "".join(bands) + "".join(groups) + axis + axlab + "</svg>"
+        + "".join(bands) + "".join(groups) + axis + axis_title + "</svg>"
     )
