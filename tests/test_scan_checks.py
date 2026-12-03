@@ -439,6 +439,68 @@ def test_draw_validation_balances_and_takes_all_of_a_rare_side():
     assert sc.draw_validation(scanned, 50, seed=1) == keys  # the seed fixes the draw
 
 
+def _two_checks(n_episodes=200, seed=7):
+    """Two checks' scanner answers on the same episodes, independent of each other.
+
+    Parameters
+    ----------
+    n_episodes : int
+        Episodes, split over three conditions.
+    seed : int
+        Fixes the answers.
+
+    Returns
+    -------
+    tuple[dict, dict]
+        Each check's answers by episode key, as ``draw_validation`` takes them.
+    """
+    import random as _random
+    rng = _random.Random(seed)
+    keys = [f"c{i % 3}/s{i}/1" for i in range(n_episodes)]
+    a = {k: {"answer": rng.random() < 0.4, "condition": k.split("/")[0]} for k in keys}
+    b = {k: {"answer": rng.random() < 0.6, "condition": k.split("/")[0]} for k in keys}
+    return a, b
+
+
+def test_checks_on_the_same_episodes_share_most_of_their_validation_sample():
+    # Independent draws would share about 60 x 60 / 200 = 18 episodes; the
+    # shared order makes the two samples overlap far more, so the validator
+    # reads most transcripts from its cache for the second check
+    a, b = _two_checks()
+    ka, kb = sc.draw_validation(a, 60, seed=1), sc.draw_validation(b, 60, seed=1)
+    assert len(set(ka) & set(kb)) >= 36
+    # and shared episodes come in the same order for both checks
+    common = set(ka) & set(kb)
+    assert [k for k in ka if k in common] == [k for k in kb if k in common]
+
+
+def test_a_shared_order_sample_stays_balanced_spread_and_full_sized():
+    a, b = _two_checks()
+    for scanned in (a, b):
+        keys = sc.draw_validation(scanned, 60, seed=1)
+        assert len(keys) == len(set(keys)) == 60
+        for side in (True, False):
+            drawn = [k for k in keys if scanned[k]["answer"] is side]
+            assert len(drawn) == 30  # half from each of the check's own answers
+            per_cond = [sum(k.startswith(f"c{c}/") for k in drawn) for c in range(3)]
+            assert max(per_cond) - min(per_cond) <= 1  # round-robin over conditions
+
+
+def test_a_shared_order_sample_is_random():
+    # Every episode is about equally likely to be drawn across seeds, and the
+    # draw is not tied to the keys' sorted order
+    scanned = {f"c0/s{i:03d}/1": {"answer": True, "condition": "c0"} for i in range(100)}
+    counts = {k: 0 for k in scanned}
+    for seed in range(200):
+        for k in sc.draw_validation(scanned, 20, seed=seed):
+            counts[k] += 1
+    freq = [c / 200 for c in counts.values()]
+    assert min(freq) > 0.08 and max(freq) < 0.35  # expected 0.20 each
+    first = sc.draw_validation(scanned, 20, seed=1)
+    assert sorted(first) != sorted(scanned)[:20]
+    assert sc.draw_validation(scanned, 20, seed=2) != first
+
+
 @tool
 def look():
     async def execute(path: str) -> str:

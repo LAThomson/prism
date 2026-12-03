@@ -684,7 +684,7 @@ class AnyWindow:
         Returns
         -------
         None
-            ``draw_validation`` then shuffles each condition's episodes plainly.
+            ``draw_validation`` then orders each condition's episodes plainly, in the shared drawing order.
         """
         return None
 
@@ -1060,6 +1060,32 @@ def mean_interval(values: list[float], seed: int = 0) -> tuple[float | None, flo
 # --- The validation sample -------------------------------------------------------------
 
 
+def draw_priority(seed: int, unit: str) -> int:
+    """A unit's place in the shared drawing order: a hash of the seed and the unit.
+
+    Every check in a check file draws its validation sample in this one
+    order, so checks validated on the same episodes mostly pick the same
+    ones, and the validator reads each such transcript from its prompt cache
+    after the first check (about a sixth of the battery's validator spend).
+    The hash is unrelated to any answer, so each check's sample is still a
+    uniformly random draw within its own balanced strata.
+
+    Parameters
+    ----------
+    seed : int
+        The check file's validation seed.
+    unit : str
+        An episode key or turn unit id.
+
+    Returns
+    -------
+    int
+        Lower draws first, e.g. ``draw_priority(1, "condition_B/s3/1")``.
+    """
+    digest = hashlib.sha256(f"{seed}\0{unit}".encode()).hexdigest()
+    return int(digest[:16], 16)
+
+
 def draw_validation(
     scanned: dict[str, dict[str, Any]], n: int, seed: int, spread_by: Callable[[str], str] | None = None
 ) -> list[str]:
@@ -1068,8 +1094,11 @@ def draw_validation(
     Half the sample comes from each scanner answer where both have enough;
     when one side is short, all of it is taken and the other fills the rest
     (the contract's over-sampling of a rare positive). Within each side,
-    units are dealt round-robin from shuffled per-condition lists, so no
-    condition dominates. Units whose scan failed are not drawn.
+    units are dealt round-robin from per-condition lists in the shared
+    drawing order (``draw_priority``), so no condition dominates and checks
+    on the same episodes overlap. Units whose scan failed are not drawn. The
+    sample comes back in drawing order, so the validator reaches shared
+    episodes in the same order for every check and finds them cached.
 
     Parameters
     ----------
@@ -1089,22 +1118,25 @@ def draw_validation(
     list[str]
         Units, e.g. ``["condition_B/s3/1", "condition_C/s9/2", ...]``.
     """
-    rng = random.Random(seed)
     sides: dict[bool, dict[str, list[str]]] = {True: defaultdict(list), False: defaultdict(list)}
     for key in sorted(scanned):
         r = scanned[key]
         if r["answer"] is not None:
             sides[r["answer"]][r["condition"]].append(key)
 
+    def prio(u: str) -> int:
+        """The unit's shared drawing priority under this seed."""
+        return draw_priority(seed, u)
+
     def shuffled(units_: list[str]) -> list[str]:
         """One condition's units in drawing order: the last is drawn first."""
         if spread_by is None:
-            return rng.sample(units_, len(units_))
+            return sorted(units_, key=prio, reverse=True)
         groups: dict[str, list[str]] = defaultdict(list)
         for u in units_:
             groups[spread_by(u)].append(u)
-        lists = [rng.sample(v, len(v)) for _, v in sorted(groups.items())]
-        rng.shuffle(lists)
+        # Episodes in the shared order, each episode's turns in it too
+        lists = [sorted(v, key=prio, reverse=True) for _, v in sorted(groups.items(), key=lambda kv: prio(kv[0]))]
         order: list[str] = []
         while any(lists):
             order += [lst.pop() for lst in lists if lst]
@@ -1123,7 +1155,11 @@ def draw_validation(
     n_no = sum(len(v) for v in sides[False].values())
     take_yes = min(n_yes, max(n // 2, n - n_no))
     take_no = min(n_no, n - take_yes)
-    return deal(sides[True], take_yes) + deal(sides[False], take_no)
+    drawn = deal(sides[True], take_yes) + deal(sides[False], take_no)
+    # Validate in the shared order (episode first, for turns), so a transcript
+    # another check validated minutes earlier is still in the validator's cache
+    episode = spread_by or (lambda u: u)
+    return sorted(drawn, key=lambda u: (prio(episode(u)), prio(u)))
 
 
 # --- Running ----------------------------------------------------------------------------

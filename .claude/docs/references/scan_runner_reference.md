@@ -109,6 +109,7 @@ For a window, a view renders the episode as if it held only that window's messag
 ## Validation
 
 - The sample is drawn per check: half from each scanner answer where both have enough; when one side is short, all of it is taken and the other fills the rest (over-sampling a rare positive). Within each side, units are dealt round-robin across conditions. Units whose scan failed are not drawn.
+- **Every check in a check file draws in one shared random order** (a hash of the validation seed and the unit). Each check's sample is still random within its own balanced strata and full-sized, but checks on the same episodes mostly pick the same ones. Two unrelated checks on 200 episodes share about 50 of their 60. The validator then reads those transcripts from its prompt cache after the first check. Keep related checks in one check file, with one seed, to get this.
 - The validator reads exactly the text the scanner read. The summary pairs its answers with the scanner's on the sample and reports kappa, precision and recall (these two with Wilson intervals), F1, whether the check passes, and the disagreements (`show` them).
 - The sample is drawn once and kept, and redrawn only when the scanner's fingerprint, the check's windows or its `aggregate` change.
 - Hand `labels` replace the validator for their check; the labelled episodes are the validation set.
