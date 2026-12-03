@@ -15,9 +15,11 @@ channels than the directory, and every one of them has to be clean:
    ``cond:<condition>``;
 4. **metadata** — ``eval.metadata``, where the runner writes ``condition=``;
 5. **task_args** — every ``-T`` value. A ``-T``-driven variant exposes its
-   manipulation here and nothing short of rewriting the log can scrub it, so
-   this channel **warns and never blocks**: sometimes the ``-T`` value *is* the
-   whole difference between conditions, and that leak is accepted and recorded.
+   manipulation here. ``assign_labels.py`` points the Analyst at masked log
+   copies (``mask_logs.py``) in which every differing value is replaced, so a
+   warning here means the copies weren't made. This channel **warns and never
+   blocks**: sometimes the ``-T`` value *is* the whole difference between
+   conditions, and if it can't be masked that leak is accepted and recorded.
 
 What this is for: not an airtight firewall — an Analyst that went digging
 through the logs could always eventually tell the conditions apart — but making

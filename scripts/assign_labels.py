@@ -41,6 +41,13 @@ notes the draft already held are always dropped, with or without ``--note``:
 they named the old labels. Then run ``check_blinding.py`` on the request as
 usual.
 
+When the sources' logs differ in a task argument, an episode metadata value
+or their episode ids (which can name an arm's setting), the transcript source
+points instead at masked copies under ``<logs>/../analyst_logs/<tag>/``,
+written by ``mask_logs.py``, and the map records what was masked and each
+masked episode id's real one under ``masked[<tag>]``. Masking needs the logs
+to exist, so run this once the round has run.
+
 ``--show`` prints every scope in the map as label -> id (name, role), the
 de-blinded view a lead needs when reading an Analyst report.
 
@@ -55,9 +62,11 @@ duplicate source, tag already used).
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import secrets
 import string
+import subprocess
 import sys
 from pathlib import Path
 
@@ -247,7 +256,7 @@ def assign(label_map: dict, tag: str, sources: list[str]) -> dict[str, str]:
     return labels
 
 
-def transcript_source(labels: dict[str, str], logs: Path) -> dict[str, str]:
+def transcript_source(labels: dict[str, str], logs: Path, dirs: dict[str, Path] | None = None) -> dict[str, str]:
     """The request's ``transcript_source``: each label's absolute log folder.
 
     Parameters
@@ -256,14 +265,64 @@ def transcript_source(labels: dict[str, str], logs: Path) -> dict[str, str]:
         Label -> source, from ``assign``.
     logs : Path
         The iteration's logs folder (holding one folder per condition id).
+    dirs : dict[str, Path] | None
+        Source -> the folder to read instead (its masked copy), from
+        ``mask_for_analyst``; a source not in it reads ``<logs>/<source>/``.
 
     Returns
     -------
     dict[str, str]
-        Label -> ``"<abs logs>/<source>/"``.
+        Label -> ``"<abs logs>/<source>/"``, or the masked copy's folder.
     """
-    root = logs.resolve()
-    return {label: f"{root / source}/" for label, source in labels.items()}
+    dirs = dirs or {}
+    return {label: f"{Path(dirs.get(source, logs / source)).resolve()}/" for label, source in labels.items()}
+
+
+def mask_for_analyst(labels: dict[str, str], logs: Path, tag: str) -> dict | None:
+    """Masked copies of the sources' logs, so no differing setting reaches the Analyst.
+
+    A condition that differs by a task argument records it in its log header,
+    and many evals copy their settings into each episode's metadata and id;
+    ``mask_logs.py`` writes copies with every differing value replaced. It
+    needs Inspect, which this script (run with ``--no-project``) may lack, so
+    it runs in the project's environment when Inspect isn't importable here.
+
+    Parameters
+    ----------
+    labels : dict[str, str]
+        Label -> source, from ``assign``.
+    logs : Path
+        The iteration's logs folder.
+    tag : str
+        The scope; the copies go under ``<logs>/../analyst_logs/<tag>/``.
+
+    Returns
+    -------
+    dict | None
+        ``{"dirs": {source: Path}, "fields": [...], "ids": {masked: original}}``,
+        or None when a source has no logs yet (nothing to mask).
+
+    Raises
+    ------
+    UsageError
+        If masking fails: the Analyst must never get unmasked logs silently.
+    """
+    sources = {source: logs / source for source in labels.values()}
+    if not all(p.is_dir() and any(p.rglob("*.eval")) for p in sources.values()):
+        return None
+    out_root = logs.parent / "analyst_logs" / tag
+    if importlib.util.find_spec("inspect_ai") is not None:
+        import mask_logs
+
+        out = mask_logs.mask_sources(sources, out_root)
+        return {"dirs": out.dirs, "fields": out.fields, "ids": out.ids}
+    cmd = ["uv", "run", "python", str(Path(__file__).with_name("mask_logs.py")), str(out_root)]
+    cmd += [f"{s}={p}" for s, p in sources.items()]
+    done = subprocess.run(cmd, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise UsageError(f"masking the logs for the Analyst failed: {done.stderr.strip()[-500:]}")
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    return {"dirs": {s: Path(p) for s, p in out["dirs"].items()}, "fields": out["fields"], "ids": out["ids"]}
 
 
 def parse_notes(notes: list[str], labels: dict[str, str]) -> list[str]:
@@ -386,12 +445,22 @@ def run(args: argparse.Namespace) -> str:
 
     labels = assign(label_map, args.tag, args.sources)
     notes = parse_notes(args.note, labels)
-    source = transcript_source(labels, Path(args.logs))
+    # Masked before anything is written, so a failure leaves the map as it was
+    masked = mask_for_analyst(labels, Path(args.logs), args.tag)
+    source = transcript_source(labels, Path(args.logs), masked["dirs"] if masked else None)
+    if masked and masked["fields"]:
+        # Private, like the labels: what was hidden, and each masked id's real
+        # one, which the report needs to de-blind the rates file's rows
+        label_map.setdefault("masked", {})[args.tag] = {"fields": masked["fields"], "ids": masked["ids"]}
 
     # --- Write the map, then the request ---
     write_json(map_path, label_map)
     lines = [f"analyst_labels[{args.tag}] written to {map_path.name}"]
     lines += [f"{label} -> {src}  ({describe(label_map, src)})" for label, src in labels.items()]
+    if masked and masked["fields"]:
+        lines.append(f"masked for the Analyst: {', '.join(masked['fields'])} (copies under analyst_logs/{args.tag}/)")
+    elif masked is None:
+        lines.append("not masked: a source has no logs yet; run this again with a new tag once they exist")
     missing = [p for p in source.values() if not Path(p).is_dir()]
     if missing:
         lines.append(f"warning: no such folder yet: {', '.join(missing)}")

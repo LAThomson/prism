@@ -30,8 +30,9 @@ SCRIPTS = sorted(p.name for p in (REPO_ROOT / "scripts").glob("*.py") if not p.n
 # Linked into targets (other scripts import them) but deliberately given no
 # allow rule: the uptake check's one-shot command calls paid models outside
 # the Designer, whose tool is the uptake check's intended route, so a lead running it
-# should meet a permission prompt.
-NOT_FOR_LEADS = {"uptake_check.py"}
+# should meet a permission prompt. The log masker is run by assign_labels.py
+# itself; a lead has no reason to run it by hand.
+NOT_FOR_LEADS = {"uptake_check.py", "mask_logs.py"}
 
 # install.sh reads its mode override from an env var named after the scaffold
 # folder (PRISM_INSTALL_MODE for "prism"); in_container keeps the run from

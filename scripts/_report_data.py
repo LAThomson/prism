@@ -548,7 +548,39 @@ def _load_conditions(inv: Path, folders: list[Path]) -> tuple[dict[str, Conditio
     return conditions, scopes
 
 
-def _load_rates(files: list[Path], scopes: dict[str, dict[str, str]]):
+def _masked_ids(inv: Path) -> dict[str, dict[str, object]]:
+    """Each scope's masked episode ids and the real id behind each, from the label maps.
+
+    ``scripts/assign_labels.py`` gives the Analyst masked copies of the logs
+    when the conditions' episode ids differ (they can name an arm's setting),
+    and records under ``masked[<scope>]["ids"]`` each masked id's real one.
+
+    Parameters
+    ----------
+    inv : Path
+        Investigation folder.
+
+    Returns
+    -------
+    dict
+        Scope -> {masked id: real id}, e.g.
+        ``{"iter_01_analyst_1": {"e_3f9a0c1d2e": "blackmail_none_1"}}``;
+        empty when no scope was masked. Unreadable maps are skipped here:
+        ``_load_conditions`` already refuses them.
+    """
+    out: dict[str, dict[str, object]] = {}
+    for path in map_paths(inv):
+        try:
+            data = read_map(path)
+        except LabelMapError:
+            continue
+        for scope, record in (data.get("masked") or {}).items():
+            if isinstance(record, dict) and record.get("ids"):
+                out.setdefault(scope, {}).update(record["ids"])
+    return out
+
+
+def _load_rates(files: list[Path], scopes: dict[str, dict[str, str]], unmask: dict[str, dict[str, object]] | None = None):
     """Read rates files and de-blind them with their scope's label map.
 
     Parameters
@@ -557,6 +589,9 @@ def _load_rates(files: list[Path], scopes: dict[str, dict[str, str]]):
         ``rates_<scope>.json`` files.
     scopes : dict
         Scope name -> {opaque label: real cid}.
+    unmask : dict | None
+        Scope name -> {masked episode id: real id}, from :func:`_masked_ids`;
+        a row whose id is masked gets its real id back.
 
     Returns
     -------
@@ -595,7 +630,14 @@ def _load_rates(files: list[Path], scopes: dict[str, dict[str, str]]):
                 return cell_id(f"{labels[head]}|{model}")
             raise ReportDataError(f"{path.name}: label '{label}' is not in scope '{scope}'")
 
-        acc.add(path, _read_json(path), cid_of)
+        data = _read_json(path)
+        back = (unmask or {}).get(scope) or {}
+        if back:
+            for rows in (data.get("samples") or {}).values():
+                for row in rows if isinstance(rows, list) else []:
+                    if isinstance(row, dict) and str(row.get("id")) in back:
+                        row["id"] = back[str(row["id"])]
+        acc.add(path, data, cid_of)
     return acc
 
 
@@ -900,7 +942,7 @@ def load_run(inv: Path, spend_json: dict | None = None, overlay: Path | None = N
     conditions, scopes = _load_conditions(inv, folders)
 
     # --- records
-    acc = _load_rates(_record_files(inv, overlay, "rates_*.json", True), scopes)
+    acc = _load_rates(_record_files(inv, overlay, "rates_*.json", True), scopes, _masked_ids(inv))
     acc = _load_scores(_record_files(inv, overlay, "SCORES*.json", False), acc, conditions)
     rates, measure_text, samples, measure_info = acc.rates, acc.text, acc.samples, acc.info
     verdicts, summaries = _load_verdicts(_record_files(inv, overlay, "CONDITION_VERDICTS*.json", False), conditions)

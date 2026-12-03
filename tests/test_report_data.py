@@ -39,6 +39,28 @@ def test_conditions_rounds_and_logs(tmp_path):
     assert set(run.samples) == {"c_aaaa", "c_bbbb", "c_cccc"}
 
 
+def test_masked_episode_ids_are_deblinded_from_the_label_map(tmp_path):
+    # The Analyst read masked log copies, so its rates rows carry masked ids;
+    # the label map records each one's real id, and the run loads the real ones
+    inv = make_investigation(tmp_path)
+    rates = inv / "iterations" / "01_round1" / "artefacts" / "analyst" / "rates_iter_01_analyst.json"
+    data = json.loads(rates.read_text())
+    real = sorted({str(r["id"]) for rows in data["samples"].values() for r in rows})
+    back = {f"e_{i:010x}": sid for i, sid in enumerate(real)}
+    to_masked = {sid: m for m, sid in back.items()}
+    for rows in data["samples"].values():
+        for r in rows:
+            r["id"] = to_masked[str(r["id"])]
+    rates.write_text(json.dumps(data))
+    label_map = inv / "CONDITION_LABEL_MAP_iter1.json"
+    m = json.loads(label_map.read_text())
+    m["masked"] = {"iter_01_analyst": {"fields": ["sample_ids"], "ids": back}}
+    label_map.write_text(json.dumps(m))
+
+    run = load_run(inv)
+    assert sorted({str(r["id"]) for r in run.samples["c_cccc"]}) == real
+
+
 def test_rate_pct_and_wilson():
     r = Rate(2, 38)
     assert r.pct == 5.3

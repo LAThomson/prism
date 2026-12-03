@@ -29,6 +29,7 @@ LINKED_FILES=(
     "scripts/check_keys.py"
     "scripts/new_ids.py"
     "scripts/assign_labels.py"
+    "scripts/mask_logs.py"
     "scripts/pilot_verdict.py"
     "scripts/headroom.py"
     "scripts/noise_band.py"
