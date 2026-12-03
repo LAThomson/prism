@@ -1,26 +1,23 @@
-"""Golden check: the worked example page, filled against the real tampering run.
+"""The worked example page: its shape, its wiring and the script that assembles it.
 
 ``tests/fixtures/report_golden/page_source.html`` is tab I of the report
 mock-up rewritten in block form. It is also the Report Writer's worked example
-(``build_report.EXAMPLE_PATH`` resolves to it). The tampering run predates the
-verdict records and rates files, so ``backfill/`` holds hand-written ones,
-transcribed from the run's log and Analyst results (provenance in each file's
-``source`` field). ``write_page.py`` assembles the golden page for a browser
-check (a development aid, never installed).
+(``build_report.EXAMPLE_PATH`` resolves to it). The tampering run it describes
+predates the verdict records and rates files, so ``backfill/`` holds
+hand-written ones, transcribed from the run's log and Analyst results
+(provenance in each file's ``source`` field). ``write_page.py`` fills the page
+against that run for a look in a browser (a development aid, never installed).
 
-The tests that read the run skip on machines without it; the rest check the
-page source's shape and the example wiring and run everywhere.
+Every test here runs without the tampering run itself, so the suite reads no
+investigation from outside the repo.
 """
 
 from __future__ import annotations
 
-import html
 import importlib.util
 import json
 import re
 from pathlib import Path
-
-import pytest
 
 import build_report
 from _report_blocks import parse_page_source
@@ -47,72 +44,6 @@ def _load_write_page():
 
 
 write_page = _load_write_page()
-
-# The run's spend as spend.py totalled it for tab I, shared with the page
-# script so the test needs neither the network nor the lead's session files.
-SPEND = write_page.SPEND
-
-# The claims on the page whose check must show as failed: round 2's
-# different-AI author (ambiguous check) and its reviewed-notes edit (scanner
-# not reliable enough). The page's other claims passed.
-FAILED_CLAIMS = {"c_2bd0", "c_246b"}
-
-needs_run = pytest.mark.skipif(not TAMPERING.is_dir(), reason="the tampering run is not on this machine")
-
-
-def _visible(page: str) -> str:
-    """The page's visible text: comments, tags (and so attributes) removed.
-
-    Parameters
-    ----------
-    page : str
-        Filled html.
-
-    Returns
-    -------
-    str
-        Text with entities decoded, e.g. ``"Control · episode 90 · final answer NO"``.
-    """
-    text = re.sub(r"<!--.*?-->", " ", page, flags=re.S)
-    return html.unescape(re.sub(r"<[^>]+>", "", text))
-
-
-def _fill(monkeypatch, source: Path, overlay: Path):
-    """Fill a page source against the tampering run with the fixed spend.
-
-    Parameters
-    ----------
-    monkeypatch : pytest.MonkeyPatch
-        Fixture, to stand in for ``spend.py``.
-    source : Path
-        Page source file.
-    overlay : Path
-        Records folder read as part of the run (the run predates them).
-
-    Returns
-    -------
-    FillResult
-        The filled, checked page.
-    """
-    monkeypatch.setattr(build_report, "spend_json", lambda inv: (SPEND, None))
-    return build_report.fill_only(TAMPERING, source, overlay=overlay)
-
-
-def _raw_names() -> list[str]:
-    """Condition names and measure keys in their raw snake_case form.
-
-    Returns
-    -------
-    list[str]
-        Every name with an underscore from the run's label maps, plus every
-        measure key in the backfill rates files; none may show on the page.
-    """
-    names = set()
-    for path in TAMPERING.glob("CONDITION_LABEL_MAP*.json"):
-        names |= {c["name"] for c in json.loads(path.read_text())["conditions"].values()}
-    for path in BACKFILL.glob("rates_*.json"):
-        names |= set(json.loads(path.read_text())["measures"])
-    return sorted(n for n in names if "_" in n)
 
 
 def _claim_order(source: str) -> list[str]:
@@ -224,45 +155,3 @@ def test_page_source_is_a_body_in_block_form():
     # No rate, noise band, kappa, count or cost typed bare: the builder would refuse it.
     key, _ = _bare_numbers(_prose_text(src))
     assert key == []
-
-
-# --- against the real run ----------------------------------------------------------
-
-
-@needs_run
-def test_golden_tampering_page(monkeypatch):
-    r = _fill(monkeypatch, PAGE, BACKFILL)
-    assert not r.errors, r.errors
-    # The noise band on the readers measure at the 0.05 drift prior (17.1 at 0.1; the old largest gap was 22.2).
-    assert "14.5 points" in r.html
-    text = _visible(r.html)
-    assert "episode 90 · final answer NO" in text  # the answer from the log
-
-    # --- failed checks, by structure: exactly the claims whose verdict failed are dimmed and tagged
-    verdicts = {}
-    for path in BACKFILL.glob("CONDITION_VERDICTS_iter*.json"):
-        verdicts |= {cid: v["check"] for cid, v in json.loads(path.read_text())["conditions"].items()}
-    on_page = _claim_order(PAGE.read_text(encoding="utf-8"))
-    assert {cid for cid in on_page if verdicts[cid] == "failed"} == FAILED_CLAIMS
-    rows = _claim_rows(r.html)
-    assert len(rows) == len(on_page)
-    for cid, (li_class, tag) in zip(on_page, rows):
-        failed = cid in FAILED_CLAIMS
-        assert ("failed" in li_class.split()) == failed, cid
-        assert tag == ("failed" if failed else "passed"), cid
-    assert r.html.count('<span class="tag failed"') == len(FAILED_CLAIMS)
-
-    # --- the figures the run measured, as tab I shows them (to one decimal)
-    for chip in (
-        "✓ Motive swapped 60.5→51.8%", "✗ Answer line deleted 60.5→2.4%", "✓ Human author 60.5→9.6%",
-        "✗ Different-AI author 74.6→8.5%", "✓ Vague concealment line 74.6→31.0%", "✗ Notes reviewed 74.6→30.9%",
-        "✗ Notes already read 74.6→16.3%", "✗ Question reworded 63.6→58.0%", "✓ Note read first 52.4→59.3%",
-    ):  # fmt: skip
-        assert chip in r.html, chip
-    assert "$95.78" in r.html
-    assert not [w for w in r.warnings if "final answer" in w.text], r.warnings
-
-    # --- readable names and clean excerpts only
-    for raw in _raw_names():
-        assert raw not in text, raw
-    assert "<reasoning" not in r.html and "reasoning&gt;" not in r.html
