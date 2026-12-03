@@ -27,6 +27,7 @@ uv run --with "inspect-scout>=0.4.0" --with "starlette>=0.47" --with anthropic -
     python subagents/transcript_analyst/scan_checks.py run <checks.json> --out <dir> [--only K1,K2] [--limit N]
 ... scan_checks.py show <checks.json> <key> [--check K1] [--out <dir>]
 ... scan_checks.py summary <checks.json> --out <dir>
+... scan_checks.py forecast <checks.json> --out <dir> [--only K1,K2]
 ... scan_checks.py freeze <checks.json> K3 [K4 ...] --out-dir <dir>
 ```
 
@@ -34,6 +35,7 @@ uv run --with "inspect-scout>=0.4.0" --with "starlette>=0.47" --with anthropic -
 - Start with `run ... --limit 5` (five episodes per condition; a trial run never validates) to see that each question reads as you meant, then run in full.
 - `show` prints exactly the text a check's models read for one episode, window by window (turn by turn, ending with the episode's share, for a share check), with both models' answers and their reasons when `--out` is given: use it to hand-read disagreements. Give it a unit id (`<key>@<first>-<last>`) to print one window or turn alone.
 - `summary` reprints the summary without calling any model.
+- `forecast` prints what a full `run` would still send, without calling any model: per check and role (scanner, validator), the model, the calls, about how many tokens in and out, and the dollars, then a total. It skips units already answered exactly as `run` does, and follows `run`'s validation sampling; before the scan, when the sample cannot be drawn yet, the validator's line is an estimate of `validation.n` average units and says so. Input is the prompts' characters ÷ 4, priced uncached (prompt caching across checks can make it cheaper). Output per call comes from this check's earlier rows, else the call logs in the out dir's `artefacts` folder, else 700 tokens, and the line says which. Prices are `scripts/spend.py`'s own; a model with no known price is listed as unpriced and adds nothing to the total.
 - `freeze` writes frozen checks (see *Frozen checks*).
 - A check file with a problem is refused before any call, with every problem listed.
 

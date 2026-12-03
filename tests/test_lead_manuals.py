@@ -48,6 +48,9 @@ def test_each_lead_sizes_a_round_before_launching_it(manual, lead_in, launch):
     rule = text[text.index(lead_in):].split("\n\n", 1)[0]
     for quantity in ("episodes", "hours", "dollars"):
         assert quantity in rule, f"{manual}'s size check no longer projects {quantity}"
+    # The Analyst's scans cost up to 73% of a battery run, and a lead that left
+    # them out of its projection estimated them at a fifth of the real figure
+    assert "Analyst's scans" in rule and "scan_checks.py forecast" in rule, f"{manual}'s size check no longer projects scans"
     assert text.index(lead_in) < text.index(launch), f"{manual}'s size check comes after the launch"
 
 

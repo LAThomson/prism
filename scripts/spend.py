@@ -633,6 +633,35 @@ def inspect_price_key(model: str) -> tuple[str, str]:
     return "", model
 
 
+def price_tokens(model: str, input_tokens: int, output_tokens: int, prices: PriceBook) -> float | None:
+    """USD for uncached input and output tokens on an Inspect model name, priced as a logged call would be.
+
+    The scan runner's forecast prices what a run would send through this, so
+    the forecast and the total this module sums afterwards use one price list.
+
+    Parameters
+    ----------
+    model : str
+        An Inspect model name, e.g. ``anthropic/claude-haiku-5-5``.
+    input_tokens, output_tokens : int
+        Tokens in and out; all input counts as uncached.
+    prices : PriceBook
+        Where per-token prices come from (``PriceBook(offline=True)`` to stay off the network).
+
+    Returns
+    -------
+    float | None
+        USD, e.g. 0.0006 for 1,000 in and 1,000 out on ``anthropic/claude-haiku-5-5``
+        ($0.10/M in, $0.50/M out); None when no source knows the model.
+    """
+    p = prices.for_call(*inspect_price_key(model))
+    if p is None:
+        return None
+    tokens = {k: 0 for k in TOKEN_KINDS}
+    tokens.update(input=int(input_tokens), output=int(output_tokens))
+    return _cost(p, tokens)
+
+
 def append_model_call(path: str, host: str, model: str, usage: dict[str, Any]) -> None:
     """Append one call to a per-call usage log, in the line shape `collect_model_calls` prices.
 

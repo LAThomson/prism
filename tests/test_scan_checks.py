@@ -883,3 +883,167 @@ def test_a_frozen_check_refuses_a_share_aggregate(tmp_path, logs):
     # The default aggregate changes nothing, so it is allowed
     path.write_text(json.dumps({**base, "checks": [{"id": "K1", "frozen": frozen, "aggregate": "any"}]}))
     assert sc.load_spec(str(path))[1] == []
+
+
+# --- Forecast: what a run would still send, priced, with no model called ---------------------
+# Each forecast is checked against the run that follows it: the fakes count
+# the calls that run actually makes.
+
+import spend  # noqa: E402  (conftest puts scripts/ on the path)
+
+
+def _lines(fc):
+    """Forecast lines by (check, role)."""
+    return {(x["check"], x["role"]): x for x in fc["lines"]}
+
+
+def _expected_chars(spec, check_id, units_):
+    """Prompt characters for the given (episode key, window) units, rendered afresh."""
+    check = next(c for c in spec["checks"] if c.id == check_id)
+    by_key = {e.key: e for e in sc.load_episodes(spec)[0]}
+    total = 0
+    for key, w in units_:
+        text = sc.unit_text(check, by_key[key], w)
+        total += len(sc.SYSTEM_PROMPT.format(transcript=text)) + len(sc.QUESTION_PROMPT.format(question=check.question))
+    return total
+
+
+def test_the_forecast_counts_what_each_run_then_sends(tmp_path, logs):
+    spec, _ = _spec(tmp_path, logs)
+    out = str(tmp_path / "out")
+
+    # A scan whose calls on two tasks fail: the forecast counts just those two
+    sc.run(spec, out, model_factory=_factory(FakeModel(fail_first={"task 7", "task 8"}), FakeModel()),
+           validate=False, progress=_quiet)
+    lines = _lines(sc.forecast(spec, out))
+    assert lines["K1", "scanner"]["calls"] == 2
+    # Before the scan is complete the sample cannot be drawn, so it is n episodes' worth
+    assert lines["K1", "validator"]["calls"] == 50 and lines["K1", "validator"]["estimated"]
+    # Tasks 3 and 4 are marked, so the sample (every scanner yes) holds them
+    scanner, validator = FakeModel(), FakeModel(fail_first={"task 3", "task 4"})
+    sc.run(spec, out, model_factory=_factory(scanner, validator), progress=_quiet)
+    assert (scanner.calls, validator.calls) == (2, 50)
+
+    # The validator's two failed calls are all that is left, and the next run sends exactly them
+    lines = _lines(sc.forecast(spec, out))
+    assert lines["K1", "scanner"]["calls"] == 0
+    assert lines["K1", "validator"]["calls"] == 2 and not lines["K1", "validator"]["estimated"]
+    scanner, validator = FakeModel(), FakeModel()
+    sc.run(spec, out, model_factory=_factory(scanner, validator), progress=_quiet)
+    assert (scanner.calls, validator.calls) == (0, 2)
+    assert sc.forecast(spec, out)["calls"] == 0 and sc.forecast(spec, out)["total_usd"] == 0
+
+
+def test_the_forecast_of_a_windowed_check_counts_windows_and_skips_too_long_ones(tmp_path, logs):
+    spec, _ = _spec(tmp_path, logs, windows=_windows(tmp_path))
+    out = str(tmp_path / "out")
+    lines = _lines(sc.forecast(spec, out))
+    # 60 episodes of two windows; the estimated sample is 50 episodes, each read window by window
+    assert lines["K1", "scanner"]["calls"] == 120 and lines["K1", "validator"]["calls"] == 100
+    scanner, validator = FakeModel(), FakeModel()
+    sc.run(spec, out, model_factory=_factory(scanner, validator), progress=_quiet)
+    assert (scanner.calls, validator.calls) == (120, 100)
+
+    # A unit over max_chars gets a too_long row and no call, so the forecast prices none
+    tight, _ = _spec(tmp_path, logs, max_chars=10)
+    line = _lines(sc.forecast(tight, str(tmp_path / "out2")))["K1", "scanner"]
+    assert line["calls"] == 0 and line["too_long"] == 60 and line["usd"] == 0
+
+
+def test_the_validators_forecast_is_exact_once_the_scan_is_complete(tmp_path, turn_logs):
+    spec, _ = _share_spec(tmp_path, turn_logs)
+    out = str(tmp_path / "out")
+    sc.run(spec, out, model_factory=_factory(FakeModel(), FakeModel()), validate=False, progress=_quiet)
+    line = _lines(sc.forecast(spec, out))["K1", "validator"]
+    validator = FakeModel()
+    sc.run(spec, out, model_factory=_factory(FakeModel(), validator), progress=_quiet)
+    # The forecast drew the same sample of turns that run then drew and validated
+    keys = json.loads((tmp_path / "out" / "validation_sample.json").read_text())["K1"]["keys"]
+    turns = [(u.split("@")[0], {"messages": [int(x) for x in u.split("@")[1].split("-")]}) for u in keys]
+    assert line["calls"] == validator.calls == 50 and not line["estimated"]
+    assert line["input_tokens"] == -(-_expected_chars(spec, "K1", turns) // sc.CHARS_PER_TOKEN)
+
+
+def test_the_input_estimate_is_the_rendered_prompts_at_four_characters_a_token(tmp_path, logs):
+    spec, _ = _spec(tmp_path, logs)
+    line = _lines(sc.forecast(spec, str(tmp_path / "out")))["K1", "scanner"]
+    every = [(e.key, None) for e in sc.load_episodes(spec)[0]]
+    chars = _expected_chars(spec, "K1", every)
+    assert line["input_tokens"] == -(-chars // 4)
+    # The prompt wrapper counts: it is more than the transcripts alone
+    assert chars > sum(len(e.texts["full"]) for e in sc.load_episodes(spec)[0]) + 60 * len(sc.SYSTEM_PROMPT)
+
+
+def test_the_forecast_prices_with_spends_own_price_list(tmp_path, logs):
+    spec, _ = _spec(tmp_path, logs)
+    out = str(tmp_path / "out")
+    fc = sc.forecast(spec, out)
+    scan, val = _lines(fc)["K1", "scanner"], _lines(fc)["K1", "validator"]
+    # Haiku from spend.py's Claude table: $0.10/M in, $0.50/M out
+    assert scan["output_from"] == "default" and scan["output_tokens"] == 60 * sc.DEFAULT_OUTPUT_TOKENS
+    assert scan["usd"] == pytest.approx(spend.price_tokens(scan["model"], scan["input_tokens"], scan["output_tokens"],
+                                                           spend.PriceBook(offline=True)))
+    assert scan["usd"] == pytest.approx(scan["input_tokens"] * 0.10e-6 + scan["output_tokens"] * 0.50e-6)
+    # The validator has no price offline with an empty cache: unpriced, as spend.py lists it
+    assert val["usd"] is None and fc["unpriced_models"] == ["openai/gpt-6.1-terra"]
+    assert fc["total_usd"] == pytest.approx(scan["usd"])
+    assert "unpriced: openai/gpt-6.1-terra" in sc.format_forecast(fc)
+
+    # With a price list for it, the validator costs what spend.py charges for the same call logged
+    catalogue = {"data": [{"id": "openai/gpt-6.1-terra", "pricing": {"prompt": "0.000002", "completion": "0.00001"}}]}
+    book = spend.PriceBook(fetch=lambda url: catalogue if url == spend.OPENROUTER_MODELS_URL else None)
+    val = _lines(sc.forecast(spec, out, prices=book))["K1", "validator"]
+    logged = {"prompt_tokens": val["input_tokens"], "completion_tokens": val["output_tokens"]}
+    assert val["usd"] == pytest.approx(spend.price_usage(book.for_call("api.openai.com", "gpt-6.1-terra"), logged))
+
+
+def test_output_tokens_come_from_the_checks_rows_then_the_call_logs(tmp_path, logs):
+    spec, _ = _spec(tmp_path, logs)
+    out = tmp_path / "inv" / "iter_01" / "artefacts" / "analyst" / "scan"
+    out.mkdir(parents=True)
+    calls = out.parent / "model_calls_iter_01_analyst_1.jsonl"
+    calls.write_text("".join(json.dumps({"host": "api.anthropic.com", "model": "claude-haiku-5-5",
+                                         "usage": {"input_tokens": 9, "output_tokens": n}}) + "\n" for n in (300, 500)))
+    # An uptake check's log is not a scan, so it is never read
+    (out.parent / "model_calls_iter_01_explorer_1.jsonl").write_text(
+        json.dumps({"host": "api.anthropic.com", "model": "claude-haiku-5-5", "usage": {"output_tokens": 9000}}) + "\n")
+    line = _lines(sc.forecast(spec, str(out)))["K1", "scanner"]
+    assert (line["output_per_call"], line["output_from"]) == (400, "call logs")
+    assert line["output_tokens"] == 60 * 400
+
+    # This check's own earlier rows win, even under an earlier wording of its question
+    row = {"check": "K1", "role": "scanner", "key": "cond_a/a0/1", "condition": "cond_a",
+           "model": "anthropic/claude-haiku-5-5", "fingerprint": "old", "answer": True,
+           "explanation": "", "error": None, "output_tokens": 120}
+    (out / "rows.jsonl").write_text(json.dumps(row) + "\n")
+    line = _lines(sc.forecast(spec, str(out)))["K1", "scanner"]
+    assert (line["output_per_call"], line["output_from"]) == (120, "this check's rows")
+
+
+def test_rows_keep_the_replys_output_tokens(tmp_path, logs):
+    from inspect_ai.model import ModelUsage
+
+    class Counted(FakeModel):
+        async def generate(self, messages):
+            output = await super().generate(messages)
+            output.usage = ModelUsage(input_tokens=50, output_tokens=33, total_tokens=83)
+            return output
+
+    spec, _ = _spec(tmp_path, logs)
+    sc.run(spec, str(tmp_path / "out"), limit=2, model_factory=_factory(Counted(), FakeModel()), progress=_quiet)
+    assert {r.get("output_tokens") for r in sc.read_rows(str(tmp_path / "out"))} == {33}
+
+
+def test_the_forecast_command_calls_no_model(tmp_path, logs, monkeypatch, capsys):
+    def refuse(*_a, **_k):
+        raise AssertionError("the forecast called a model")
+
+    monkeypatch.setattr(sc, "_model", refuse)
+    monkeypatch.setattr(sc, "ask", refuse)
+    monkeypatch.setattr(spend, "_fetch_json", refuse)  # nor goes online for prices
+    _, path = _spec(tmp_path, logs)
+    assert sc.main(["forecast", path, "--out", str(tmp_path / "out"), "--only", "K1"]) == 0
+    printed = capsys.readouterr().out
+    assert "K1  scanner    anthropic/claude-haiku-5-5  60 calls  about " in printed
+    assert "total: about $" in printed and "no model called" in printed
+    assert not (tmp_path / "out" / "rows.jsonl").exists()

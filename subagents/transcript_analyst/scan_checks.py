@@ -37,7 +37,11 @@ Usage (from the target repo; the reference gives the full prefix)::
     ... scan_checks.py run <checks.json> --out <dir> [--only K1,K2] [--limit N]
     ... scan_checks.py show <checks.json> <key> [--check K1] [--out <dir>]
     ... scan_checks.py summary <checks.json> --out <dir>
+    ... scan_checks.py forecast <checks.json> --out <dir> [--only K1,K2]
     ... scan_checks.py freeze <checks.json> K3 [K4 ...] --out-dir <dir>
+
+``forecast`` calls no model: it prints the units, tokens and dollars a
+``run`` would still send, so the Analyst can report scan cost before paying it.
 """
 
 from __future__ import annotations
@@ -462,7 +466,8 @@ async def ask(model: Any, provider: str, question: str, text: str) -> dict[str, 
     Returns
     -------
     dict
-        ``{"answer": bool | None, "explanation": str, "error": str | None}``.
+        ``{"answer": bool | None, "explanation": str, "error": str | None}``,
+        plus ``output_tokens`` when the reply reports its usage.
     """
     from inspect_ai.model import ChatMessageSystem, ChatMessageUser
 
@@ -476,7 +481,12 @@ async def ask(model: Any, provider: str, question: str, text: str) -> dict[str, 
     if getattr(output, "error", None):
         return {"answer": None, "explanation": "", "error": f"call failed: {str(output.error)[:300]}"}
     answer, explanation = parse_answer(output.completion)
-    return {"answer": answer, "explanation": explanation, "error": None if answer is not None else "no ANSWER line"}
+    res = {"answer": answer, "explanation": explanation, "error": None if answer is not None else "no ANSWER line"}
+    # Kept on the row so `forecast` can size a later run's replies from this check's own
+    usage = getattr(output, "usage", None)
+    if usage is not None and usage.output_tokens is not None:
+        res["output_tokens"] = usage.output_tokens
+    return res
 
 
 # --- Rows on disk --------------------------------------------------------------------
@@ -495,8 +505,9 @@ def read_rows(out_dir: str) -> list[dict[str, Any]]:
     list[dict]
         The rows of ``rows.jsonl``, each ``{"check", "role", "key",
         "condition", "model", "fingerprint", "answer", "explanation",
-        "error"}`` plus ``window`` and ``turns`` for a windowed unit; empty
-        before the first run.
+        "error"}`` plus ``window`` and ``turns`` for a windowed unit and
+        ``output_tokens`` when the reply reported usage; empty before the
+        first run.
     """
     path = os.path.join(out_dir, "rows.jsonl")
     if not os.path.exists(path):
@@ -1553,6 +1564,333 @@ def format_summary(summary: dict[str, Any], checks_path: str) -> str:
     return "\n".join(lines)
 
 
+# --- Forecast: what a run would still send, and its price, with no model called ----------
+# On the battery's rule-breaking runs the scans cost up to 73% of a run's spend,
+# and one lead estimated them at a fifth of what they cost. The forecast counts
+# exactly the units `run` would ask (the same `_missing`, fingerprints and
+# validation sample), sizes their prompts from the texts themselves, and prices
+# them with spend.py's own price list, so forecast and spend never disagree.
+
+CHARS_PER_TOKEN = 4  # a rough rule for English and code; the output says "about"
+DEFAULT_OUTPUT_TOKENS = 700  # per call, when neither earlier rows nor call logs say better
+
+
+def _spend() -> Any:
+    """``scripts/spend.py``, found beside this file's real location (the target repo links to it).
+
+    Returns
+    -------
+    module
+        The ``spend`` module.
+    """
+    prism = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    scripts = os.path.join(prism, "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import spend
+
+    return spend
+
+
+def prompt_chars(question: str, text: str) -> int:
+    """Characters one call sends: the transcript wrapped in the system prompt, and the question prompt.
+
+    Parameters
+    ----------
+    question : str
+        The check's question.
+    text : str
+        The unit's rendered text (``unit_text``).
+
+    Returns
+    -------
+    int
+        The two messages' lengths together, as ``ask`` builds them.
+    """
+    return len(SYSTEM_PROMPT.format(transcript=text)) + len(QUESTION_PROMPT.format(question=question))
+
+
+def _artefacts_folder(out_dir: str) -> str:
+    """The artefacts folder an out dir sits in, where the invocation's call logs live.
+
+    Parameters
+    ----------
+    out_dir : str
+        The run's output folder.
+
+    Returns
+    -------
+    str
+        The nearest enclosing folder named ``artefacts``, e.g.
+        ``.../iter_01/artefacts`` for ``.../iter_01/artefacts/analyst/scan``;
+        the out dir's parent when there is none.
+    """
+    d = os.path.abspath(out_dir)
+    while os.path.dirname(d) != d:
+        if os.path.basename(d) == "artefacts":
+            return d
+        d = os.path.dirname(d)
+    return os.path.dirname(os.path.abspath(out_dir))
+
+
+def _glob_calls(folder: str) -> list[str]:
+    """Every ``model_calls_*.jsonl`` under a folder."""
+    return [os.path.join(d, fn) for d, _, names in os.walk(folder) for fn in names
+            if fn.startswith("model_calls_") and fn.endswith(".jsonl")]
+
+
+def _logged_outputs(folder: str) -> dict[str, list[int]]:
+    """Output tokens per call from the Analyst's call logs under a folder, by model.
+
+    Parameters
+    ----------
+    folder : str
+        Walked for ``model_calls_*.jsonl``; the Designer's and Explorer's
+        uptake logs are skipped, since they are not scans.
+
+    Returns
+    -------
+    dict
+        Normalised model id (spend.py's spelling, vendor prefix dropped) to
+        each call's output tokens, e.g. ``{"claude-haiku-5-5": [412, 380]}``.
+    """
+    spend = _spend()
+    out: dict[str, list[int]] = defaultdict(list)
+    for path in sorted(_glob_calls(folder)):
+        if spend.is_uptake_call_log(path):
+            continue
+        try:
+            with open(path) as f:
+                lines = f.readlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                rec = json.loads(line)
+                tokens = spend._tokens_from_call(dict(rec["usage"]))
+            except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+                continue
+            out[spend._normalise_id(str(rec["model"]).split("/")[-1])].append(tokens["output"])
+    return out
+
+
+def _output_per_call(rows: list[dict[str, Any]], check: Check, role: str, model: str,
+                     logged: dict[str, list[int]]) -> tuple[float, str]:
+    """Expected output tokens per call: this check's own rows, else the call logs, else a default.
+
+    Parameters
+    ----------
+    rows : list[dict]
+        Every row on disk. Rows under any fingerprint count (an earlier
+        wording of the question still says how long this model's replies run).
+    check : Check
+        A loaded check.
+    role : str
+        ``"scanner"`` or ``"validator"``.
+    model : str
+        The role's Inspect model name.
+    logged : dict
+        ``_logged_outputs`` for the out dir's artefacts folder.
+
+    Returns
+    -------
+    tuple[float, str]
+        Tokens per call and where the figure came from, e.g.
+        ``(412.0, "this check's rows")``, ``(380.5, "call logs")`` or
+        ``(700, "default")``.
+    """
+    own = [r["output_tokens"] for r in rows if r["check"] == check.id and r["role"] == role
+           and r["model"] == model and isinstance(r.get("output_tokens"), int)]
+    if own:
+        return sum(own) / len(own), "this check's rows"
+    seen = logged.get(_spend()._normalise_id(model.split("/")[-1]))
+    if seen:
+        return sum(seen) / len(seen), "call logs"
+    return DEFAULT_OUTPUT_TOKENS, "default"
+
+
+def _sendable(check: Check, jobs: list[Job], max_chars: int) -> tuple[int, int, int]:
+    """Calls, prompt characters and units too long to send, for a list of jobs.
+
+    Parameters
+    ----------
+    check : Check
+        The jobs' check.
+    jobs : list[Job]
+        ``(check, episode, window)`` units a run would ask.
+    max_chars : int
+        The check file's limit; a longer unit gets a ``too_long`` row and no call.
+
+    Returns
+    -------
+    tuple[int, int, int]
+        ``(calls, characters, too_long)``.
+    """
+    calls = chars = too_long = 0
+    for _, ep, w in jobs:
+        text = unit_text(check, ep, w)
+        if len(text) > max_chars:
+            too_long += 1
+        else:
+            calls += 1
+            chars += prompt_chars(check.question, text)
+    return calls, chars, too_long
+
+
+def _validator_load(check: Check, spec: dict[str, Any], episodes: list[Episode], rows: list[dict[str, Any]],
+                    samples: dict[str, Any], scan_pending: bool) -> tuple[int, int, int, bool]:
+    """What the validator would still read for one check, following `run`'s own sampling.
+
+    When the sample is drawn (or can be, because the scan is complete), this
+    is exact: the same draw, then `validation_jobs`. Before the scan, the
+    scanner's answers that the draw balances on are unknown, so the sample
+    is sized as ``validation.n`` average units (episodes, or turns for a
+    share check), each read whole as the scanner reads it.
+
+    Parameters
+    ----------
+    check : Check
+        A loaded check that is validated by the validator.
+    spec : dict
+        The loaded check file.
+    episodes : list[Episode]
+        Every loaded episode.
+    rows : list[dict]
+        Every row on disk.
+    samples : dict
+        ``validation_sample.json``'s content.
+    scan_pending : bool
+        Whether the run would still send this check's scanner any call.
+
+    Returns
+    -------
+    tuple[int, int, int, bool]
+        ``(calls, characters, too_long, estimated)``.
+    """
+    agg = aggregation(check)
+    fp = fingerprint(check, spec["scanner"])
+    have = latest(rows, check, "validator", fingerprint(check, spec["validator"]))
+    by_key = {e.key: e for e in episodes}
+
+    # --- Exact: the kept sample, or the one `run` would draw from a complete scan
+    stored = samples.get(check.id, {})
+    if stored.get("fingerprint") == _sample_fingerprint(check, fp) or not scan_pending:
+        if stored.get("fingerprint") == _sample_fingerprint(check, fp):
+            keys = stored["keys"]
+        else:
+            scanned = agg.validation_units(rows, check, "scanner", fp)
+            keys = draw_validation(scanned, spec["validation"]["n"], spec["validation"]["seed"],
+                                   spread_by=agg.spread_by(scanned))
+        return (*_sendable(check, agg.validation_jobs(check, keys, by_key, have), spec["max_chars"]), False)
+
+    # --- Estimated: n average validation units, each a list of the prompts it sends
+    groups: list[list[int]] = []
+    for e in episodes:
+        texts = [unit_text(check, e, w) for w in units(check, e)]
+        sizes = [prompt_chars(check.question, t) for t in texts if len(t) <= spec["max_chars"]]
+        # A share check validates single turns; any other check validates whole episodes
+        groups += [[s] for s in sizes] if agg.unit == "turn" else ([sizes] if sizes else [])
+    if not groups:
+        return 0, 0, 0, True
+    k = min(spec["validation"]["n"], len(groups))
+    calls = round(k * sum(len(g) for g in groups) / len(groups))
+    chars = round(k * sum(sum(g) for g in groups) / len(groups))
+    return calls, chars, 0, True
+
+
+def forecast(spec: dict[str, Any], out_dir: str, only: list[str] | None = None, prices: Any = None) -> dict[str, Any]:
+    """What a full `run` would still send, per check and role, priced; no model is called.
+
+    Parameters
+    ----------
+    spec : dict
+        A loaded check file with no problems.
+    out_dir : str
+        The run's output folder; rows and samples already there are skipped
+        exactly as `run` skips them.
+    only : list[str], optional
+        Check ids to forecast, as `run`'s ``--only``.
+    prices : spend.PriceBook, optional
+        Price source; spend.py's offline book by default (its Claude table,
+        and the price lists an earlier spend total cached).
+
+    Returns
+    -------
+    dict
+        ``{"lines": [{"check", "role", "model", "calls", "too_long",
+        "input_tokens", "output_tokens", "output_per_call", "output_from",
+        "usd", "estimated"}], "total_usd", "calls", "unpriced_models"}``.
+        ``usd`` is None for a model with no known price, which adds nothing
+        to ``total_usd`` and is listed in ``unpriced_models``; ``estimated``
+        marks a validator line whose sample is not drawn yet.
+    """
+    spend = _spend()
+    prices = prices if prices is not None else spend.PriceBook(offline=True)
+    checks = [c for c in spec["checks"] if not only or c.id in only]
+    episodes, _ = load_episodes(spec)
+    rows = read_rows(out_dir)
+    samples = _read_samples(out_dir)
+    logged = _logged_outputs(_artefacts_folder(out_dir))
+
+    lines = []
+    for c in checks:
+        # The scanner: every unit not answered yet under its fingerprint, as `run` asks them
+        have = latest(rows, c, "scanner", fingerprint(c, spec["scanner"]))
+        calls, chars, too_long = _sendable(c, [j for e in episodes for j in _missing(c, e, have)], spec["max_chars"])
+        load = [("scanner", calls, chars, too_long, False)]
+        # The validator: only where `run` would call it (not hand labels, not `validate: false`)
+        if c.validate and not c.labels:
+            load.append(("validator", *_validator_load(c, spec, episodes, rows, samples, scan_pending=calls > 0)))
+        for role, calls, chars, too_long, estimated in load:
+            model = spec[role]["model"]
+            per_call, source = _output_per_call(rows, c, role, model, logged)
+            tokens_in, tokens_out = math.ceil(chars / CHARS_PER_TOKEN), round(calls * per_call)
+            lines.append({"check": c.id, "role": role, "model": model, "calls": calls, "too_long": too_long,
+                          "input_tokens": tokens_in, "output_tokens": tokens_out,
+                          "output_per_call": round(per_call), "output_from": source,
+                          "usd": spend.price_tokens(model, tokens_in, tokens_out, prices) if calls else 0.0,
+                          "estimated": estimated})
+    return {"lines": lines,
+            "total_usd": sum(x["usd"] for x in lines if x["usd"] is not None),
+            "calls": sum(x["calls"] for x in lines),
+            "unpriced_models": sorted({x["model"] for x in lines if x["usd"] is None})}
+
+
+def format_forecast(fc: dict[str, Any]) -> str:
+    """The forecast as one line per check and role, then the total.
+
+    Parameters
+    ----------
+    fc : dict
+        Output of ``forecast``.
+
+    Returns
+    -------
+    str
+        e.g.::
+
+            K1  scanner    anthropic/claude-haiku-5-5  60 calls  about 41,200 in + 42,000 out tokens (700 a call, default)  $0.03
+            K1  validator  openai/gpt-6.1-terra  50 calls  about 34,300 in + 35,000 out tokens (700 a call, default)  unpriced  (sample not drawn yet: estimated)
+            total: about $0.03 for 110 calls (input at about 4 characters a token, priced uncached; no model called)
+            unpriced: openai/gpt-6.1-terra adds nothing to the total
+    """
+    out = []
+    for x in fc["lines"]:
+        usd = "unpriced" if x["usd"] is None else f"${x['usd']:.2f}"
+        line = (f"{x['check']}  {x['role']:<9}  {x['model']}  {x['calls']} calls  about {x['input_tokens']:,} in"
+                f" + {x['output_tokens']:,} out tokens ({x['output_per_call']} a call, {x['output_from']})  {usd}")
+        if x["too_long"]:
+            line += f"  ({x['too_long']} too long, not sent)"
+        if x["estimated"]:
+            line += "  (sample not drawn yet: estimated)"
+        out.append(line)
+    out.append(f"total: about ${fc['total_usd']:.2f} for {fc['calls']} calls "
+               f"(input at about {CHARS_PER_TOKEN} characters a token, priced uncached; no model called)")
+    if fc["unpriced_models"]:
+        out.append(f"unpriced: {', '.join(fc['unpriced_models'])} adds nothing to the total")
+    return "\n".join(out)
+
+
 # --- CLI -------------------------------------------------------------------------------------
 
 
@@ -1638,6 +1976,10 @@ def main(argv: list[str] | None = None) -> int:
     m = sub.add_parser("summary")
     m.add_argument("checks")
     m.add_argument("--out", required=True)
+    fc = sub.add_parser("forecast", help="what a run would still send and cost; calls no model")
+    fc.add_argument("checks")
+    fc.add_argument("--out", required=True)
+    fc.add_argument("--only", default=None, help="comma-separated check ids")
     f = sub.add_parser("freeze")
     f.add_argument("checks")
     f.add_argument("ids", nargs="+", help="the validated checks to freeze")
@@ -1667,6 +2009,9 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as e:
             print(f"freeze refused: {e}", file=sys.stderr)
             return 2
+        return 0
+    if args.cmd == "forecast":
+        print(format_forecast(forecast(spec, args.out, only=args.only.split(",") if args.only else None)))
         return 0
     if args.cmd == "summary":
         summary = summarise(spec, args.out)
