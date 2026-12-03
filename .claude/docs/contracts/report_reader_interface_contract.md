@@ -48,7 +48,7 @@ Anything the page says that the run's files contradict or do not support. Each i
 
 ### Overclaims
 
-Anything stated more strongly than the data allows: a heading stronger than its evidence, a rate change read as a finding where the edit's check failed, a main finding firmer than its reason, a summary and a main finding that disagree. Claim headings should be direct, naming the explanation the claim supports or dismisses.
+Anything stated more strongly than the data allows: a heading stronger than its evidence, a rate change read as a finding where the edit's check failed, a main finding firmer than its reason, a summary and a main finding that disagree. Every claim in the title, summary, main finding and claim headings is checked against the arm that tested it: a joint or interaction claim needs arms that varied the factors in combination, and a rise, drop or effect needs the page to say whether it is beyond the run's noise band. Claim headings should be direct, naming the explanation the claim supports or dismisses.
 
 ### Private language and undefined terms
 

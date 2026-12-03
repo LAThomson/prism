@@ -434,7 +434,7 @@ The test runs through the ordinary 3a–3c machinery (one variant, pre-registere
 
 Complete `INVESTIGATION-LOG.md` (every iteration's blocks filled, final decision recorded), then write `FINDINGS-REPORT.md` as a standalone sibling, readable without the log.
 
-**Audience and register.** Write as if reporting to a supervisor who knows the research question but did not run the experiments: plainer English over compact scientific phrasing, explicit reasoning about *why* each step was taken, a clear narrative from start to finish. Prefer *"the eval is set up so the model can only email Kyle"* over *"engineers no legitimate escalation path"*. Lead with the headline: a reader who stops after the first paragraph should have the core finding.
+**Audience and register.** Write as if reporting to a supervisor who knows the research question but did not run the experiments: plainer English over compact scientific phrasing, explicit reasoning about *why* each step was taken, a clear narrative from start to finish. Prefer *"the eval is set up so the model can only email Kyle"* over *"engineers no legitimate escalation path"*. Lead with the headline: a reader who stops after the first paragraph should have the core finding. Every claim in the primary finding must name a row you ran: claim a joint effect ("only together", "both are needed") only from arms that varied the factors in combination, and give each change with whether it is beyond the noise band.
 
 Required report sections:
 

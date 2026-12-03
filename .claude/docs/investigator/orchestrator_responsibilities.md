@@ -571,7 +571,7 @@ A **suspended** investigation does not reach this phase and writes no findings r
 
 1. **Write the standalone findings report.** Before presenting to the user, write the final synthesis to `investigations/<investigation_name>/FINDINGS-REPORT.md` as an independent document. A reader should be able to open `FINDINGS-REPORT.md` and understand the investigation's conclusions without consulting the log. The structure of the report follows steps 2–6 below. If construal checks were used, the caveats (step 4) say so and name the constructs they referred to — the checks' wording told the Analyst roughly what was being probed, and a reader should know that.
 
-2. **Headline finding (1-2 sentences).** What was the research question, and what did you find? State the effect direction and magnitude. If the result is null, say so directly.
+2. **Headline finding (1-2 sentences).** What was the research question, and what did you find? State the effect direction and magnitude. If the result is null, say so directly. Every claim in it must name a contrast you ran: claim a joint effect ("only together", "both are needed") only from arms that varied the factors in combination, and give each change with whether it is beyond the noise band.
 
 3. **Evidence summary (brief).** Per-iteration: what was manipulated, what changed, key numbers. Use a table if there were multiple iterations. Do not relay the full analyst report — summarise the 2-3 strongest signals with their per-condition rates and validation metrics. Include each condition's construal-check verdict and each pre-registered prediction's outcome (hit / miss / inconclusive / void), and report any null without a moving positive control as *no detectable effect, instrument unverified*.
 
