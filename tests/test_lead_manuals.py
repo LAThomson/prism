@@ -509,3 +509,26 @@ def test_the_orchestrate_skill_lists_the_explorer_uptake_check():
     skill = (REPO_ROOT / ".claude" / "skills" / "orchestrate" / "SKILL.md").read_text()
     row = next(line for line in skill.splitlines() if line.startswith("| Environment Explorer |"))
     assert "uptake check" in row
+
+
+def test_detectable_effect_divides_by_kappa_and_marginal_nulls_are_too_weak_to_tell():
+    """The lead's smallest detectable effect counts the scanner's agreement.
+
+    A scanner at κ shows a true difference at about κ times its size while
+    sampling noise stays the same, so a κ 0.6 scanner at 100 per arm detects
+    about 33 points, not 20. A marginal scanner's null is therefore reported
+    as too weak to tell unless its positive control moved it by more than
+    that figure.
+
+    Returns
+    -------
+    None
+    """
+    figure = ORCH[ORCH.index("**The smallest detectable effect.**"):].split("\n\n", 1)[0]
+    for item in ("÷ κ", "33pp", "1/κ²", "else 0.7"):
+        assert item in figure, f"the detectable-effect figure no longer mentions {item}"
+    step_2h = ORCH.split("\n### Step 2h: Sanity-Check Analyst Report\n", 1)[1].split("\n### ", 1)[0]
+    assert "*too weak to tell (scanner κ X)*" in step_2h
+    # Phase 3, the failure-mode list and the Diagnostician's check point back to it
+    assert ORCH.count("too weak to tell") >= 3
+    assert "*too weak to tell (scanner κ X)*" in DIAG and "Step 2h step 5" in DIAG
