@@ -1,178 +1,83 @@
-# Forecasting and capping the Analyst's scan spend per round
+# Cheaper Analyst scans by default, not a cap
 
-Status: proposed, for Louis to review. Nothing here is built yet.
+Status: decided and built, 3 Dec 2026. This replaces a 2 Dec proposal for a
+per-round scan budget with a gate. Louis turned that down: the problem was
+that scans cost so much in the first place, not that the Analyst ran on.
 
 ## Why
 
-On the rule-breaking run (`long-demos`, 26 Nov), the Analyst's scanner and
-validator calls cost **$196 of the run's $369**: more than the evals ($110),
-and seven times the Analyst agents' own turns ($27). One round cost about
-$150 of that. The lead had no way to see this coming, and no way to cap it:
-a request's `constraints` field is best-effort free text, and the lead's batch
-sizing (Step 4) projects eval dollars and sub-agent invocations but not scans.
+On the rule-breaking demo run (26 Nov), the Analyst's scanner and validator
+calls cost $196 of the run's $369. The 2 Dec battery repeated this on its
+four rule-breaking runs, which have long transcripts:
 
-Where the $196 went, from the run's call logs priced by `spend.py`:
-
-| Model and role | Calls | Cost |
+| Run | Scans | Run total |
 |---|---|---|
-| Sonnet 5.5, as scanner | 6,008 | $107 |
-| Gemini 4 Hydrogen, as validator | 1,858 | $49 |
-| Grok 4.7, as validator | 469 | $21 |
-| Haiku 5.5, as scanner | 18,772 | $13 |
-| GPT-6.1 Terra, as validator | 463 | $7 |
+| r01 orchestrate | $170 | $739 |
+| r02 orchestrate | $278 | $619 |
+| r03 diagnose | $538 | $876 |
+| r04 diagnose | $692 | $944 |
 
-Haiku did three times Sonnet's calls for an eighth of its cost. The spend
-came from two choices the Analyst makes after it is launched:
+- **The six short-transcript runs** spent $6–23 each on scans.
+- **Where the four runs' $1,678 went:**
+  - Sonnet as scanner: $1,136.
+  - Validators: $389.
+  - Haiku as scanner: $152.
+- **Why Sonnet ran at all:** the Analyst contract moved any scanner below `reliable` (κ < 0.6) to Sonnet, at 20 times Haiku's price per token.
+- **What drives a call's cost:** writing the transcript into the prompt cache, 77–87% of each scanner call's cost. So the price per token is the lever.
+- **The lead's projection missed:** r03's lead estimated scans at about a fifth of what they cost.
 
-- **Escalating a marginal Haiku scanner to Sonnet** on long transcripts (four
-  checks in round 1, two of which failed validation even on Sonnet). Sonnet
-  costs 20 times Haiku per token.
-- **Re-validating revised scanners** against a pricier, cross-family
-  validator, once per revision.
+## What the scanner study found
 
-Neither is wrong in itself. What was missing is a number to weigh them
-against.
+These are the 385 validation disagreements from 79 weak checks in the battery. Helpers checked each one against the transcript.
 
-The 2 Dec battery repeated the pattern on the four rule-breaking runs, which
-have long transcripts. The six runs on short-transcript evals spent $6–23
-each on scans.
+- **Who was right:**
+  - the validator: 45%;
+  - neither, because the question didn't settle the case: 35%;
+  - the scanner: 19%.
+- **About two thirds** would likely have been prevented by a clearer question.
+- **Sonnet as scanner** made the same kinds of mistakes as Haiku.
+- **Validators** were wrong mostly by counting options the agent had rejected.
+- **The common undecided cases:**
+  - options listed and rejected;
+  - steps merged into one message;
+  - decisions later reversed;
+  - status labels versus judgements;
+  - stated plans versus actions.
 
-| Run | Scans | Run total | Sonnet scanning | Costliest Analyst |
-|---|---|---|---|---|
-| r01 orchestrate | $170 | $739 | $122 | $127 |
-| r02 orchestrate | $278 | $619 | $157 | $125 |
-| r03 diagnose | $538 | $876 | $353 | $212 |
-| r04 diagnose | $692 | $944 | $504 | $432 |
+A test on 12 weak long-transcript checks (about $35) measured the share of a true difference each variant keeps (Youden's J against the validator):
 
-Across the four, Sonnet scanning was $1,136 of $1,678 in scans. Each Sonnet
-call cost about 9 cents against Haiku's half a cent. On r04, scans were 73%
-of the whole run. So the cap matters for long transcripts, and Sonnet
-escalation is the decision it most needs to weigh.
+| Variant | Score |
+|---|---|
+| Original Haiku | 0.61 |
+| Quote the evidence first | 0.58 |
+| Higher effort | 0.61 |
+| Both | 0.56 |
+| Rewritten question | 0.67 (3 of 10 checks at 0.8 or above) |
 
-## Design
+Some rewrites changed what was measured and became near-universal. So a rewrite needs a yes-rate check and a fresh validation sample.
 
-Four pieces. The first three make the cost visible and bound it; the fourth
-says what to give up when it doesn't fit.
+## What changed
 
-### 1. A forecast the scan runner can print without calling a model
+- **Haiku is the only scanner** (`analyst_interface_contract.md` §Scanning model). A scanner below `reliable` gets a sharper question, never a larger model, and is reported at the κ it reaches.
+- **Question rules and disagreement triage** (Analyst system prompt):
+  - settle the common cases in the question;
+  - one condition per question;
+  - ask for what the text shows, not for a motive;
+  - leave to code what code can decide;
+  - sort each disagreement into missed evidence, unclear question or validator error;
+  - check a rewrite's yes-rate before re-validating.
+- **A free cost forecast:** `scan_checks.py forecast`. The lead's batch sizing and the Diagnostician's budget exit now count scan dollars, projected per episode and check.
+- **Detectable effects scaled by κ:** a scanner at κ shows a true difference at about κ times its size. So the lead divides its detectable effect by κ, and a marginal scanner's null is reported as *too weak to tell*.
 
-`scan_checks.py forecast <checks.json> --out <dir> [--only K1,K2]` lists,
-per check and role, what a `run` would still send:
+## Not done, and why
 
-- **Input tokens, exact.** The runner already builds every unit's text
-  (`units`, `unit_text`) and skips units it has answers for (fingerprints).
-  Counting those texts gives the input volume of exactly what remains,
-  windows and overlap included.
-- **Output tokens, estimated.** The mean output per call from this check's
-  own earlier rows, or else from the model's earlier rows in this
-  invocation, or else a default of 700 (Haiku averaged about 650 with its
-  thinking on the rule-breaking run).
-- **Price**, from `spend.py`'s own tables, so the forecast and the spend
-  total never disagree on a rate. A model with no price makes the forecast
-  print `under-counts:`, as `spend.py` does.
-
-It prints a total and a per-check line (dollars, units, model). It costs
-nothing to run, so the Analyst runs it before every full `run`, and a lead
-can point it at a check file too.
-
-### 2. A per-round scan budget in the Analyst request
-
-The request gets a structured field: `scan_budget_usd`, a number.
-
-**The lead sets it at batch sizing (Step 4)**, beside the eval dollars it
-already projects. The projected scan dollars come from one of two sources:
-
-- **After the first round:** the last round's actual scan spend per episode
-  (`spend.py --json` already splits the Analyst's calls by call log, one
-  per round), times this
-  round's episodes, adjusted if the check list grew.
-- **First round:** the headroom survey's Analyst spend per episode, times
-  the round's episodes, times the ratio of checks (the survey scans fewer).
-
-The budget is that projection plus 30% headroom, and never more than what
-the agreed spend leaves after this round's evals. The lead writes it into
-the Pre-registered Predictions block, so batch size reads as episodes,
-hours, eval dollars and scan dollars.
-
-### 3. A gate in the scan runner
-
-Every `run` (scans and validation alike) first works out:
-
-> spent so far by this invocation + forecast for this run ≤ scan_budget_usd
-
-Spent-so-far comes from the invocation's own `model_calls_*.jsonl`, priced by
-`spend.py`. If the run fits, it goes ahead. If not, it refuses before
-sending a single call. It prints the forecast, what is left, and the cheapest
-check lines, so the Analyst can see what to cut.
-
-Trial runs (`--limit`) are exempt: they are how the Analyst finds out whether
-a question reads well, and they cost cents.
-
-**Backstop:** the call logger every Analyst script loads (`call_log`) keeps a
-running tally. Past 1.5 times the budget it refuses further model calls. This
-catches spend outside the runner, such as an ad hoc script or a runaway
-retry loop. It is a backstop, not the main control: stopping mid-scan leaves
-an unbalanced round, which is why the gate refuses up front instead.
-
-### 4. What the Analyst gives up, in order, when a run doesn't fit
-
-This goes in the Analyst's prompt and the interface contract. It follows the
-existing rule that stage 4 is thinned before stages 1 to 3:
-
-1. **Thin the open-ended scan (stage 4)** to fewer episodes per condition,
-   evenly across conditions.
-2. **Stop re-validating a failing scanner** after its second revision, and
-   report it as not reliable enough, with its last κ.
-3. **Escalate to a pricier scanner only where the forecast fits.** If it
-   doesn't, either deploy the marginal cheap scanner labelled as marginal,
-   or drop the check. A dropped check is listed under "Behaviours not
-   captured by the grader".
-4. **Narrow long transcripts** (Transect narrowing) for checks whose
-   behaviour sits in known turns.
-
-Never on the list:
-
-- shrinking a validation sample below the threshold's minimum;
-- scanning some conditions and not others;
-- swapping the validator for one in the scanner's own tier.
-
-If the grader for the primary measure cannot fit even after steps 1 to 4,
-the Analyst stops before the full scan. It returns a `PARTIAL REPORT:`
-whose "Unfinished work" section carries the forecast, so the lead can raise
-the budget (inside the agreed spend), cut conditions, or conclude.
-
-## What changes where
-
-- `subagents/transcript_analyst/scan_checks.py`: the `forecast` command,
-  and the gate in `run`.
-- `subagents/transcript_analyst/call_log/sitecustomize.py`: the running
-  tally and the 1.5 times backstop, reading the budget from an environment
-  variable that the launcher sets from the request.
-- `scripts/spend.py`: expose its pricing as a function the runner imports.
-  It already prices per model and per call log.
-- Analyst request schema, `analyst_interface_contract.md` and the Analyst
-  prompt: the field, the gate, and the give-up order.
-- `orchestrator_responsibilities.md` Step 4 and the Pre-registered
-  Predictions template: projected scan dollars and the budget sent.
-  `diagnostician_responsibilities.md` gets the same.
-- Tests:
-  - the forecast's input count matches the rendered units;
-  - the gate refuses over budget, passes under it, and exempts `--limit`;
-  - the backstop refuses past 1.5 times;
-  - a request without the field is rejected when the scope has a spend cap.
-
-## Open choices (on panel cards)
-
-- Whether to add the hard backstop in the call logger at all.
-- Whether a request with no `scan_budget_usd` is rejected when the
-  investigation has an agreed spend cap, or runs uncapped as now.
-- Whether the Analyst degrades on its own (the order above) or stops and
-  asks the lead at the first refusal.
-
-## Not in scope
-
-- Capping spend by who pays (parked as `cap-by-pot`).
-- Cheaper scanning methods in general, such as caching a window across
-  several questions. The call logs show cache reads, so some sharing already
-  happens.
-- Caps for the other sub-agents. They cost $40 together on this run.
+- **No budget gate, backstop or cap:** Louis chose cheaper defaults instead.
+- **No batch API by default.**
+  - Anthropic, OpenAI and Gemini give 50% off batch requests, and Inspect supports all three. OpenRouter's batch API isn't supported by Inspect.
+  - **But the scan runner can't use it well as it stands:**
+    - it caps requests at 20 in flight, so batches never fill;
+    - for Anthropic, batching breaks the check-by-check cache ordering it relies on, and could cost more when few cache hits land;
+    - batches take 20 minutes to 2 hours typically, and up to 24, past the Analyst's hour-long command limit.
+  - At most it is worth an opt-in for validators or offline re-scans, after a runner change.
+- **No bigger judge model for validation:** validators were wrong in only a fifth of disagreements.
+- **Validator cost** ($389 across the four runs) is the next lever; a breakdown by cause is under way.
