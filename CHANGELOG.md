@@ -4,6 +4,10 @@ Each push to this repository is a release. Versions follow [semantic versioning]
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
+Piloted manipulation checks for every edit, scans of very long agentic transcripts, HTML report pages for both pipelines, and an eval runner that installs an eval's own packages and stops a pair at preflight on a missing module.
+
 ### Manipulation checks
 
 - Each new edit is now piloted before its arm runs: about ten episodes of the edited setting run unscored (the new `no_score` runner override), and one Analyst rates the arm's manipulation check on them beside control transcripts. An arm passes only if its check moves at least 20 points in the intended direction; an edit that doesn't may be revised once, then the arm is dropped. Across ten archived demo runs about a dozen arms were voided by their checks, mostly from edits too weak to move the model's reading or checks with no room to move, and two runs that skipped the old control-only pilot each lost a round.
