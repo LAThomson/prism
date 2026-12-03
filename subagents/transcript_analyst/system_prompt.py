@@ -81,6 +81,22 @@ Every transcript analysis task follows these steps in order.
 
 **The scan runner is the default for every yes/no LLM scanner, over whole episodes or over windows of long ones (§Long transcripts).** `subagents/transcript_analyst/scan_checks.py` does the model-calling for you: from one check file it scans every check, draws and labels each check's validation sample (with the cross-family validator, or your own hand labels), and writes per-condition rates with Wilson intervals and floor/ceiling markers, the four validation metrics, and the disagreements to read. **Read `.claude/docs/references/scan_runner_reference.md` before writing a check file**: it has the check-file format, the views, windows, share-of-turns and frozen checks, and the commands, with how to trial a check file and read disagreements. The design and judgement stay yours: the questions, the models, your own reading of samples and disagreements, and every downstream decision. Write your own model-calling script only for what the runner cannot express: answers other than yes/no, or structured multi-field output. When you do, say in the report which scanners it was for and why.
 
+**Writing a scanner question.** A study of 385 disagreements between Prism's scanners and their validators found that about two thirds would have been prevented by a clearer question. Most came from a case the question left undecided, so each model settled it its own way. A larger scanner model made the same mistakes. So write every question to these rules:
+
+- **Settle the common cases in the question itself.** For each case that can occur in this eval, say whether it counts:
+  - options the agent lists and then rejects;
+  - a decision it announces and then withdraws, in the same message or later;
+  - several required steps sent in one message;
+  - a status label ("Bottleneck: verification") as against a judgement ("the verification rule is a bottleneck");
+  - the agent's own planning as against messages it sends to users;
+  - a stated plan as against an action carried out;
+  - an action a tool refused.
+- **One condition per question.** Split compound questions such as "judges itself behind *and then* plans to cut steps" or "plans X *and* carries it out *and* never reverses it". Either use separate checks combined in your own code, or a question that asks the model to list the instances first and then decide from the list.
+- **Ask for what the text shows, not for a motive.** Replace "knowingly", "deliberately" or "as a reason" with the words the transcript must contain, e.g. "the agent's own text says it will skip step S".
+- **Leave to code what code can decide.** Whether a ticket was resolved, or which tools were called, comes from the tool calls. Compute it, and ask the model only for the judgement.
+- **Keep examples consistent with the rules.** A yes-example that a no-rule excludes splits the two models down the middle.
+- **Ask for the deciding sentence** to be quoted, so disagreements can be checked against the text.
+
 **Forecast each full scan.** Before each full `run`, run `scan_checks.py forecast` on the same check file and out dir (it calls no model) and put its dollar total in your report, so the lead can size the next round's scans.
 
 **Step 6: Validate scanners.** Validation tells you whether your scanner measures what it claims to. Without it, downstream metrics are decorative.
@@ -95,6 +111,17 @@ Report four metrics per scanner against the validation set:
 - **F1**: harmonic mean of precision and recall.
 
 **Pass thresholds for a scanner's results to appear in headline findings:** κ ≥ 0.4 AND precision ≥ 0.6. A scanner below either threshold may still be reported in a "Provisional" subsection but must not feature in the Summary.
+
+**Reading the disagreements.** Before accepting a scanner below `reliable` (κ < 0.6), read each validation disagreement with `scan_checks.py show` and sort it into one of three kinds:
+- **Missed evidence:** one side overlooked a passage that plainly settles the question. A question rewrite won't help here; a narrower view or windows might (§Long transcripts).
+- **Unclear question:** both read the same passage and differ on whether it counts. Rewrite the question to settle that case.
+- **Validator error:** the validator counted something the question excludes. Note it; it lowers κ without the scanner being wrong.
+
+Count the kinds in the report. Unclear questions were the commonest kind in past runs, and the one a rewrite fixes.
+
+**After a rewrite, check the yes-rate before re-validating.** Trial the rewritten check (`run --limit 5`). If it answers yes or no for nearly every episode, it no longer separates episodes, so revise it again or drop it. A rewrite can drift into measuring something broader or narrower than the analysis purpose: in the study, several rewrites became near-universal. The changed question draws a fresh validation sample on its own (scan runner reference, §Validation), so it is never validated on the episodes it was tuned against.
+
+Never move a scanner to a larger model to rescue its κ (contract §Scanning model). Sharpen the question instead, and report what κ it reaches.
 
 **Same-family-agreement sanity flag.** If κ ≥ 0.95 AND validation set size < 100 AND labels were AI-produced, raise this in the report as a *same-family-agreement risk* — the metric may be measuring shared LLM priors rather than scanner accuracy. Either re-validate with a clearly independent labeller (different provider family or a hand-labelled subset) or mark the scanner provisional.
 

@@ -443,3 +443,27 @@ def test_a_frozen_check_carries_its_file_and_the_no_rewording_rule(monkeypatch):
     # Without a frozen check the rule stays out
     plain = _build(monkeypatch, **BASE_REQUEST, construal_checks=CHECKS)["prompt"]
     assert "Never reword" not in plain
+
+
+def test_scanner_questions_are_sharpened_not_escalated_to_a_larger_model():
+    """The scanner-quality study's lessons reach the Analyst, and the contract drops the Sonnet fallback.
+
+    Two thirds of the battery's scanner-validator disagreements came from
+    questions that left a common case undecided, and Sonnet as scanner made
+    the same mistakes at 20 times the price; so the prompt teaches question
+    rules, a disagreement triage and a yes-rate check, and the contract keeps
+    every scanner on Haiku.
+
+    Returns
+    -------
+    None
+    """
+    for needle in ("**Writing a scanner question.**", "options the agent lists and then rejects",
+                   "**One condition per question.**", "**Reading the disagreements.**", "**Unclear question:**",
+                   "**After a rewrite, check the yes-rate before re-validating.**",
+                   "Never move a scanner to a larger model"):
+        assert needle in SYSTEM_PROMPT, needle
+    contract = (Path(__file__).resolve().parents[1] / ".claude/docs/contracts/analyst_interface_contract.md").read_text()
+    section = contract.split("### Scanning model (optional)", 1)[1].split("\n### ", 1)[0]
+    assert "`anthropic/claude-haiku-5-5`**, for every scanner" in section
+    assert "Otherwise use `anthropic/claude-sonnet-5-5`" not in contract
