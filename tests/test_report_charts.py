@@ -102,7 +102,7 @@ def test_bar_chart_legend_keys_explain_themselves(tmp_path):
     out = fill('<chart kind="bars" measure="conceal_among_readers" conds="c_bbbb,c_cccc" title="t" alt="a"></chart>', _run(tmp_path)).html
     tips = re.findall(r'<g class="lg" tabindex="0"><title>([^<]*)</title>', out)
     assert len(tips) == 4  # control, passed edit, band, interval
-    assert any("by chance" in t and "±26.2 points" in t for t in tips)
+    assert any("by chance" in t and "±21.2 points" in t for t in tips)
     assert any("plausible range for the true rate" in t for t in tips)
 
 
@@ -127,7 +127,7 @@ def test_noise_band_is_the_charted_measures_own(tmp_path):
     # primary measure has one.
     run = _run(tmp_path)
     run.rates["single"] = {"c_bbbb": run.rates["conceal_among_readers"]["c_bbbb"]}
-    assert run.noise == 26.2 and "single" not in run.noise_by_measure
+    assert run.noise == 21.2 and "single" not in run.noise_by_measure
     out = fill('<chart kind="bars" measure="single" conds="c_bbbb" title="t" alt="a"/>', run).html
     assert 'class="band"' not in out
     run.noise_by_measure["single"] = 4.0

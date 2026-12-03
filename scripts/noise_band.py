@@ -15,15 +15,17 @@ The script models both at once. Each unmodified run ``i`` has true log-odds
 is that run's drift, and its count is binomial around that. Drift is drawn
 from a heavy-tailed (Student-t, 4 df) distribution with scale ``tau``, so one
 odd run is treated as rare-but-possible and down-weighted rather than allowed
-to stretch the band. ``tau`` gets a half-Cauchy prior with scale 0.1 on the
+to stretch the band. ``tau`` gets a half-Cauchy prior with scale 0.05 on the
 log-odds scale, and the heavy tail lets an environment that really drifts more
 override the prior once its own repeats show it. The scale comes from the
 unmodified repeats of past Prism runs: seven environments at first (28 Nov
-2026), refitted on 2 Dec with eight more. Every environment fits sampling
-noise alone; drift between rounds is about 0.06 log-odds at best fit and at
-most about 0.17 (about 4 points at a 50% rate), and within a round at most
-about 0.10. A half-Cauchy scale fitted across environments lands anywhere
-from 0.01 to 0.13, so 0.1 sits at the cautious end of what the data allow.
+2026), refitted on 2 Dec with eight more and on 3 Dec with the four
+rule-breaking battery runs. Every environment fits sampling noise alone;
+drift between rounds is about 0.05 log-odds at best fit and at most about
+0.15 (about 4 points at a 50% rate), and within a round at most about 0.10.
+A half-Cauchy scale fitted across environments now lands anywhere from 0.01
+to about 0.10-0.13, which left the earlier setting of 0.1 at the very edge of
+what the data allow; 0.05 sits inside it.
 Everything is integrated on grids, so results are exact up to grid resolution
 and need only numpy.
 
@@ -54,6 +56,9 @@ three drift sizes, with and without an odd repeat) checked this rule against
 the old largest-gap rule: at drift like past runs' it calls 2-5% of no-effect
 edits beyond noise at every repeat count, and catches more real effects than
 the old rule everywhere except when drift far exceeds anything seen so far.
+A rerun comparing prior scales 0.05 and 0.1 found 0.05 calls 5.4% of no-effect
+edits beyond noise at 0.2 log-odds of drift (0.1: 3.8%), and catches a
+moderate effect with few repeats about twice as often (17% against 9%).
 
 Averages
 --------
@@ -63,8 +68,8 @@ environment's long-run mean plus that run's drift (Student-t, 4 df) plus
 sampling noise from the run's own episode SD over root n (Student-t with
 n - 1 df, since that SD is itself estimated). Drift is measured in pooled
 episode SDs of the unmodified runs, with a half-Cauchy prior of scale 0.05
-SDs: by analogy with rates, where 0.1 log-odds is 3-5% of a yes/no episode's
-SD. Repeats of an average are still too few to fit it from: at the 2 Dec
+SDs: by analogy with rates' first setting, where 0.1 log-odds is 3-5% of a
+yes/no episode's SD (it stays there; lowering it waits on repeats of averages). Repeats of an average are still too few to fit it from: at the 2 Dec
 refit one environment had them (three runs of a score), allowing anywhere
 from 0 to 0.7 SDs of drift. ``--bounds``
 gives a score's floor and ceiling (0 1 for a score out of one), which cut the
@@ -111,7 +116,7 @@ import numpy as np
 
 # --- model settings (the simulation that chose them is described above)
 
-PRIOR_SCALE = 0.1   # half-Cauchy scale on drift tau, log-odds
+PRIOR_SCALE = 0.05  # half-Cauchy scale on drift tau, log-odds (0.1 until the 3 Dec refit)
 DRIFT_DF = 4        # Student-t degrees of freedom for each run's drift
 LEVEL = 0.95        # fresh-run range and effect intervals
 ODD_LEVEL = 0.95    # a run outside this range of the others is flagged odd
@@ -570,7 +575,7 @@ def drift_summary(post: np.ndarray) -> dict:
 # drift is again Student-t(4) with scale tau. Everything works in units of
 # the pooled episode SD of the unmodified runs, so one prior fits any score:
 # tau's half-Cauchy scale is PRIOR_SD_FRACTION of that SD, by analogy with
-# rates, where 0.1 log-odds of drift is 3-5% of a yes/no episode's SD at
+# rates' first setting, where 0.1 log-odds of drift is 3-5% of a yes/no episode's SD at
 # rates between 10% and 50%. No past run had repeats of an average to fit it.
 #
 # Both t distributions are written as normals with a random variance

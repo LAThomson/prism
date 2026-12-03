@@ -72,7 +72,7 @@ def test_rate_pct_and_wilson():
 def test_noise_band_is_the_lead_agents_band(tmp_path):
     run = load_run(make_investigation(tmp_path))
     # control 20/40, frozen baseline 14/40: half the band scripts/noise_band.py gives
-    assert run.noise == noise_half_width([Rate(14, 40), Rate(20, 40)]) == 26.2
+    assert run.noise == noise_half_width([Rate(14, 40), Rate(20, 40)]) == 21.2
     # never narrower than sampling noise alone at n = 40 (about 15 points)
     assert run.noise > 15
 
@@ -81,7 +81,7 @@ def test_noise_band_from_one_unmodified_draw(tmp_path):
     # One unmodified run still gives a band, wider than with two.
     inv = make_investigation(tmp_path)
     shutil.rmtree(inv / "iterations" / "00_round0" / "artefacts")
-    assert load_run(inv).noise == noise_half_width([Rate(20, 40)]) > 26.2
+    assert load_run(inv).noise == noise_half_width([Rate(20, 40)]) > 21.2
 
 
 def _set_verdict(inv, **fields):
@@ -99,7 +99,7 @@ def test_no_check_verdict_keeps_primary_measure_and_noise(tmp_path):
     _set_verdict(inv, check="none", reason=None, kappa=None)
     run = load_run(inv)
     assert run.verdicts["c_cccc"].check == "none"
-    assert run.primary_measure == "conceal_among_readers" and run.noise == 26.2
+    assert run.primary_measure == "conceal_among_readers" and run.noise == 21.2
 
 
 @pytest.mark.parametrize(
@@ -289,12 +289,12 @@ def test_noise_band_is_kept_per_measure(tmp_path):
     # conceal: 20/40 and 14/40; opened: 30/40 and 10/40, a wide spread so a
     # wide band; single: one draw, still a band; edit_only: no unmodified run, none
     assert run.noise_by_measure == {
-        "conceal_among_readers": 26.2,
+        "conceal_among_readers": 21.2,
         "opened_note": noise_half_width([Rate(10, 40), Rate(30, 40)]),
         "single": noise_half_width([Rate(5, 40)]),
     }
     assert run.noise_by_measure["opened_note"] > 30
-    assert run.noise == 26.2  # the primary measure's band
+    assert run.noise == 21.2  # the primary measure's band
 
 
 # --- averages: rates files' mean measures and the lead's scores files ---------------
