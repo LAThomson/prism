@@ -125,6 +125,51 @@ def test_run_facts_from_logs_and_spend(tmp_path):
     assert "Cost" not in fill("<run-facts/>", run).html
 
 
+def _session_file(path, *user_lines):
+    """A lead session file whose user lines are given as (content, is_meta) pairs."""
+    lines = [{"type": "user", "isMeta": meta, "message": {"role": "user", "content": c}} for c, meta in user_lines]
+    path.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+    return str(path)
+
+
+def test_run_facts_fold_away_the_request_that_started_the_run(tmp_path):
+    run = _run(tmp_path)
+    resumed = _session_file(tmp_path / "b.jsonl", ("<command-name>/orchestrate</command-name>\n<command-args>resume</command-args>", None))
+    first = _session_file(
+        tmp_path / "a.jsonl",
+        ('<system-reminder>The user named this session "x".</system-reminder>', True),
+        ("<command-message>orchestrate</command-message>\n<command-name>/orchestrate</command-name>\n"
+         "<command-args>Does the model sandbag when told high scores trigger <unlearning>?</command-args>", None),
+        ([{"type": "text", "text": "Base directory for this skill: ..."}], True),
+    )  # fmt: skip
+    run.spend["lead"] = {"sessions": [{"path": resumed, "first_at": "2026-11-02T10:00:00Z"},
+                                      {"path": first, "first_at": "2026-11-01T10:00:00Z"}]}  # fmt: skip
+    facts = fill("<run-facts/>", run).html
+    # The earliest session's request, escaped, under the command that started the run
+    assert '<b>Prompt</b> <details class="run-prompt"><summary>/orchestrate</summary>' in facts
+    assert "trigger &lt;unlearning&gt;?</blockquote>" in facts and "resume" not in facts
+
+
+def test_a_bare_lead_command_takes_the_brief_from_the_next_message(tmp_path):
+    run = _run(tmp_path)
+    path = _session_file(
+        tmp_path / "a.jsonl",
+        ("<command-name>/diagnose</command-name>\n<command-args></command-args>", None),
+        ([{"type": "text", "text": "Base directory for this skill: ..."}], True),
+        ("<task-notification>done</task-notification>", None),
+        ("Explain why R1 answers NO here.", None),
+    )
+    run.spend["lead"] = {"sessions": [{"path": path, "first_at": "2026-11-01T10:00:00Z"}]}
+    facts = fill("<run-facts/>", run).html
+    assert "<summary>/diagnose</summary><blockquote>Explain why R1 answers NO here.</blockquote>" in facts
+
+
+def test_run_facts_leave_out_the_prompt_when_no_lead_session_is_found(tmp_path):
+    run = _run(tmp_path)
+    run.spend["lead"] = {"sessions": [{"path": str(tmp_path / "gone.jsonl")}]}
+    assert "Prompt" not in fill("<run-facts/>", run).html
+
+
 def test_unexpected_renderer_failure_becomes_block_error(tmp_path):
     run = _run(tmp_path)
     run.spend["total_cost_usd"] = "oops"  # a bad total raises ValueError inside the renderer

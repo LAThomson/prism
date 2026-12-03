@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import difflib
 import html
+import json
 import re
 import textwrap
 from datetime import datetime
@@ -395,6 +396,70 @@ def _date_range(stamps: list[str]) -> str:
     return f"{lo.day} {lo:%b %Y} – {hi.day} {hi:%b %Y}"
 
 
+# The skill commands that start a Prism lead, as Claude Code records them in
+# the session file (the same markers spend.py uses to find the lead's sessions)
+_LEAD_COMMAND_RE = re.compile(r"<command-name>(/orchestrate|/diagnose)</command-name>")
+_COMMAND_ARGS_RE = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)
+
+
+def _user_text(entry: dict) -> str:
+    """The text of one user line of a Claude Code session file ("" for tool results)."""
+    content = (entry.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return ""
+
+
+def opening_request(run: RunData) -> tuple[str, str] | None:
+    """The request that started the run: the lead's skill command and what the user asked.
+
+    Read from the earliest of the run's lead sessions (``spend["lead"]
+    ["sessions"]``, found by spend.py). The request is the command's
+    arguments; a command started with none takes the user's next message
+    instead, which is where the brief then went.
+
+    Parameters
+    ----------
+    run : RunData
+        The run.
+
+    Returns
+    -------
+    tuple[str, str] | None
+        ``("/diagnose", "Transcript: logs/…")``; None when no lead session is
+        recorded or its file is gone (a page rebuilt on another machine).
+    """
+    sessions = [s for s in (run.spend.get("lead") or {}).get("sessions") or [] if s.get("path")]
+    # A resumed run has several sessions; the earliest holds the opening request
+    sessions.sort(key=lambda s: s.get("first_at") or "")
+    for s in sessions:
+        try:
+            lines = Path(s["path"]).read_text().splitlines()
+        except OSError:
+            continue
+        command = None
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            # Skill bodies, reminders and tool results are not the user's words
+            if entry.get("type") != "user" or entry.get("isMeta"):
+                continue
+            text = _user_text(entry)
+            if command is None:
+                if m := _LEAD_COMMAND_RE.search(text):
+                    command = m.group(1)
+                    args = _COMMAND_ARGS_RE.search(text)
+                    if args and args.group(1).strip():
+                        return command, args.group(1).strip()
+            elif text.strip() and not text.lstrip().startswith("<"):
+                return command, text.strip()
+    return None
+
+
 def render_run_facts(block: Block, run: RunData, ctx: FillContext) -> str:
     """The run's facts line: model, serving route, eval, dates and cost.
 
@@ -414,8 +479,9 @@ def render_run_facts(block: Block, run: RunData, ctx: FillContext) -> str:
     str
         A ``div.run-facts`` of labelled items. Cost carries a ``<details>``
         breakdown and a note that the lead is priced at API rates (which
-        overstates the cost when the lead ran on a subscription). Items whose
-        source is missing are left out.
+        overstates the cost when the lead ran on a subscription); Prompt
+        folds away the request that started the run (see
+        ``opening_request``). Items whose source is missing are left out.
     """
     headers = log_headers(run)
     facts: list[tuple[str, str]] = []
@@ -462,6 +528,15 @@ def render_run_facts(block: Block, run: RunData, ctx: FillContext) -> str:
             f'<span><b>Cost</b> <details class="cost-breakdown"><summary>${spend["total_cost_usd"]:.2f}</summary>'
             f"<ul>{rows}</ul><p>The lead is priced at API rates, which overstates the cost "
             f"when it ran on a subscription.{note}</p></details></span>"
+        )
+
+    # The request that started the run, folded: last, so opening it (it takes
+    # the line's full width) pushes none of the other items down
+    if request := opening_request(run):
+        command, text = request
+        items += (
+            f'<span class="prompt-item"><b>Prompt</b> <details class="run-prompt">'
+            f"<summary>{html.escape(command)}</summary><blockquote>{html.escape(text)}</blockquote></details></span>"
         )
     return f'<div class="run-facts">{items}</div>'
 

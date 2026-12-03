@@ -89,6 +89,11 @@ a { color: var(--accent); }
 .cost-breakdown summary { display: inline; font-size: inherit; border-bottom: 1px dotted var(--ink-3); color: var(--ink-3); }
 .cost-breakdown ul { margin: 4px 0 0; padding-left: 1.2em; }
 .cost-breakdown p { font-size: 0.8rem; margin-top: 2px; }
+/* The run's opening request: folded like the cost; open, it takes the line's full width */
+.run-facts > .prompt-item:has(details[open]) { flex-basis: 100%; }
+.run-prompt { display: inline; }
+.run-prompt summary { display: inline; font-size: inherit; border-bottom: 1px dotted var(--ink-3); color: var(--ink-3); }
+.run-prompt blockquote { margin: 6px 0 4px; padding: 8px 12px; border-left: 3px solid var(--rule); background: var(--card); color: var(--ink-2); white-space: pre-wrap; max-height: 24em; overflow-y: auto; }
 
 /* Main finding: the one statement a reader must not miss */
 .finding { border: 1.5px solid var(--ink-2); border-radius: 10px; background: var(--card); padding: 14px 18px 16px; display: grid; gap: 8px; }
